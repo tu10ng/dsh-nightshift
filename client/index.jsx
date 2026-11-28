@@ -70,6 +70,14 @@ export default {
   apply(ctx) {
     const services = {
       sessions: () => ctx.get('sessions'),
+      /** Show the shared page in the main column. */
+      openOverview: () => {
+        try {
+          ctx.get('layout')?.selectPanel?.(PANEL_ID)
+        } catch (error) {
+          warn('打开夜班页面失败', error)
+        }
+      },
       /**
        * Open a Worker's conversation in the right Sidebar, in its own pane when
        * there is room — the same address and options DSH's own subagent catalog

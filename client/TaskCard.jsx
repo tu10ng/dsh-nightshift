@@ -85,7 +85,7 @@ function layoutSteps(steps, natural, available) {
     const inner = Math.max(MIN_W, available - 2 * GUTTER)
     const typical = [...wanted].sort((x, y) => x - y)[Math.floor((wanted.length - 1) * 0.75)]
     perRow = Math.max(1, Math.min(columns.length, Math.floor((inner + GAP_X) / (typical + GAP_X))))
-    const cell = Math.min(MAX_GROW_W, (inner - GAP_X * (perRow - 1)) / perRow)
+    const cell = Math.floor(Math.min(MAX_GROW_W, (inner - GAP_X * (perRow - 1)) / perRow))
     widths = wanted.map(() => cell)
   } else {
     const spare = available > total ? (available - total) / columns.length : 0
@@ -194,7 +194,7 @@ function span(ms) {
 }
 
 /** Step nodes show only their title; status is the node's colour, amber once past its time limit. */
-export function StepFlow({ steps, cancelled = false, now = Date.now() }) {
+export function StepFlow({ steps, cancelled = false, now = Date.now(), previous = null }) {
   const marker = `nw-arrow-${React.useId().replace(/[^\w-]/g, '')}`
   const scrollRef = React.useRef(null)
   const measureRef = React.useRef(null)
@@ -232,7 +232,8 @@ export function StepFlow({ steps, cancelled = false, now = Date.now() }) {
             step.limitMinutes ? `时限 ${step.limitMinutes} 分钟${step.limitBasis ? `（${step.limitBasis}）` : ''}` : '',
             step.startedAt ? `用时 ${span((step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt)}` : '',
           ].filter(Boolean).join(' · ')
-          const tip = [`${step.title}（${label}）`, timing, step.detail, step.summary].filter(Boolean).join('\n')
+          const before = previous?.steps.find(item => item.id === step.id)
+          const tip = [`${step.title}（${label}）`, timing, before ? `上一次：${pastLabel(before, false)}` : '', step.detail, step.summary].filter(Boolean).join('\n')
           return (
             <div key={step.id} className={`nw-node nw-node-${status}${late ? ' nw-node-late' : ''}`} style={{ left: x, top: y, width, height: NODE_H }} title={tip} aria-label={`${step.title}：${label}`}>
               {step.title}
@@ -331,7 +332,16 @@ function Records({ task }) {
 }
 
 /** One task: title, the user's original words, the step flow, and its result. */
-export function TaskCard({ task, titles, services, parentSessionId }) {
+/** A task or step in the comparison run, in words: what came of it and how long it took. */
+function pastLabel(item, isTask) {
+  const status = isTask
+    ? item.outcome ? RESULT_LABEL[item.outcome] : { skipped: '跳过', cancelled: '取消' }[item.status] ?? '未做'
+    : { done: '完成', failed: '失败', blocked: '阻塞', skipped: '跳过', running: '中断', pending: '未做' }[item.status] ?? item.status
+  return item.ms != null ? `${status} · ${span(item.ms)}` : status
+}
+
+export function TaskCard({ task, titles, services, parentSessionId, baseline }) {
+  const previous = baseline?.tasks?.find(item => item.id === task.id) ?? null
   const plan = task.status === null
   const badge = taskBadge(task)
   const activity = useSessionActivity(services, task.status === 'running' ? task.worker?.sessionId : null)
@@ -368,12 +378,17 @@ export function TaskCard({ task, titles, services, parentSessionId }) {
           已进行 {span(now - task.startedAt)}{task.deadline != null ? ` · 时限 ${span(task.deadline - task.startedAt)}` : ''}{late ? '，已超时限，Router 会去查看' : ''}
         </div>
       ) : null}
+      {previous ? (
+        <div className="nw-dim nw-task-deps" title={`对照：${baseline.ordinal ? `作业第 ${baseline.ordinal} 次执行` : '同一计划上一次完成的执行'}`}>
+          上一次：{pastLabel(previous, true)}（<Time value={baseline.endedAt} />）
+        </div>
+      ) : null}
       {task.dependsOn.length ? <div className="nw-dim nw-task-deps">在「{task.dependsOn.map(id => titles.get(id) ?? id).join('」「')}」之后</div> : null}
       <div className="nw-prompt">
         <span className="nw-prompt-label">原始 prompt：</span>
         <Clamp text={`“${task.originalPrompt}”`} lines={3} />
       </div>
-      {task.steps.length ? <StepFlow steps={task.steps} cancelled={task.status === 'cancelled'} now={now} /> : null}
+      {task.steps.length ? <StepFlow steps={task.steps} cancelled={task.status === 'cancelled'} now={now} previous={previous} /> : null}
       {plan ? null : (
         <>
           <span className="nw-label">结果</span>
@@ -385,11 +400,11 @@ export function TaskCard({ task, titles, services, parentSessionId }) {
   )
 }
 
-export function TaskList({ tasks, services, parentSessionId }) {
+export function TaskList({ tasks, services, parentSessionId, baseline = null }) {
   const titles = new Map(tasks.map(task => [task.id, task.title]))
   return (
     <ul className="nw-tasks">
-      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} />)}
+      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baseline} />)}
     </ul>
   )
 }

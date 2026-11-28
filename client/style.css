@@ -34,7 +34,8 @@
 .nw-header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
 .nw-header strong { font-size: 14px; }
 .nw-chip { padding: 0 7px; border: 1px solid var(--nw-line-2); border-radius: 999px; color: var(--nw-dim); font-size: 11px; }
-.nw-activity { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--nw-brand); font-size: 11.5px; }
+.nw-header-end { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.nw-activity { display: inline-flex; align-items: center; gap: 5px; color: var(--nw-brand); font-size: 11.5px; }
 
 .nw-stages { display: flex; gap: 4px; margin: 0; padding: 0 12px; list-style: none; }
 .nw-stages li { flex: 1 1 0; min-width: 0; padding-top: 5px; border-top: 3px solid var(--nw-line-2); color: var(--nw-dim); font-size: 11px; text-align: center; white-space: nowrap; }

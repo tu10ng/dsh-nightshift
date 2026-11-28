@@ -114,7 +114,20 @@ export function NightshiftPanel(props) {
       <header className="nw-header">
         <strong>夜班</strong>
         {view?.role === 'router' ? <span className="nw-chip">Router</span> : null}
-        {routerActivity === 'running' ? <span className="nw-activity"><span className="nw-spin" aria-hidden="true" />Router 处理中</span> : null}
+        <span className="nw-header-end">
+          {routerActivity === 'running' ? <span className="nw-activity"><span className="nw-spin" aria-hidden="true" />Router 处理中</span> : null}
+          {showMain && view.entered ? (
+            <Button
+              small
+              busy={pending === 'exit'}
+              disabled={!view.can.exit || Boolean(pending)}
+              title={view.can.exit ? '回到普通模式，计划和历史都保留（等同 /nightshift off）' : '本轮执行中，先停止才能退出'}
+              onClick={() => act('exit')}
+            >
+              退出夜班
+            </Button>
+          ) : null}
+        </span>
       </header>
 
       {showMain && view.entered ? (

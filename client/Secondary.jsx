@@ -94,13 +94,6 @@ export function SettingsTab({ view, pending, act }) {
           </div>
           <ConfirmButton small question="清空当前计划？" confirmLabel="清空" busy={pending === 'fresh'} disabled={!view.can.fresh || Boolean(pending)} onConfirm={() => act('fresh')}>新建</ConfirmButton>
         </div>
-        <div className="nw-setting">
-          <div>
-            <strong>退出夜班</strong>
-            <p className="nw-hint">{view.can.exit ? '当前 Session 回到普通模式，等同 /nightshift off。' : '本轮执行中，先停止才能退出。'}</p>
-          </div>
-          <Button small busy={pending === 'exit'} disabled={!view.can.exit || Boolean(pending)} onClick={() => act('exit')}>退出</Button>
-        </div>
       </section>
     </>
   )

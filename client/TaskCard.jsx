@@ -257,6 +257,12 @@ function ResultBox({ task }) {
             </ul>
           ) : null}
           {result.issues?.length ? <ul className="nw-issues">{result.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul> : null}
+          {result.lessons?.length ? (
+            <div className="nw-lessons">
+              <span className="nw-dim">经验</span>
+              <ul>{result.lessons.map((lesson, index) => <li key={index}>{lesson}</li>)}</ul>
+            </div>
+          ) : null}
         </>
       ) : <p className="nw-hint">{empty}</p>}
       {task.review ? (

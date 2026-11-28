@@ -23,7 +23,7 @@ Task  { id, title, originalPrompt, goal, deliverables[], dependsOn[], steps[{id,
 
 Run   { id, number, status: running|finished|stopped, plan (snapshot), tasks{id → TaskRun}, finalReport }
 TaskRun { status, worker{sessionId,name}, steps{id → {status,summary,at}},
-          progress[], results[{version,kind,summary,details,artifacts,issues,synthetic}],
+          progress[], results[{version,kind,summary,details,artifacts,issues,lessons,synthetic}],
           followups[], review{notes}, error }
 ```
 
@@ -48,7 +48,7 @@ A run that ends (finish or stop) is archived to `runs/<id>.json`, and a summary 
 
 Router: `nightshift_status [task_id]`, `nightshift_plan`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read`, `nightshift_template_save`.
 
-Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, steps?[{stepId,status,summary?}] }`, plus `nightshift_template_read`.
+Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}] }`, plus `nightshift_template_read`.
 
 Rules enforced by the Host:
 
@@ -56,7 +56,7 @@ Rules enforced by the Host:
 - `dispatch` needs a running run, a `pending` task, and every dependency `accepted`. `restart` replaces a task's Worker that has died.
 - A report is validated as a whole: an unknown step id or a bad status rejects all of it.
 - A Worker that ends without reporting a result gets a synthetic result made from its final answer.
-- `finish` needs every task `accepted` or `skipped`.
+- `finish` needs every task `accepted` or `skipped`. It returns the run's distinct Worker lessons; the Router proposes template changes from them in chat and writes them only after the user agrees there.
 
 ## Messages to the Router
 

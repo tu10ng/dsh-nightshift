@@ -173,6 +173,8 @@
 .nw-artifacts li { display: flex; flex-wrap: wrap; gap: 0 6px; }
 .nw-artifacts code { overflow-wrap: anywhere; }
 .nw-issues { margin: 0; padding-left: 16px; color: var(--nw-warn); font-size: 11.5px; }
+.nw-lessons { font-size: 11.5px; }
+.nw-lessons ul { margin: 2px 0 0; padding-left: 16px; }
 .nw-review { padding-top: 5px; border-top: 1px dashed var(--nw-line-2); }
 .nw-records { margin-top: -2px; }
 .nw-log { margin-bottom: 6px; }

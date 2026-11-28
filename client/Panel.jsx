@@ -84,7 +84,7 @@ const TABS = [
   { id: 'settings', label: '设置' },
 ]
 
-const loadRun = sessionId => runId => request(`/run?sessionId=${encodeURIComponent(sessionId)}&runId=${encodeURIComponent(runId)}`)
+const loadRun = runId => request(`/run?runId=${encodeURIComponent(runId)}`)
 
 export function NightshiftPanel(props) {
   const info = typeof props.useTabInfo === 'function' ? props.useTabInfo() : null
@@ -94,7 +94,6 @@ export function NightshiftPanel(props) {
   const { view, loadError, pending, act, actionError, clearActionError } = useNightshift(sessionId, visible)
   const routerActivity = useSessionActivity(services, view?.entered ? sessionId : null)
   const [tab, setTab] = React.useState('current')
-  const load = React.useMemo(() => loadRun(sessionId), [sessionId])
 
   React.useEffect(() => setTab('current'), [sessionId])
 
@@ -165,7 +164,7 @@ export function NightshiftPanel(props) {
         {showMain && !view.entered ? <Intro pending={pending} act={act} /> : null}
         {showMain && hasData ? (
           tab === 'current' ? (view.entered || view.plan ? <CurrentTab view={view} services={services} /> : null)
-            : tab === 'history' ? <HistoryTab view={view} services={services} load={load} />
+            : tab === 'history' ? <HistoryTab view={view} services={services} load={loadRun} />
               : tab === 'templates' ? <TemplatesTab />
                 : <SettingsTab view={view} pending={pending} act={act} />
         ) : null}

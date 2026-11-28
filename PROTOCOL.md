@@ -16,12 +16,17 @@
 Session record
   plan   Plan | null        latest version; draft → confirmed (then immutable)
   run    Run | null         latest run; may belong to an older plan version
-  runCount, schedule, notice (undelivered Router notification), history[] (run summaries)
+  runCount, schedule, notice (undelivered Router notification)
 
 Plan  { id, version, status, requirement, summary, templates[{templateId,name}], tasks[] }
 Task  { id, title, originalPrompt, goal, deliverables[], dependsOn[], limitMinutes?, limitBasis?, steps[{id,title,detail,dependsOn,limitMinutes,limitBasis?}] }
 
 Run   { id, number, status: running|finished|stopped, plan (snapshot), tasks{id → TaskRun}, finalReport }
+Ledger (shared by every Session)
+  jobs.json        Job { id, name, description }: one piece of recurring work, named by a Router
+  runs/index.json  one row per ended run { runId, sessionId, jobId|null, planId, number, status,
+                   startedAt, endedAt, counts, tasks[{id,title,status,outcome,ms,steps[{id,title,status,ms}]}] }
+
 TaskRun { status, worker{sessionId,name}, steps{id → {status,summary,at,startedAt,endedAt}},
           progress[], results[{version,kind,summary,details,artifacts,issues,lessons,synthetic}],
           followups[], review{notes}, error,
@@ -43,7 +48,7 @@ The stage is derived, never stored:
 | accepting | current run running, every task reviewed, accepted or skipped |
 | done | current run finished |
 
-A run that ends (finish or stop) is archived to `runs/<id>.json`, and a summary is appended to history. Running the same plan again starts a new Run.
+A run that ends (finish or stop) is archived to `runs/<id>.json` and indexed in the ledger under its plan's job (or 其他 when it has none), tagged with the Session that ran it. The Host never guesses a job. Each job, and 其他, keeps its latest 100 runs. On first load, the old per-Session `history` lists are imported under 其他. Running the same plan again starts a new Run.
 
 ## Tools
 
@@ -80,8 +85,8 @@ If delivery fails, the text is stored in `notice`. The panel shows it, and the u
 
 All routes are under `/api/nightshift`, and all go through the Host's connection check.
 
-- `GET /state?sessionId`: the panel view, including `stage`, `plan`, `run`, `history` and `can.{confirm,start,stop,fresh,exit,schedule,notify}`.
+- `GET /state?sessionId`: the panel view, including `stage`, `plan`, `run`, `history` (this Session's ledger rows) and `can.{confirm,start,stop,fresh,exit,schedule,notify}`.
 - `GET /stream?sessionId`: SSE that pushes the same view on every change.
-- `GET /run?sessionId&runId`: one archived run.
+- `GET /run?runId`: one archived run from the ledger, whichever Session ran it.
 - `GET /templates` and `GET /template?id`: templates, read-only.
 - `POST /action { sessionId, action, … }`, where action is `enter | exit | confirm{planId,version} | start{planId,version} | stop | fresh | notify | schedule{time,timeZone} | unschedule`.

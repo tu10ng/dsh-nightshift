@@ -13,16 +13,47 @@ const MAX_GROW_W = 280
 const GAP_X = 28
 const GAP_Y = 8
 const LANE = 6
+/** Space between wrapped rows; the edge back to the next row runs through it. */
+const ROW_GAP = 22
+/** Side margins of a wrapped flow, where edges leave a row and enter the next. */
+const GUTTER = 18
+/** How far past its node an edge to the next row turns down. */
+const EXIT = 9
+/** The x of the vertical run down the left margin. */
+const ENTRY = 5
+const RADIUS = 5
+
+/** An orthogonal polyline with rounded corners. */
+function roundedPath(input) {
+  const points = input.filter((point, index) => {
+    const prev = input[index - 1]
+    const next = input[index + 1]
+    if (prev && point[0] === prev[0] && point[1] === prev[1]) return false
+    return !(prev && next && ((prev[0] === point[0] && point[0] === next[0]) || (prev[1] === point[1] && point[1] === next[1])))
+  })
+  let d = `M${points[0][0]},${points[0][1]}`
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const [px, py] = points[index - 1]
+    const [x, y] = points[index]
+    const [nx, ny] = points[index + 1]
+    const r = Math.min(RADIUS, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2)
+    d += ` L${x - Math.sign(x - px) * r},${y - Math.sign(y - py) * r} Q${x},${y} ${x + Math.sign(nx - x) * r},${y + Math.sign(ny - y) * r}`
+  }
+  const [lx, ly] = points.at(-1)
+  return `${d} L${lx},${ly}`
+}
 
 /**
  * Lay steps out left to right. Declared `dependsOn` decides the columns
  * (longest path); a task whose steps declare no dependencies at all is a
  * chain in declaration order, which is how its Worker works through them.
- * Each column is as wide as its widest title, and columns share any spare
- * width so the flow fills the card. Edges between adjacent columns are
- * curves; an edge that skips columns runs in its own lane above the nodes.
+ * When the columns fit on one line each is as wide as its widest title and
+ * they share any spare width. When they don't, they wrap into an even grid
+ * and the edge into the next row runs back along the gap between rows. Edges
+ * between adjacent columns are curves; an edge that skips columns runs in its
+ * own lane above its row.
  * @param natural - measured title width per step id (0 when unknown).
- * @param available - the width the flow may fill.
+ * @param available - the width the flow may fill (0 when unknown: one row).
  */
 function layoutSteps(steps, natural, available) {
   const byId = new Map(steps.map(step => [step.id, step]))
@@ -43,43 +74,89 @@ function layoutSteps(steps, natural, available) {
   const columns = []
   for (const step of steps) (columns[rankOf(step.id)] ??= []).push(step.id)
 
-  const widths = columns.map(ids => Math.min(MAX_W, Math.max(MIN_W, ...ids.map(id => natural.get(id) || 92))))
-  const used = widths.reduce((sum, width) => sum + width, 0) + GAP_X * (columns.length - 1)
-  if (available > used) {
-    const extra = (available - used) / columns.length
-    widths.forEach((width, index) => { widths[index] = Math.max(width, Math.min(MAX_GROW_W, width + extra)) })
+  const wanted = columns.map(ids => Math.min(MAX_W, Math.max(MIN_W, ...ids.map(id => natural.get(id) || 92))))
+  const total = wanted.reduce((sum, width) => sum + width, 0) + GAP_X * (columns.length - 1)
+  const wrap = available > 0 && total > available
+  const pad = wrap ? GUTTER : 0
+  let perRow = columns.length
+  let widths
+  if (wrap) {
+    // An even grid sized for typical titles; the few longer ones ellipsize.
+    const inner = Math.max(MIN_W, available - 2 * GUTTER)
+    const typical = [...wanted].sort((x, y) => x - y)[Math.floor((wanted.length - 1) * 0.75)]
+    perRow = Math.max(1, Math.min(columns.length, Math.floor((inner + GAP_X) / (typical + GAP_X))))
+    const cell = Math.min(MAX_GROW_W, (inner - GAP_X * (perRow - 1)) / perRow)
+    widths = wanted.map(() => cell)
+  } else {
+    const spare = available > total ? (available - total) / columns.length : 0
+    widths = wanted.map(width => Math.min(MAX_GROW_W, width + spare))
   }
+  const rows = []
+  const rowOf = []
+  columns.forEach((_, c) => {
+    if (c % perRow === 0) rows.push([])
+    rows.at(-1).push(c)
+    rowOf[c] = rows.length - 1
+  })
   const left = []
-  widths.reduce((x, width, index) => { left[index] = x; return x + width + GAP_X }, 0)
+  for (const row of rows) row.reduce((x, c) => { left[c] = x; return x + widths[c] + GAP_X }, pad)
 
+  const column = id => rank.get(id)
   const edges = steps.flatMap(step => parents.get(step.id).map(from => ({ from, to: step.id })))
-  const skips = edges.filter(edge => rank.get(edge.to) - rank.get(edge.from) > 1)
-  const top = skips.length > 0 ? skips.length * LANE + 4 : 0
+  const lanes = rows.map(() => [])
+  for (const edge of edges) {
+    const row = rowOf[column(edge.from)]
+    if (row === rowOf[column(edge.to)] && column(edge.to) - column(edge.from) > 1) lanes[row].push(edge)
+  }
+  const bandTop = []
+  const nodeTop = []
+  const bandBottom = []
+  rows.reduce((y, row, index) => {
+    bandTop[index] = y
+    nodeTop[index] = y + (lanes[index].length > 0 ? lanes[index].length * LANE + 4 : 0)
+    const count = Math.max(...row.map(c => columns[c].length))
+    bandBottom[index] = nodeTop[index] + count * NODE_H + (count - 1) * GAP_Y
+    return bandBottom[index] + ROW_GAP
+  }, 0)
+
   const box = new Map()
-  columns.forEach((ids, column) => ids.forEach((id, row) => {
-    box.set(id, { x: left[column], y: top + row * (NODE_H + GAP_Y), width: widths[column] })
+  columns.forEach((ids, c) => ids.forEach((id, index) => {
+    box.set(id, { x: left[c], y: nodeTop[rowOf[c]] + index * (NODE_H + GAP_Y), width: widths[c] })
   }))
   const paths = edges.map(edge => {
+    const key = `${edge.from}>${edge.to}`
     const a = box.get(edge.from)
     const b = box.get(edge.to)
     const sx = a.x + a.width
     const sy = a.y + NODE_H / 2
     const tx = b.x - 2
     const ty = b.y + NODE_H / 2
-    const lane = skips.indexOf(edge)
-    if (lane < 0) {
-      const bend = (tx - sx) / 2
-      return { key: `${edge.from}>${edge.to}`, d: `M${sx},${sy} C${sx + bend},${sy} ${tx - bend},${ty} ${tx},${ty}` }
+    const from = rowOf[column(edge.from)]
+    const to = rowOf[column(edge.to)]
+    if (from === to) {
+      const lane = lanes[from].indexOf(edge)
+      if (lane < 0) {
+        const bend = (tx - sx) / 2
+        return { key, d: `M${sx},${sy} C${sx + bend},${sy} ${tx - bend},${ty} ${tx},${ty}` }
+      }
+      const y = bandTop[from] + 2 + lane * LANE
+      return { key, d: roundedPath([[sx, sy], [sx + GAP_X / 2, sy], [sx + GAP_X / 2, y], [tx - GAP_X / 2 + 2, y], [tx - GAP_X / 2 + 2, ty], [tx, ty]]) }
     }
-    const y = 2 + lane * LANE
-    return { key: `${edge.from}>${edge.to}`, d: `M${sx},${sy} H${sx + GAP_X / 2} V${y} H${tx - GAP_X / 2 + 2} V${ty} H${tx}` }
+    // Down past the source's row, back along the gap, into the target from its left.
+    const ex = sx + EXIT
+    const below = bandBottom[from] + ROW_GAP / 2
+    const above = bandTop[to] - ROW_GAP / 2
+    const vx = b.x === pad ? ENTRY : b.x - GAP_X / 2
+    const route = to === from + 1
+      ? [[sx, sy], [ex, sy], [ex, below], [vx, below], [vx, ty], [tx, ty]]
+      : [[sx, sy], [ex, sy], [ex, below], [ENTRY, below], [ENTRY, above], [vx, above], [vx, ty], [tx, ty]]
+    return { key, d: roundedPath(route) }
   })
-  const rows = Math.max(1, ...columns.map(ids => ids.length))
   return {
     box,
     paths,
-    width: left.at(-1) + widths.at(-1),
-    height: top + rows * NODE_H + (rows - 1) * GAP_Y,
+    width: Math.max(...rows.map(row => left[row.at(-1)] + widths[row.at(-1)])) + pad,
+    height: bandBottom.at(-1),
   }
 }
 

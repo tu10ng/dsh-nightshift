@@ -148,7 +148,7 @@
 .nw-prompt .nw-clampwrap { flex: 1 1 auto; min-width: 0; }
 .nw-push { margin-left: auto; }
 
-/* Step flow: absolutely placed nodes over one SVG of edges; scrolls sideways when wide. */
+/* Step flow: absolutely placed nodes over one SVG of edges; wraps into rows when wide. */
 .nw-flow-scroll { position: relative; width: 100%; min-width: 0; padding: 2px 0 4px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
 .nw-flow { position: relative; }
 .nw-flow-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }

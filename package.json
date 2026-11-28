@@ -1,13 +1,16 @@
 {
-  "name": "dsh-nightwatch",
-  "version": "0.4.0",
+  "name": "dsh-nightshift",
+  "version": "0.6.0",
   "private": true,
-  "description": "Nightwatch orchestration for DSH: /nightwatch puts the current Session into Router mode, a native right-Sidebar page manages the plan, parallel DSH subagents and acceptance, and the left Chat stays the only conversation.",
+  "description": "Nightshift for DSH: /nightshift turns the current Session into a Router that plans with you, dispatches each task to a Worker subagent, reviews the results and writes a final report; the right Sidebar shows the plan, live progress and results.",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=22.19.0",
     "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs"
   },
   "exports": {
     ".": "./lib/index.js",
@@ -26,7 +29,9 @@
   ],
   "dsh": {
     "manifestVersion": 1,
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,
@@ -36,5 +41,8 @@
         "@deepseek-ai/dsh-client-ui-commands"
       ]
     }
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

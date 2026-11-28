@@ -46,7 +46,7 @@ A run that ends (finish or stop) is archived to `runs/<id>.json`, and a summary 
 
 ## Tools
 
-Router: `nightshift_status [task_id]`, `nightshift_plan`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read`, `nightshift_template_save`.
+Router: `nightshift_status [task_id]`, `nightshift_plan`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save … note`.
 
 Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}] }`, plus `nightshift_template_read`.
 
@@ -56,6 +56,7 @@ Rules enforced by the Host:
 - `dispatch` needs a running run, a `pending` task, and every dependency `accepted`. `restart` replaces a task's Worker that has died.
 - A report is validated as a whole: an unknown step id or a bad status rejects all of it.
 - A Worker that ends without reporting a result gets a synthetic result made from its final answer.
+- Every template save needs a `note`; it is appended to the template's change log (latest 20), and the version it replaces is kept so it can be read back by `version`.
 - `finish` needs every task `accepted` or `skipped`. It returns the run's distinct Worker lessons; the Router proposes template changes from them in chat and writes them only after the user agrees there.
 
 ## Messages to the Router

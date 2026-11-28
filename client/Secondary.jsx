@@ -1,16 +1,16 @@
 import React from 'react'
 
 import { request } from './api.js'
-import { Button, ConfirmButton, Empty, Markdown, formatTime } from './ui.jsx'
+import { Button, ConfirmButton, Disclosure, Empty, Markdown, formatTime } from './ui.jsx'
 
 function TemplateItem({ item }) {
   const [open, setOpen] = React.useState(false)
-  const [body, setBody] = React.useState(null)
+  const [record, setRecord] = React.useState(null)
   const [error, setError] = React.useState(null)
   const toggle = () => {
     setOpen(!open)
-    if (!open && body === null) {
-      request(`/template?id=${encodeURIComponent(item.id)}`).then(data => setBody(data.body), cause => setError(cause.message))
+    if (!open && record === null) {
+      request(`/template?id=${encodeURIComponent(item.id)}`).then(setRecord, cause => setError(cause.message))
     }
   }
   return (
@@ -22,7 +22,16 @@ function TemplateItem({ item }) {
       {item.description ? <div className="nw-dim">{item.description}</div> : null}
       {open ? (
         <div className="nw-template-body">
-          {error ? <p className="nw-error-text">{error}</p> : body === null ? <p className="nw-hint">正在读取…</p> : <Markdown text={body} />}
+          {error ? <p className="nw-error-text">{error}</p> : record === null ? <p className="nw-hint">正在读取…</p> : <Markdown text={record.body} />}
+          {record?.changes?.length ? (
+            <Disclosure summary={`更新记录（${record.changes.length}）`}>
+              <ul className="nw-changes">
+                {[...record.changes].reverse().map((change, index) => (
+                  <li key={index}><span className="nw-dim">{formatTime(Date.parse(change.at))}</span> {change.note}</li>
+                ))}
+              </ul>
+            </Disclosure>
+          ) : null}
           <div className="nw-dim nw-mono">{item.id}</div>
         </div>
       ) : null}
@@ -43,7 +52,7 @@ export function TemplatesTab() {
   const shown = needle ? items.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(needle)) : items
   return (
     <>
-      <p className="nw-hint">模板是 Router 积累的验证提示词，在对话里让 Router 新建或修改。</p>
+      <p className="nw-hint">模板是 Router 积累的经验。Router 会在每轮结束后提出改动，你在对话里同意后才写入；也可以直接让它新建、修改或改回去。</p>
       {items.length === 0 ? <Empty title="还没有模板" /> : (
         <>
           <input className="nw-input" type="search" placeholder="搜索模板" value={query} onChange={event => setQuery(event.target.value)} />

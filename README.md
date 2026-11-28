@@ -30,7 +30,7 @@ DSH 插件：把当前 Session 变成 **Router**。你在左侧对话里描述�
 
 - `state.json`：各 Session 当前的计划与本轮执行（格式 v3）。打开时如果发现旧格式，会另存为 `state.json.bak-*`，然后从空状态开始。
 - `runs/<runId>.json`：已结束的每一轮，内容完整，按需读取。
-- `memory/templates/<id>.md`：Router 维护的 Markdown 提示词模板。
+- `memory/templates/<id>.md`：Router 维护的 Markdown 模板，文件头里带最近 20 条更新记录；`memory/templates/.history/<id>/` 保留对应的旧版本，要改回去时 Router 能读到。
 
 ## 开发
 

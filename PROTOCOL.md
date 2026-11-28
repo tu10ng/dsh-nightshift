@@ -18,7 +18,7 @@ Session record
   run    Run | null         latest run; may belong to an older plan version
   runCount, schedule, notice (undelivered Router notification)
 
-Plan  { id, version, status, requirement, summary, templates[{templateId,name}], tasks[] }
+Plan  { id, version, status, requirement, summary, templates[{templateId,name}], job{id,name}|null, tasks[] }
 Task  { id, title, originalPrompt, goal, deliverables[], dependsOn[], limitMinutes?, limitBasis?, steps[{id,title,detail,dependsOn,limitMinutes,limitBasis?}] }
 
 Run   { id, number, status: running|finished|stopped, plan (snapshot), tasks{id → TaskRun}, finalReport }
@@ -48,11 +48,11 @@ The stage is derived, never stored:
 | accepting | current run running, every task reviewed, accepted or skipped |
 | done | current run finished |
 
-A run that ends (finish or stop) is archived to `runs/<id>.json` and indexed in the ledger under its plan's job (or 其他 when it has none), tagged with the Session that ran it. The Host never guesses a job. Each job, and 其他, keeps its latest 100 runs. On first load, the old per-Session `history` lists are imported under 其他. Running the same plan again starts a new Run.
+A run that ends (finish or stop) is archived to `runs/<id>.json` and indexed in the ledger under its plan's job (or 其他 when it has none), tagged with the Session that ran it. The Host never guesses a job: the Router names an existing one in the plan, or a new one (id + name, created when the plan is saved). The comparison baseline is the latest finished run of the same job (stopped runs never count), or of the same plan when the run has no job; `nightshift_status` and `nightshift_finish` show it task by task and step by step, aligned by id. Judging what changed is the Router's. Each job, and 其他, keeps its latest 100 runs. On first load, the old per-Session `history` lists are imported under 其他. Running the same plan again starts a new Run.
 
 ## Tools
 
-Router: `nightshift_status [task_id]`, `nightshift_plan`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save … note`.
+Router: `nightshift_status [task_id]`, `nightshift_plan … [job{id[,name,description]}]`, jobs `nightshift_jobs [query]`, `nightshift_history [job_id] [run_id [task_id]] [limit]`, `nightshift_job_save job_id [name] [description] [attach_runs]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save … note`.
 
 Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}] }`, plus `nightshift_template_read`.
 

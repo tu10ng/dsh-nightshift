@@ -218,3 +218,32 @@
   .nw-pulse, .nw-node-running { animation: none; }
   .nw-spin { animation-duration: 2s; }
 }
+
+/* -------------------------------------------------------- shared page */
+/* The main-column page: a job list on the left, the selected job on the right. */
+.nw-ov-body { display: flex; flex: 1 1 auto; min-height: 0; border-top: 1px solid var(--nw-line); }
+.nw-ov-jobs { display: flex; flex: none; flex-direction: column; gap: 2px; width: 220px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--nw-line); }
+.nw-ov-jobs button { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border: 0; border-radius: 7px; background: none; cursor: pointer; text-align: left; }
+.nw-ov-jobs button:hover { background: var(--nw-layer); }
+.nw-ov-jobs button.nw-on { background: var(--nw-layer-2); }
+.nw-ov-job-name { overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.nw-ov .nw-scroll { flex: 1 1 auto; max-width: 960px; }
+.nw-ov-bar { justify-content: space-between; margin-top: 0; }
+.nw-ov-running { border-color: color-mix(in srgb, var(--nw-brand) 40%, var(--nw-line)); }
+.nw-ov-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.nw-ov-list li { display: flex; align-items: center; gap: 7px; }
+.nw-ov-grow { flex: 1 1 auto; min-width: 0; }
+
+.nw-compare-wrap { overflow-x: auto; border: 1px solid var(--nw-line); border-radius: 10px; }
+.nw-compare { width: 100%; border-collapse: collapse; font-size: 12px; }
+.nw-compare th, .nw-compare td { padding: 4px 8px; border-bottom: 1px solid var(--nw-line); text-align: left; vertical-align: top; }
+.nw-compare thead th { background: var(--nw-layer); font-weight: 400; white-space: nowrap; }
+.nw-compare tbody th { max-width: 220px; overflow: hidden; padding-left: 20px; color: var(--nw-dim); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.nw-compare tr.nw-compare-task th { padding-left: 8px; color: var(--nw-text); font-weight: 600; }
+.nw-compare tr:last-child > * { border-bottom: 0; }
+.nw-cell { white-space: nowrap; }
+.nw-cell > span + span { margin-left: 6px; }
+.nw-cell-success > span:first-child { color: var(--nw-success); }
+.nw-cell-error > span:first-child { color: var(--nw-error); }
+.nw-cell-muted > span:first-child, .nw-cell-none > span:first-child { color: var(--nw-dim); }
+.nw-cell-changed { box-shadow: inset 3px 0 0 var(--nw-warn); background: color-mix(in srgb, var(--nw-warn) 8%, transparent); }

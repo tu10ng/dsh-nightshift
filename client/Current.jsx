@@ -38,7 +38,7 @@ function RunSummary({ run }) {
   return (
     <section className="nw-card">
       <div className="nw-card-head">
-        <h3>第 {run.number} 轮</h3>
+        <h3>{run.ordinal ? `作业第 ${run.ordinal} 次` : `第 ${run.number} 轮`}</h3>
         <Badge tone={run.status === 'running' ? 'brand' : run.status === 'finished' ? 'success' : 'muted'}>{RUN_LABEL[run.status]}</Badge>
         <span className="nw-dim">
           <Time value={run.startedAt} />

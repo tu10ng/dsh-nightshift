@@ -1,8 +1,11 @@
 import { request, stateUrl } from './api.js'
 import { NightshiftBadge } from './Badge.jsx'
+import { NightshiftGlyph, NightshiftOverview } from './Overview.jsx'
 import { NightshiftPanel } from './Panel.jsx'
 
 const TAB_ID = 'dsh-nightshift'
+/** The left Sidebar row id and the main panel key must match: that is the shell's link. */
+const PANEL_ID = 'nightshift'
 const TAB_KIND = 'nightshift'
 const TITLE = '夜班'
 const COMMAND = 'nightshift'
@@ -105,6 +108,28 @@ export default {
       order: 0,
       inject: sessionId => ({ sessionId, openPanel }),
     }, NightshiftBadge)), 'nightshift: composer chip')
+
+    // The shared page: a left Sidebar row that opens it in the main column.
+    ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main',
+      key: PANEL_ID,
+      inject: () => ({
+        sessions: services.sessions(),
+        openSession: sessionId => {
+          try {
+            ctx.get('uiWorkspace')?.openSession?.(sessionId)
+          } catch (error) {
+            warn('打开会话失败', error)
+          }
+        },
+      }),
+    }, NightshiftOverview)), 'nightshift: overview page')
+    ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+      name: 'sidebar.panellist',
+      id: PANEL_ID,
+      order: 80,
+      label: () => TITLE,
+    }, NightshiftGlyph)), 'nightshift: overview entry')
 
     ctx.inject(['sidebarRightTabs'], scope => guarded('右侧栏页面', () => scope.get('sidebarRightTabs').register({
       id: TAB_ID,

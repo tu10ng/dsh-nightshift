@@ -88,5 +88,6 @@ All routes are under `/api/nightshift`, and all go through the Host's connection
 - `GET /state?sessionId`: the panel view, including `stage`, `plan`, `run`, `history` (this Session's ledger rows) and `can.{confirm,start,stop,fresh,exit,schedule,notify}`.
 - `GET /stream?sessionId`: SSE that pushes the same view on every change.
 - `GET /run?runId`: one archived run from the ledger, whichever Session ran it.
+- `GET /overview` and `GET /overview/stream` (SSE, at most one frame a second): the shared page, `{ jobs[{…job, runs[]}], other[], running[{sessionId, runId, jobId, summary, counts, active[]}] }`, rows newest first with `ordinal` (place within the job).
 - `GET /templates` and `GET /template?id`: templates, read-only.
 - `POST /action { sessionId, action, … }`, where action is `enter | exit | confirm{planId,version} | start{planId,version} | stop | fresh | notify | schedule{time,timeZone} | unschedule`.

@@ -229,7 +229,7 @@ export function StepFlow({ steps, cancelled = false, now = Date.now() }) {
           const late = status === 'running' && step.deadline != null && now > step.deadline
           const label = status === 'stopped' ? '已停止' : late ? '进行中，已超时限' : STEP_LABEL[status]
           const timing = [
-            step.limitMinutes ? `时限 ${step.limitMinutes} 分钟` : '',
+            step.limitMinutes ? `时限 ${step.limitMinutes} 分钟${step.limitBasis ? `（${step.limitBasis}）` : ''}` : '',
             step.startedAt ? `用时 ${span((step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt)}` : '',
           ].filter(Boolean).join(' · ')
           const tip = [`${step.title}（${label}）`, timing, step.detail, step.summary].filter(Boolean).join('\n')

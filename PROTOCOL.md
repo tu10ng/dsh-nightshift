@@ -59,6 +59,7 @@ Rules enforced by the Host:
 - A Worker that ends without reporting a result gets a synthetic result made from its final answer.
 - Every template save needs a `note`; it is appended to the template's change log (latest 20), and the version it replaces is kept so it can be read back by `version`.
 - Every step has a time limit (`limitMinutes`, set by the Router); a task's own limit defaults to the sum of its steps'. A step's clock runs from the report that marks it running to the one that ends it; a task's from dispatch to its first result. Every 30 s the Host compares that with the deadline (start + limit, or the Router's latest `extend` of this attempt) and tells the Router once per deadline. It never derives limits itself.
+- The same check reminds a Router that owes a running run something (a result to review, a task to dispatch while nothing runs, the final report) when neither it nor the run has moved for 10, 20 and 40 minutes. Any Router tool call counts as moving.
 - `finish` needs every task `accepted` or `skipped`. It returns the run's distinct Worker lessons; the Router proposes template changes from them in chat and writes them only after the user agrees there.
 
 ## Messages to the Router
@@ -70,6 +71,7 @@ They are queued into the Router Session as ordinary messages that start with `ã€
 - task X submitted result vN (kind, summary);
 - task X's Worker ended without reporting;
 - a running step, or a task still without a result, passed its deadline (elapsed, limit, the Worker's latest progress);
+- the run has been waiting on the Router for a while (what it owes, for how long);
 - the Host restarted while tasks were running.
 
 If delivery fails, the text is stored in `notice`. The panel shows it, and the user can retry the delivery.

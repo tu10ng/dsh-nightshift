@@ -1,4 +1,5 @@
 import { request, stateUrl } from './api.js'
+import { NightshiftBadge } from './Badge.jsx'
 import { NightshiftPanel } from './Panel.jsx'
 
 const TAB_ID = 'dsh-nightshift'
@@ -89,6 +90,21 @@ export default {
       key: TAB_ID,
       inject: sessionId => ({ sessionId, services }),
     }, NightshiftPanel)), 'nightshift: sidebar body')
+
+    // The composer chip, beside DSH's own 计划 chip, while a Session is in Router mode.
+    const openPanel = () => {
+      try {
+        ctx.get('sidebarRight')?.openTab?.(TAB_KIND, {})
+      } catch (error) {
+        warn('打开面板失败', error)
+      }
+    }
+    ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+      name: 'conversation.input.left',
+      id: TAB_ID,
+      order: 0,
+      inject: sessionId => ({ sessionId, openPanel }),
+    }, NightshiftBadge)), 'nightshift: composer chip')
 
     ctx.inject(['sidebarRightTabs'], scope => guarded('右侧栏页面', () => scope.get('sidebarRightTabs').register({
       id: TAB_ID,

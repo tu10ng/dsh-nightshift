@@ -1,0 +1,20 @@
+/* Same compact geometry and colours as DSH's own 计划 chip next to it. */
+.nw-badge-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.nw-chip-mode { display: inline-flex; align-items: center; height: 28px; border-radius: var(--dsw-radius-sm, 6px); background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); font-size: 13px; font-weight: 500; line-height: 20px; }
+.nw-chip-mode button { display: inline-flex; align-items: center; height: 28px; margin: 0; border: none; border-radius: inherit; background: none; color: inherit; font: inherit; cursor: pointer; }
+.nw-chip-mode button:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-business-tertiary), var(--dsw-alias-state-business-primary) 6%); }
+.nw-chip-mode button:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.nw-chip-mode button:disabled { opacity: 0.6; cursor: default; }
+.nw-chip-exit { width: 26px; justify-content: center; padding: 0 0 0 4px; }
+.nw-chip-open { gap: 5px; padding: 0 8px 0 2px; }
+.nw-chip-glyph { display: block; flex: none; width: 14px; height: 14px; }
+/* The moon at rest, the circled close while the exit half is hovered or focused. */
+.nw-chip-glyph-close,
+.nw-chip-exit:hover:not(:disabled) .nw-chip-glyph-rest,
+.nw-chip-exit:focus-visible .nw-chip-glyph-rest { display: none; }
+.nw-chip-exit:hover:not(:disabled) .nw-chip-glyph-close,
+.nw-chip-exit:focus-visible .nw-chip-glyph-close { display: block; }
+.nw-chip-busy { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: nw-chip-pulse 1.4s ease-in-out infinite; }
+.nw-chip-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }
+@keyframes nw-chip-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .nw-chip-busy { animation: none; } }

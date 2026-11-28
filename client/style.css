@@ -139,7 +139,8 @@
 .nw-task { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--nw-line-2); border-radius: 12px; background: var(--nw-layer); }
 .nw-task-head { display: flex; align-items: center; gap: 7px; }
 .nw-task-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.nw-task-deps { margin-top: -5px; }
+.nw-task-deps, .nw-task-timing { margin-top: -5px; }
+.nw-task-timing.nw-late { color: var(--nw-warn); }
 .nw .nw-open-worker { flex: none; padding: 0 7px; border: 1px solid var(--nw-line-2); border-radius: 6px; background: var(--nw-bg); color: var(--nw-dim); cursor: pointer; font-size: 11px; line-height: 19px; white-space: nowrap; }
 .nw .nw-open-worker:hover { border-color: var(--nw-brand); color: var(--nw-brand); }
 .nw-label { display: block; margin-bottom: 3px; color: var(--nw-dim); font-size: 11px; font-weight: 600; }
@@ -163,6 +164,7 @@
 .nw-node-failed { border-color: var(--nw-error); background: color-mix(in srgb, var(--nw-error) 10%, var(--nw-bg)); color: var(--nw-error); }
 .nw-node-blocked { border-color: var(--nw-warn); background: color-mix(in srgb, var(--nw-warn) 10%, var(--nw-bg)); }
 .nw-node-skipped, .nw-node-stopped { border-style: dashed; color: var(--nw-dim); }
+.nw-node-late { border-color: var(--nw-warn); background: color-mix(in srgb, var(--nw-warn) 12%, var(--nw-bg)); }
 
 .nw-resultbox { display: flex; flex-direction: column; gap: 5px; margin-top: -3px; padding: 9px 10px; border: 1px solid var(--nw-line-2); border-radius: 10px; background: var(--nw-bg); }
 .nw-resultbox-done { border-color: color-mix(in srgb, var(--nw-success) 55%, var(--nw-line-2)); }

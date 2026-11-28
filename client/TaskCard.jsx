@@ -176,8 +176,25 @@ function useAvailableWidth(ref) {
   return width
 }
 
-/** Step nodes show only their title; status is the node's colour. */
-export function StepFlow({ steps, cancelled = false }) {
+/** The current time, ticking every 30 seconds while `active`. */
+function useNow(active) {
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (!active) return undefined
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [active])
+  return now
+}
+
+function span(ms) {
+  const value = ms / 60_000
+  return value < 10 ? `${Math.max(0.1, Math.round(value * 10) / 10)} 分钟` : `${Math.round(value)} 分钟`
+}
+
+/** Step nodes show only their title; status is the node's colour, amber once past its time limit. */
+export function StepFlow({ steps, cancelled = false, now = Date.now() }) {
   const marker = `nw-arrow-${React.useId().replace(/[^\w-]/g, '')}`
   const scrollRef = React.useRef(null)
   const measureRef = React.useRef(null)
@@ -209,10 +226,15 @@ export function StepFlow({ steps, cancelled = false }) {
         {steps.map(step => {
           const status = cancelled && step.status === 'running' ? 'stopped' : step.status ?? 'pending'
           const { x, y, width } = layout.box.get(step.id)
-          const label = status === 'stopped' ? '已停止' : STEP_LABEL[status]
-          const tip = [`${step.title}（${label}）`, step.detail, step.summary].filter(Boolean).join('\n')
+          const late = status === 'running' && step.deadline != null && now > step.deadline
+          const label = status === 'stopped' ? '已停止' : late ? '进行中，已超时限' : STEP_LABEL[status]
+          const timing = [
+            step.limitMinutes ? `时限 ${step.limitMinutes} 分钟` : '',
+            step.startedAt ? `用时 ${span((step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt)}` : '',
+          ].filter(Boolean).join(' · ')
+          const tip = [`${step.title}（${label}）`, timing, step.detail, step.summary].filter(Boolean).join('\n')
           return (
-            <div key={step.id} className={`nw-node nw-node-${status}`} style={{ left: x, top: y, width, height: NODE_H }} title={tip} aria-label={`${step.title}：${label}`}>
+            <div key={step.id} className={`nw-node nw-node-${status}${late ? ' nw-node-late' : ''}`} style={{ left: x, top: y, width, height: NODE_H }} title={tip} aria-label={`${step.title}：${label}`}>
               {step.title}
             </div>
           )
@@ -280,7 +302,7 @@ function Records({ task }) {
   const older = (task.results ?? []).slice(0, -1)
   const followups = task.followups ?? []
   const progress = task.progress ?? []
-  if (older.length + followups.length + progress.length === 0) return null
+  if (older.length + followups.length + progress.length + (task.extensions?.length ?? 0) === 0) return null
   return (
     <Disclosure summary="过程记录" className="nw-records">
       {followups.map(item => (
@@ -297,6 +319,12 @@ function Records({ task }) {
           {[...progress].reverse().map((item, index) => <li key={index}><span className="nw-dim"><Time value={item.at} /></span> {item.summary}</li>)}
         </ul>
       ) : null}
+      {(task.extensions ?? []).map((item, index) => (
+        <div key={`x${index}`} className="nw-log">
+          <span className="nw-dim"><Time value={item.at} /> Router 延长时限</span>
+          <div>{item.stepId ? `「${task.steps.find(step => step.id === item.stepId)?.title ?? item.stepId}」` : '整个任务'}再给 {item.minutes} 分钟{item.reason ? `：${item.reason}` : ''}</div>
+        </div>
+      ))}
       {task.worker ? <div className="nw-dim nw-mono">Worker {task.worker.name}</div> : null}
     </Disclosure>
   )
@@ -308,6 +336,9 @@ export function TaskCard({ task, titles, services, parentSessionId }) {
   const badge = taskBadge(task)
   const activity = useSessionActivity(services, task.status === 'running' ? task.worker?.sessionId : null)
   const open = task.worker && parentSessionId ? services?.openWorker?.() : null
+  const running = task.status === 'running'
+  const now = useNow(running)
+  const late = running && task.deadline != null && now > task.deadline
   return (
     <li className="nw-task" data-status={task.status ?? 'plan'}>
       <div className="nw-task-head">
@@ -332,12 +363,17 @@ export function TaskCard({ task, titles, services, parentSessionId }) {
           </button>
         ) : null}
       </div>
+      {running && task.startedAt ? (
+        <div className={`nw-dim nw-task-timing${late ? ' nw-late' : ''}`}>
+          已进行 {span(now - task.startedAt)}{task.deadline != null ? ` · 时限 ${span(task.deadline - task.startedAt)}` : ''}{late ? '，已超时限，Router 会去查看' : ''}
+        </div>
+      ) : null}
       {task.dependsOn.length ? <div className="nw-dim nw-task-deps">在「{task.dependsOn.map(id => titles.get(id) ?? id).join('」「')}」之后</div> : null}
       <div className="nw-prompt">
         <span className="nw-prompt-label">原始 prompt：</span>
         <Clamp text={`“${task.originalPrompt}”`} lines={3} />
       </div>
-      {task.steps.length ? <StepFlow steps={task.steps} cancelled={task.status === 'cancelled'} /> : null}
+      {task.steps.length ? <StepFlow steps={task.steps} cancelled={task.status === 'cancelled'} now={now} /> : null}
       {plan ? null : (
         <>
           <span className="nw-label">结果</span>

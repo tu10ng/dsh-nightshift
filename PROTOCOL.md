@@ -19,12 +19,13 @@ Session record
   runCount, schedule, notice (undelivered Router notification), history[] (run summaries)
 
 Plan  { id, version, status, requirement, summary, templates[{templateId,name}], tasks[] }
-Task  { id, title, originalPrompt, goal, deliverables[], dependsOn[], steps[{id,title,detail,dependsOn}] }
+Task  { id, title, originalPrompt, goal, deliverables[], dependsOn[], limitMinutes?, steps[{id,title,detail,dependsOn,limitMinutes}] }
 
 Run   { id, number, status: running|finished|stopped, plan (snapshot), tasks{id → TaskRun}, finalReport }
-TaskRun { status, worker{sessionId,name}, steps{id → {status,summary,at}},
+TaskRun { status, worker{sessionId,name}, steps{id → {status,summary,at,startedAt,endedAt}},
           progress[], results[{version,kind,summary,details,artifacts,issues,lessons,synthetic}],
-          followups[], review{notes}, error }
+          followups[], review{notes}, error,
+          extensions[{stepId,startedAt,minutes,reason,at,deadline}], alerted{key → at} }
 ```
 
 Task status: `pending → running → review → accepted`, plus `skipped` (Router) and `cancelled` (user stop). A follow-up moves `review → running`. The latest result's kind (`done | blocked | failed`) is kept apart from the status, so a failure stays visible after it is accepted.
@@ -46,7 +47,7 @@ A run that ends (finish or stop) is archived to `runs/<id>.json`, and a summary 
 
 ## Tools
 
-Router: `nightshift_status [task_id]`, `nightshift_plan`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save … note`.
+Router: `nightshift_status [task_id]`, `nightshift_plan`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save … note`.
 
 Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}] }`, plus `nightshift_template_read`.
 
@@ -57,6 +58,7 @@ Rules enforced by the Host:
 - A report is validated as a whole: an unknown step id or a bad status rejects all of it.
 - A Worker that ends without reporting a result gets a synthetic result made from its final answer.
 - Every template save needs a `note`; it is appended to the template's change log (latest 20), and the version it replaces is kept so it can be read back by `version`.
+- Every step has a time limit (`limitMinutes`, set by the Router); a task's own limit defaults to the sum of its steps'. A step's clock runs from the report that marks it running to the one that ends it; a task's from dispatch to its first result. Every 30 s the Host compares that with the deadline (start + limit, or the Router's latest `extend` of this attempt) and tells the Router once per deadline. It never derives limits itself.
 - `finish` needs every task `accepted` or `skipped`. It returns the run's distinct Worker lessons; the Router proposes template changes from them in chat and writes them only after the user agrees there.
 
 ## Messages to the Router
@@ -67,6 +69,7 @@ They are queued into the Router Session as ordinary messages that start with `�
 - the daily schedule fired;
 - task X submitted result vN (kind, summary);
 - task X's Worker ended without reporting;
+- a running step, or a task still without a result, passed its deadline (elapsed, limit, the Worker's latest progress);
 - the Host restarted while tasks were running.
 
 If delivery fails, the text is stored in `notice`. The panel shows it, and the user can retry the delivery.

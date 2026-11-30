@@ -4,7 +4,8 @@ import { useSessionActivity } from './api.js'
 import { RESULT_LABEL, STEP_LABEL, taskBadge } from './labels.js'
 import { Badge, Clamp, Disclosure, Markdown, Time } from './ui.jsx'
 
-const NODE_H = 34
+/** A node holds its title and, under it, its run time against the expected time. */
+const NODE_H = 44
 const MIN_W = 64
 /** Content wider than this ellipsizes; the full title is in the tooltip. */
 const MAX_W = 200
@@ -188,6 +189,12 @@ function useNow(active) {
   return now
 }
 
+/** Minutes for a node's clock line: one decimal under ten, "分" only. */
+function short(ms) {
+  const value = ms / 60_000
+  return value < 10 ? `${Math.max(0.1, Math.round(value * 10) / 10)}` : `${Math.round(value)}`
+}
+
 function span(ms) {
   const value = ms / 60_000
   return value < 10 ? `${Math.max(0.1, Math.round(value * 10) / 10)} 分钟` : `${Math.round(value)} 分钟`
@@ -232,11 +239,16 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
             step.limitMinutes ? `时限 ${step.limitMinutes} 分钟${step.limitBasis ? `（${step.limitBasis}）` : ''}` : '',
             step.startedAt ? `用时 ${span((step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt)}` : '',
           ].filter(Boolean).join(' · ')
+          const used = step.startedAt ? (step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt : null
+          const clock = used != null
+            ? `${short(used)}${step.limitMinutes ? ` / ${step.limitMinutes} 分` : ''}`
+            : step.limitMinutes ? (status === 'pending' ? `预计 ${step.limitMinutes} 分` : `未计时 / ${step.limitMinutes} 分`) : ''
           const before = previous?.steps.find(item => item.id === step.id)
           const tip = [`${step.title}（${label}）`, timing, before ? `上一次：${pastLabel(before, false)}` : '', step.detail, step.summary].filter(Boolean).join('\n')
           return (
             <div key={step.id} className={`nw-node nw-node-${status}${late ? ' nw-node-late' : ''}`} style={{ left: x, top: y, width, height: NODE_H }} title={tip} aria-label={`${step.title}：${label}`}>
-              {step.title}
+              <span className="nw-node-title">{step.title}</span>
+              {clock ? <span className="nw-node-clock">{clock}</span> : null}
             </div>
           )
         })}
@@ -332,6 +344,37 @@ function Records({ task }) {
 }
 
 /** One task: title, the user's original words, the step flow, and its result. */
+/** The plan's expectation for a task: its own limit, else its steps' limits added up. */
+function expectedMinutes(task) {
+  if (task.limitMinutes) return task.limitMinutes
+  const sum = task.steps.reduce((total, step) => total + (step.limitMinutes ?? 0), 0)
+  return sum > 0 ? Math.round(sum * 10) / 10 : null
+}
+
+/**
+ * How long the task has run (or took, up to its first result) next to what the
+ * plan expects; before it runs, only the expectation. The Router's extension,
+ * when there is one, replaces the plan's figure while it runs.
+ */
+function Timing({ task, now, late }) {
+  const expected = expectedMinutes(task)
+  const plan = expected ? `预计 ${expected} 分钟内` : ''
+  const first = task.results?.[0]
+  let text = ''
+  if (task.status === 'running' && task.startedAt && !first) {
+    const limit = task.deadline != null ? `预计 ${span(task.deadline - task.startedAt)}内` : plan
+    text = `已运行 ${span(now - task.startedAt)}${limit ? ` · ${limit}` : ''}${late ? '，已超时限，Router 会去查看' : ''}`
+  } else if (first && task.startedAt) {
+    text = `用时 ${span(first.at - task.startedAt)}${plan ? `（${plan}）` : ''}${task.status === 'running' ? ' · 正在补充' : ''}`
+  } else if ((task.status === 'cancelled' || task.status === 'skipped') && task.startedAt) {
+    text = `运行 ${span((task.updatedAt ?? now) - task.startedAt)}后${task.status === 'cancelled' ? '取消' : '跳过'}${plan ? `（${plan}）` : ''}`
+  } else if (task.status === null || task.status === 'pending') {
+    text = plan
+  }
+  if (!text) return null
+  return <div className={`nw-dim nw-task-timing${late ? ' nw-late' : ''}`}>{text}</div>
+}
+
 /** A task or step in the comparison run, in words: what came of it and how long it took. */
 function pastLabel(item, isTask) {
   const status = isTask
@@ -373,11 +416,7 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline }) 
           </button>
         ) : null}
       </div>
-      {running && task.startedAt ? (
-        <div className={`nw-dim nw-task-timing${late ? ' nw-late' : ''}`}>
-          已进行 {span(now - task.startedAt)}{task.deadline != null ? ` · 时限 ${span(task.deadline - task.startedAt)}` : ''}{late ? '，已超时限，Router 会去查看' : ''}
-        </div>
-      ) : null}
+      <Timing task={task} now={now} late={late} />
       {previous ? (
         <div className="nw-dim nw-task-deps" title={`对照：${baseline.ordinal ? `作业第 ${baseline.ordinal} 次执行` : '同一计划上一次完成的执行'}`}>
           上一次：{pastLabel(previous, true)}（<Time value={baseline.endedAt} />）

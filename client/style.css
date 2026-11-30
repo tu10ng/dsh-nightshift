@@ -159,7 +159,10 @@
 /* Measured off to the side at full width, without widening the scroller. */
 .nw-flow-measure { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; white-space: nowrap; }
 .nw-flow-measure .nw-node { position: static; display: inline-block; font-weight: 600; }
-.nw-node { position: absolute; display: block; padding: 0 12px; line-height: 31px; text-align: center; overflow: hidden; border: 1.5px solid var(--nw-line-2); border-radius: 9px; background: var(--nw-bg); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.nw-node { position: absolute; display: flex; flex-direction: column; justify-content: center; padding: 0 12px; text-align: center; overflow: hidden; border: 1.5px solid var(--nw-line-2); border-radius: 9px; background: var(--nw-bg); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.nw-node-title { overflow: hidden; text-overflow: ellipsis; }
+.nw-node-clock { overflow: hidden; color: var(--nw-dim); font-size: 10.5px; font-weight: 400; line-height: 13px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
+.nw-node-late .nw-node-clock { color: var(--nw-warn); font-weight: 600; }
 .nw-node-running { border-color: var(--nw-brand); background: color-mix(in srgb, var(--nw-brand) 8%, var(--nw-bg)); font-weight: 600; animation: nw-glow 1.6s ease-in-out infinite; }
 .nw-node-done { border-color: var(--nw-success); background: color-mix(in srgb, var(--nw-success) 10%, var(--nw-bg)); }
 .nw-node-failed { border-color: var(--nw-error); background: color-mix(in srgb, var(--nw-error) 10%, var(--nw-bg)); color: var(--nw-error); }

@@ -175,6 +175,11 @@
 .nw-resultbox-failed, .nw-resultbox-blocked { border-color: color-mix(in srgb, var(--nw-error) 55%, var(--nw-line-2)); }
 .nw-result-head { display: flex; align-items: center; gap: 6px; }
 .nw-resultbox .nw-disclosure { margin-top: 0; }
+.nw-fold { padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.nw-fold:hover { color: var(--nw-text); }
+.nw-resultbox-folded { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nw-resultbox-folded:hover { background: var(--nw-layer); }
+.nw-result-preview { flex: 1; min-width: 0; overflow: hidden; color: var(--nw-dim); text-overflow: ellipsis; white-space: nowrap; }
 .nw-artifacts { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 11.5px; }
 .nw-artifacts li { display: flex; flex-wrap: wrap; gap: 0 6px; }
 .nw-artifacts code { overflow-wrap: anywhere; }

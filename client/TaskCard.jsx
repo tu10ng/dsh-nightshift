@@ -2,7 +2,7 @@ import React from 'react'
 
 import { useSessionActivity } from './api.js'
 import { RESULT_LABEL, STEP_LABEL, taskBadge } from './labels.js'
-import { Badge, Clamp, Disclosure, Markdown, Time } from './ui.jsx'
+import { Badge, Clamp, Disclosure, Markdown, Time, plainLine } from './ui.jsx'
 
 /** A node holds its title and, under it, its run time against the expected time. */
 const NODE_H = 44
@@ -263,9 +263,21 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
 }
 
 
-function ResultBox({ task }) {
+/** Folded, the box keeps one line: the verdict and the result's first line; clicking it unfolds. */
+function ResultBox({ task, folded = false, onUnfold }) {
   const results = task.results ?? []
   const result = results.at(-1)
+  if (folded && result) {
+    return (
+      <button type="button" className={`nw-resultbox nw-resultbox-folded nw-resultbox-${result.kind}`} title="展开结果" onClick={onUnfold}>
+        <span className="nw-result-head">
+          <Badge tone={result.kind === 'done' ? 'success' : 'error'}>{RESULT_LABEL[result.kind]}</Badge>
+          <span className="nw-result-preview">{plainLine(result.summary.split('\n').filter(line => !/^#+\s/.test(line)).join('\n')) || plainLine(result.summary)}</span>
+          <span className="nw-dim"><Time value={result.at} /></span>
+        </span>
+      </button>
+    )
+  }
   const supplementing = task.status === 'running' && result
   let empty = null
   if (!result) {
@@ -397,6 +409,8 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline }) 
   const running = task.status === 'running'
   const now = useNow(running)
   const late = running && task.deadline != null && now > task.deadline
+  const [folded, setFolded] = React.useState(true)
+  const foldable = (task.results?.length ?? 0) > 0
   return (
     <li className="nw-task" data-status={task.status ?? 'plan'}>
       <div className="nw-task-head">
@@ -435,9 +449,13 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline }) 
       {task.steps.length ? <StepFlow steps={task.steps} cancelled={task.status === 'cancelled'} now={now} previous={previous} /> : null}
       {plan ? null : (
         <>
-          <span className="nw-label">结果</span>
-          <ResultBox task={task} />
-          <Records task={task} />
+          {foldable ? (
+            <button type="button" className="nw-label nw-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+              <span aria-hidden="true">{folded ? '▸' : '▾'}</span> 结果
+            </button>
+          ) : <span className="nw-label">结果</span>}
+          <ResultBox task={task} folded={foldable && folded} onUnfold={() => setFolded(false)} />
+          {foldable && folded ? null : <Records task={task} />}
         </>
       )}
     </li>

@@ -1,8 +1,8 @@
 import React from 'react'
 
 import { useSessionActivity } from './api.js'
-import { RESULT_LABEL, STEP_LABEL, taskBadge } from './labels.js'
-import { Badge, Clamp, Disclosure, Markdown, Time, previewLine } from './ui.jsx'
+import { GOAL_LABEL, RESULT_LABEL, STEP_LABEL, goalTone, taskBadge } from './labels.js'
+import { Badge, Clamp, Disclosure, Markdown, Time, plainLine, previewLine } from './ui.jsx'
 
 /** A node holds its title and, under it, its run time against the expected time. */
 const NODE_H = 44
@@ -263,6 +263,53 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
 }
 
 
+/** A job task's goals, each with its verdict once reported. */
+function GoalLine({ names, results = {} }) {
+  if (names.length === 0) return null
+  return (
+    <div className="nw-goalline">
+      <span className="nw-prompt-label">目标：</span>
+      {names.map(name => {
+        const result = results?.[name]
+        return (
+          <span key={name} className="nw-goalchip" title={result ? `${GOAL_LABEL[result.status]} · ${result.value}` : '还没有结果'}>
+            <i className={`nw-gdot nw-tone-${result ? goalTone(result.status) : 'muted'}`} />{name}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+/** The folded result line's goal verdicts, one dot each. */
+function GoalDots({ results = {} }) {
+  const entries = Object.entries(results ?? {})
+  if (entries.length === 0) return null
+  return (
+    <span className="nw-goaldots">
+      {entries.map(([name, result]) => <i key={name} className={`nw-gdot nw-tone-${goalTone(result.status)}`} title={`${name}：${result.value}`} />)}
+    </span>
+  )
+}
+
+/** What the task reported for each goal, and the code it ran. */
+function GoalTable({ results = {}, revision = null }) {
+  const entries = Object.entries(results ?? {})
+  if (entries.length === 0 && !revision) return null
+  return (
+    <div className="nw-goaltable">
+      {entries.map(([name, result]) => (
+        <div key={name} className="nw-goalrow">
+          <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
+          <span className="nw-goalvalue">{result.value}</span>
+          {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
+        </div>
+      ))}
+      {revision?.commit ? <div className="nw-dim nw-mono">代码 {revision.branch ? `${revision.branch}@` : ''}{revision.commit.slice(0, 10)}</div> : null}
+    </div>
+  )
+}
+
 /** Folded, the box keeps one line: the verdict and the result's first line; clicking it unfolds. */
 function ResultBox({ task, folded = false, onUnfold }) {
   const results = task.results ?? []
@@ -272,6 +319,7 @@ function ResultBox({ task, folded = false, onUnfold }) {
       <button type="button" className={`nw-resultbox nw-resultbox-folded nw-resultbox-${result.kind}`} title="展开结果" onClick={onUnfold}>
         <span className="nw-result-head">
           <Badge tone={result.kind === 'done' ? 'success' : 'error'}>{RESULT_LABEL[result.kind]}</Badge>
+          <GoalDots results={task.goalResults} />
           <span className="nw-result-preview">{previewLine(result.summary)}</span>
           <span className="nw-dim"><Time value={result.at} /></span>
         </span>
@@ -297,6 +345,7 @@ function ResultBox({ task, folded = false, onUnfold }) {
             <span className="nw-dim nw-push"><Time value={result.at} /></span>
           </div>
           {result.synthetic ? <p className="nw-hint">Worker 没有主动汇报，以下是它结束时的回答。</p> : null}
+          <GoalTable results={task.goalResults} revision={task.revision} />
           <Markdown text={result.summary} />
           {result.details && result.details !== result.summary ? (
             <Disclosure summary="完整结果">
@@ -400,7 +449,7 @@ function pastLabel(item, isTask) {
   return item.ms != null ? `${status} · ${short(item.ms)}` : status
 }
 
-export function TaskCard({ task, titles, services, parentSessionId, baseline }) {
+export function TaskCard({ task, job = null, titles, services, parentSessionId, baseline }) {
   const previous = baseline?.tasks?.find(item => item.id === task.id) ?? null
   const plan = task.status === null
   const badge = taskBadge(task)
@@ -442,10 +491,13 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline }) 
         </div>
       ) : null}
       {task.dependsOn.length ? <div className="nw-dim nw-task-deps">在「{task.dependsOn.map(id => titles.get(id) ?? id).join('」「')}」之后</div> : null}
-      <div className="nw-prompt">
-        <span className="nw-prompt-label">原始 prompt：</span>
-        <Clamp text={`“${task.originalPrompt}”`} lines={3} />
-      </div>
+      {job ? <GoalLine names={task.goals?.length ? task.goals : job.goals.map(goal => goal.name)} results={task.goalResults} /> : null}
+      {task.originalPrompt ? (
+        <div className="nw-prompt">
+          <span className="nw-prompt-label">原始 prompt：</span>
+          <Clamp text={`“${task.originalPrompt}”`} lines={3} />
+        </div>
+      ) : null}
       {task.steps.length ? <StepFlow steps={task.steps} cancelled={task.status === 'cancelled'} now={now} previous={previous} /> : null}
       {plan ? null : (
         <>
@@ -462,11 +514,11 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline }) 
   )
 }
 
-export function TaskList({ tasks, services, parentSessionId, baseline = null }) {
+export function TaskList({ tasks, job = null, services, parentSessionId, baseline = null }) {
   const titles = new Map(tasks.map(task => [task.id, task.title]))
   return (
     <ul className="nw-tasks">
-      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baseline} />)}
+      {tasks.map(task => <TaskCard key={task.id} task={task} job={job} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baseline} />)}
     </ul>
   )
 }

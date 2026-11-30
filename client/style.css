@@ -232,31 +232,114 @@
   .nw-spin { animation-duration: 2s; }
 }
 
-/* -------------------------------------------------------- shared page */
-/* The main-column page: a job list on the left, the selected job on the right. */
-.nw-ov-body { display: flex; flex: 1 1 auto; min-height: 0; border-top: 1px solid var(--nw-line); }
-.nw-ov-jobs { display: flex; flex: none; flex-direction: column; gap: 2px; width: 220px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--nw-line); }
-.nw-ov-jobs button { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border: 0; border-radius: 7px; background: none; cursor: pointer; text-align: left; }
-.nw-ov-jobs button:hover { background: var(--nw-layer); }
-.nw-ov-jobs button.nw-on { background: var(--nw-layer-2); }
-.nw-ov-job-name { overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
-.nw-ov .nw-scroll { flex: 1 1 auto; max-width: 960px; }
-.nw-ov-bar { justify-content: space-between; margin-top: 0; }
+/* -------------------------------------------------------- 作业 page */
+/* The main-column page: the job table, a job's history by commit, its definition and runs. */
+.nw-ov .nw-header { flex-wrap: wrap; }
+.nw-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.nw-crumbs .nw-link { font-size: 12px; }
+.nw-ov .nw-scroll { border-top: 1px solid var(--nw-line); gap: 10px; }
+.nw-ov .nw-alert { margin: 0; }
 .nw-ov-running { border-color: color-mix(in srgb, var(--nw-brand) 40%, var(--nw-line)); }
 .nw-ov-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
 .nw-ov-list li { display: flex; align-items: center; gap: 7px; }
 .nw-ov-grow { flex: 1 1 auto; min-width: 0; }
+.nw-ov-other { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 9px 10px; border: 1px dashed var(--nw-line-2); border-radius: 10px; background: none; cursor: pointer; text-align: left; font-size: 12.5px; }
+.nw-ov-other:hover { border-color: var(--nw-brand); }
+.nw-mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.nw-version { color: var(--nw-dim); font-size: 11px; }
+.nw-commit { color: var(--nw-dim); }
 
-.nw-compare-wrap { overflow-x: auto; border: 1px solid var(--nw-line); border-radius: 10px; }
-.nw-compare { width: 100%; border-collapse: collapse; font-size: 12px; }
-.nw-compare th, .nw-compare td { padding: 4px 8px; border-bottom: 1px solid var(--nw-line); text-align: left; vertical-align: top; }
-.nw-compare thead th { background: var(--nw-layer); font-weight: 400; white-space: nowrap; }
-.nw-compare tbody th { max-width: 220px; overflow: hidden; padding-left: 20px; color: var(--nw-dim); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.nw-compare tr.nw-compare-task th { padding-left: 8px; color: var(--nw-text); font-weight: 600; }
-.nw-compare tr:last-child > * { border-bottom: 0; }
-.nw-cell { white-space: nowrap; }
-.nw-cell > span + span { margin-left: 6px; }
-.nw-cell-success > span:first-child { color: var(--nw-success); }
-.nw-cell-error > span:first-child { color: var(--nw-error); }
-.nw-cell-muted > span:first-child, .nw-cell-none > span:first-child { color: var(--nw-dim); }
-.nw-cell-changed { box-shadow: inset 3px 0 0 var(--nw-warn); background: color-mix(in srgb, var(--nw-warn) 8%, transparent); }
+/* Tables share one frame: horizontal scroll inside rounded borders, sticky first column. */
+.nw-table-wrap { overflow-x: auto; border: 1px solid var(--nw-line); border-radius: 9px; background: var(--nw-bg); }
+.nw-jt, .nw-hist, .nw-cmp-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.nw-jt th, .nw-jt td, .nw-hist th, .nw-hist td, .nw-cmp-table th, .nw-cmp-table td { padding: 6px 10px; border-bottom: 1px solid var(--nw-line); text-align: left; vertical-align: middle; }
+.nw-jt thead th, .nw-hist thead th, .nw-cmp-table thead th { background: var(--nw-layer); color: var(--nw-dim); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.nw-jt tbody tr:last-child > *, .nw-hist tbody tr:last-child > *, .nw-cmp-table tbody tr:last-child > * { border-bottom: 0; }
+.nw-jt tbody tr:hover > *, .nw-hist tbody tr:hover > * { background: color-mix(in srgb, var(--nw-layer) 70%, transparent); }
+
+/* 作业表 */
+.nw-jt-group { display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px; }
+.nw-jt-group .nw-card-head h3 { font-size: 13.5px; }
+.nw-jt .nw-jt-sec { color: var(--nw-text); text-align: center; }
+.nw-jt .nw-jt-goals { border-left: 1px solid var(--nw-line-2); }
+.nw-jt-name { position: sticky; left: 0; z-index: 1; min-width: 180px; max-width: 280px; background: var(--nw-bg); }
+.nw-jt thead .nw-jt-name { background: var(--nw-layer); }
+.nw-jt tbody th.nw-jt-name { font-weight: 400; }
+.nw-jt-name-in { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nw-jt-open { overflow: hidden; font-size: 12.5px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.nw-jt-cond { color: var(--nw-text); white-space: nowrap; }
+.nw-jt-na { background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--nw-line) 60%, transparent) 5px 6px); }
+.nw-jt-last { white-space: nowrap; }
+.nw-jt-act { width: 1%; text-align: right; white-space: nowrap; }
+
+/* A goal result: verdict dot, value, change. */
+.nw-gval { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; white-space: nowrap; }
+.nw-gtext { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.nw-gval-none { color: var(--nw-dim); }
+.nw-gdot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--nw-line-2); }
+.nw-gdot.nw-tone-success { background: var(--nw-success); }
+.nw-gdot.nw-tone-warn { background: var(--nw-warn); }
+.nw-gdot.nw-tone-error { background: var(--nw-error); }
+.nw-delta { color: var(--nw-dim); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+
+/* A job */
+.nw-job-head .nw-card-head h3 { font-size: 14px; }
+.nw-job-meta { margin-top: 0; font-size: 12px; }
+.nw-conds { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.nw-cond { padding: 1px 8px; border: 1px solid var(--nw-line-2); border-radius: 999px; background: var(--nw-bg); font-size: 11.5px; }
+.nw-subtabs { margin: 0; }
+.nw-hist-bar { margin-top: 0; gap: 12px; }
+.nw-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
+
+/* History by commit */
+.nw-hist-goal { position: sticky; left: 0; z-index: 1; min-width: 140px; max-width: 220px; overflow: hidden; background: var(--nw-bg); text-overflow: ellipsis; white-space: nowrap; }
+.nw-hist thead .nw-hist-goal { background: var(--nw-layer); }
+.nw-hist tbody th.nw-hist-goal { font-weight: 600; }
+.nw-hist-old th.nw-hist-goal, .nw-hist-old td { color: var(--nw-dim); }
+.nw-hist-trend { width: 72px; padding-left: 4px; padding-right: 4px; }
+.nw-hist thead th:not(.nw-hist-goal):not(.nw-hist-trend) { padding: 0; }
+.nw-col { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 5px 10px; border: 0; background: none; color: var(--nw-text); cursor: pointer; font-size: 11px; font-weight: 600; text-align: left; }
+.nw-col:hover { background: var(--nw-layer-2); }
+.nw-hist th.nw-col-on { box-shadow: inset 0 -2px 0 var(--nw-brand); }
+.nw-hist td.nw-col-on { background: color-mix(in srgb, var(--nw-brand) 5%, transparent); }
+.nw-hcell { padding: 0; }
+.nw-hist td.nw-hcell { padding: 0; }
+.nw-hcell-btn { display: block; width: 100%; padding: 6px 10px; border: 0; background: none; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.nw-hcell-btn:hover { background: var(--nw-layer-2); }
+.nw-hcell-changed { box-shadow: inset 3px 0 0 var(--nw-warn); }
+.nw-hcell-changed.nw-hcell-error { box-shadow: inset 3px 0 0 var(--nw-error); background: color-mix(in srgb, var(--nw-error) 7%, transparent); }
+.nw-hcell-changed.nw-hcell-success { box-shadow: inset 3px 0 0 var(--nw-success); background: color-mix(in srgb, var(--nw-success) 7%, transparent); }
+.nw-hcell-changed.nw-hcell-warn { background: color-mix(in srgb, var(--nw-warn) 8%, transparent); }
+.nw-hcell-on .nw-hcell-btn { outline: 2px solid var(--nw-brand); outline-offset: -2px; }
+.nw-spark { display: block; overflow: visible; }
+.nw-spark polyline { fill: none; stroke: var(--nw-dim); stroke-width: 1.3; stroke-linejoin: round; }
+.nw-spark circle { fill: var(--nw-line-2); }
+.nw-spark circle.nw-tone-success { fill: var(--nw-success); }
+.nw-spark circle.nw-tone-warn { fill: var(--nw-warn); }
+.nw-spark circle.nw-tone-error { fill: var(--nw-error); }
+.nw-spark-none { display: block; height: 18px; }
+.nw-cell-detail { border-color: color-mix(in srgb, var(--nw-brand) 40%, var(--nw-line)); }
+.nw-cell-value { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nw-cmp { border-color: color-mix(in srgb, var(--nw-brand) 40%, var(--nw-line)); }
+.nw-cmp-table td { vertical-align: top; }
+.nw-cmp-note { max-width: 320px; margin-top: 2px; overflow: hidden; color: var(--nw-dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.nw-cmp-delta { display: flex; flex-wrap: wrap; gap: 8px; white-space: nowrap; }
+.nw-cmp-changed > th { box-shadow: inset 3px 0 0 var(--nw-warn); }
+.nw-cmp-changed.nw-hcell-error > th { box-shadow: inset 3px 0 0 var(--nw-error); }
+.nw-cmp-changed.nw-hcell-success > th { box-shadow: inset 3px 0 0 var(--nw-success); }
+
+/* Definition and runs */
+.nw-goal-list, .nw-change-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 16px; font-size: 12px; }
+.nw-jobline { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px solid var(--nw-line); font-size: 12px; }
+.nw-jobline-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.nw-jobline-conds { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.nw-goalline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; }
+.nw-goalchip { display: inline-flex; align-items: center; gap: 4px; }
+.nw-goaldots { display: inline-flex; flex: none; gap: 3px; }
+.nw-goaltable { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: 7px; background: var(--nw-layer); font-size: 12px; }
+.nw-goalrow { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.nw-goalname { display: inline-flex; flex: none; align-items: center; gap: 5px; }
+.nw-goalvalue { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nw-goalnote { min-width: 0; overflow: hidden; color: var(--nw-dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.nw-history-goals { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; }
+.nw-history-goals span { display: inline-flex; align-items: center; gap: 4px; }

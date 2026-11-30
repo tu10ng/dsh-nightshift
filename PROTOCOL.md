@@ -18,18 +18,25 @@ Session record
   run    Run | null         latest run; may belong to an older plan version
   runCount, schedule, notice (undelivered Router notification)
 
-Plan  { id, version, status, requirement, summary, templates[{templateId,name}], job{id,name}|null, tasks[] }
-Task  { id, title, originalPrompt, goal, deliverables[], dependsOn[], limitMinutes?, limitBasis?, steps[{id,title,detail,dependsOn,limitMinutes,limitBasis?}] }
+Plan  { id, version, status, requirement, summary, templates[{templateId,name}], job|null, tasks[] }
+      job is a snapshot of the job's definition when the plan was saved: { id, name, version, service, conditions[], goals[] }
+Task  { id, title, originalPrompt (optional in a job's plan), goal, deliverables[], dependsOn[], goals[] (job goal names),
+        limitMinutes?, limitBasis?, steps[{id,title,detail,dependsOn,limitMinutes,limitBasis?}] }
 
 Run   { id, number, status: running|finished|stopped, plan (snapshot), tasks{id → TaskRun}, finalReport }
 Ledger (shared by every Session)
-  jobs.json        Job { id, name, description }: one piece of recurring work, named by a Router
-  runs/index.json  one row per ended run { runId, sessionId, jobId|null, planId, number, status,
-                   startedAt, endedAt, counts, tasks[{id,title,status,outcome,ms,steps[{id,title,status,ms}]}] }
+  jobs.json        Job { id, name, service, conditions[{name,value}], goals[{name,note}], doc, version,
+                   changes[{at,version,note}] }: the stable description of one piece of recurring work
+  jobs/<id>/<v>.json  each earlier version of a job's definition
+  runs/index.json  one row per ended run { runId, sessionId, jobId|null, jobVersion, planId, number, status,
+                   startedAt, endedAt, counts, revision{branch,commit,committedAt}|null,
+                   goals{name → {status,value,number,note,revision}},
+                   tasks[{id,title,status,outcome,ms,steps[{id,title,status,ms}]}] }
 
 TaskRun { status, worker{sessionId,name}, steps{id → {status,summary,at,startedAt,endedAt}},
           progress[], results[{version,kind,summary,details,artifacts,issues,lessons,synthetic}],
-          followups[], review{notes}, error,
+          followups[], review{notes}, goals{name → {status: pass|warn|fail|untested, value, number|null, note, at}},
+          revision{branch,commit,committedAt,at}|null, error,
           extensions[{stepId,startedAt,minutes,reason,at,deadline}], alerted{key → at} }
 ```
 
@@ -48,7 +55,13 @@ The stage is derived, never stored:
 | accepting | current run running, every task reviewed, accepted or skipped |
 | done | current run finished |
 
-A run that ends (finish or stop) is archived to `runs/<id>.json` and indexed in the ledger under its plan's job (or 其他 when it has none), tagged with the Session that ran it. The Host never guesses a job: the Router names an existing one in the plan, or a new one (id + name, created when the plan is saved). The comparison baseline is the latest finished run of the same job (stopped runs never count), or of the same plan when the run has no job; `nightshift_status` and `nightshift_finish` show it task by task and step by step, aligned by id. Judging what changed is the Router's. Each job, and 其他, keeps its latest 100 runs. On first load, the old per-Session `history` lists are imported under 其他. Running the same plan again starts a new Run.
+## Jobs
+
+A job is the stable, normalized description of one piece of recurring work, like an intermediate representation: the service it is about, the conditions it runs under (another machine or branch is another job), its goals, and a Markdown document (criteria, constraints, how each goal's result is filled). It says what to do, never how this time: no user words, no steps. Routers write and grow it with `nightshift_job_save`, after the user agrees in the conversation; every save bumps the version and keeps the old one. Routers and Workers refer to jobs and goals by name. The Host only checks a name against what exists and, when it isn't there, refuses with the list of names; matching is the Router's. A job's id is the Host's own key.
+
+Each run is the Router lowering the job onto this time's situation: it designs tasks and steps afresh, and marks which goals each task reports on. Workers report goal results (`status`, `value`, optional `number`, `note`) and the revision they tested (`branch`, `commit`, `committedAt`), in progress reports or results; the Router can correct both at acceptance. Only accepted tasks' goal results are filed under the job, so the ledger row of a run carries its goals and revision. The shared page lines them up by commit.
+
+A run that ends (finish or stop) is archived to `runs/<id>.json` and indexed in the ledger under its plan's job (or 其他 when it has none), tagged with the Session that ran it. The Host never guesses a job: the plan names an existing one by name. The comparison baseline is the latest finished run of the same job (stopped runs never count), or of the same plan when the run has no job; `nightshift_status` and `nightshift_finish` show it task by task and step by step, aligned by id. Judging what changed is the Router's. Each job, and 其他, keeps its latest 100 runs. On first load, the old per-Session `history` lists are imported under 其他. Running the same plan again starts a new Run.
 
 ## Standing rules
 
@@ -56,9 +69,9 @@ Templates marked `pinned: true` hold standing rules. Through `systemPrompt.conte
 
 ## Tools
 
-Router: `nightshift_status [task_id]`, `nightshift_plan … [job{id[,name,description]}]`, `nightshift_plan_from source` (job id or runId: copy that plan, from any Session, into this one as a draft), jobs `nightshift_jobs [query]`, `nightshift_history [job_id] [run_id [task_id]] [limit]`, `nightshift_job_save job_id [name] [description] [attach_runs]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save [templateId|id] … [pinned] note`, `nightshift_template_delete templateId note`.
+Router: `nightshift_status [task_id]`, `nightshift_plan … [job] tasks[{… goals[]}]`, jobs `nightshift_jobs [query]`, `nightshift_job_read job [version]`, `nightshift_job_save [job] [name] [service] [conditions] [goals] [doc] note [attach_runs]`, `nightshift_history [job] [run_id [task_id]] [limit]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept task_id [notes] [goals] [revision]`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save [templateId|id] … [pinned] note`, `nightshift_template_delete templateId note`.
 
-Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}] }`, plus `nightshift_template_read`.
+Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}], goals?[{name,status,value,number?,note?}], revision?{branch?,commit,committedAt?} }`, plus `nightshift_template_read`.
 
 Rules enforced by the Host:
 
@@ -93,5 +106,6 @@ All routes are under `/api/nightshift`, and all go through the Host's connection
 - `GET /stream?sessionId`: SSE that pushes the same view on every change.
 - `GET /run?runId`: one archived run from the ledger, whichever Session ran it.
 - `GET /overview` and `GET /overview/stream` (SSE, at most one frame a second): the shared page, `{ jobs[{…job, runs[]}], other[], running[{sessionId, runId, jobId, summary, counts, active[]}] }`, rows newest first with `ordinal` (place within the job).
+- `POST /rerun { job }`: 重新执行 from the shared page. The Host creates a new Session (`sessionController.create`, in the workspace where the job last ran), makes it a Router and tells it which job; the Router plans, the user confirms there. Returns `{ sessionId, jobId }`.
 - `GET /templates` and `GET /template?id`: templates, read-only.
 - `POST /action { sessionId, action, … }`, where action is `enter | exit | confirm{planId,version} | start{planId,version} | stop | fresh | notify | schedule{time,timeZone} | unschedule`.

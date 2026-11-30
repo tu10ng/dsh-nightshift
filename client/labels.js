@@ -45,3 +45,10 @@ export function taskTone(task) {
   if (task.outcome === 'failed' || task.outcome === 'blocked') return 'error'
   return { pending: 'muted', running: 'brand', review: 'warn', accepted: 'success', skipped: 'muted', cancelled: 'muted' }[task.status] ?? 'muted'
 }
+
+export const GOAL_LABEL = { pass: '通过', warn: '警告', fail: '失败', untested: '未测' }
+
+/** Tone of a goal result's verdict. */
+export function goalTone(status) {
+  return { pass: 'success', warn: 'warn', fail: 'error', untested: 'muted' }[status] ?? 'muted'
+}

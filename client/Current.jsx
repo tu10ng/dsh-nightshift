@@ -24,12 +24,28 @@ function PlanCard({ plan, openOverview }) {
   )
 }
 
-/** Which job the plan is filed under; the job's runs are on the shared page. */
+/**
+ * Which job the plan is filed under, as the plan saw it: service, conditions,
+ * goals. Confirming the plan confirms running this definition; its history is
+ * on the shared page.
+ */
 function JobLine({ job, openOverview }) {
+  if (!job) return <div className="nw-dim">未归入作业（记在「其他」）</div>
   return (
-    <div className="nw-dim">
-      {job ? <>作业：{job.name}</> : '未归入作业（记在「其他」）'}
-      {job && openOverview ? <> · <button type="button" className="nw-link" onClick={openOverview}>历次执行 ↗</button></> : null}
+    <div className="nw-jobline">
+      <div className="nw-jobline-head">
+        <span className="nw-dim">作业</span>
+        <strong>{job.name}</strong>
+        {job.version ? <span className="nw-version">v{job.version}</span> : null}
+        {openOverview ? <button type="button" className="nw-link nw-push" onClick={openOverview}>历史 ↗</button> : null}
+      </div>
+      {job.service || job.conditions?.length ? (
+        <div className="nw-jobline-conds">
+          {job.service ? <span>{job.service}</span> : null}
+          {(job.conditions ?? []).map(item => <span key={item.name} className="nw-cond"><span className="nw-dim">{item.name}</span> {item.value}</span>)}
+        </div>
+      ) : null}
+      {job.goals?.length ? <div className="nw-dim">目标：{job.goals.map(goal => goal.name).join('、')}</div> : null}
     </div>
   )
 }
@@ -105,7 +121,7 @@ export function RunView({ run, services, parentSessionId, baseline = null, openO
       {run.status === 'stopped' ? <p className="nw-hint">本轮已被停止，未完成的任务已取消。可以重新开始一轮。</p> : null}
       <Attention run={run} />
       <div className="nw-section-label">任务（{run.tasks.length}）</div>
-      <TaskList tasks={run.tasks} services={services} parentSessionId={parentSessionId} baseline={baseline} />
+      <TaskList tasks={run.tasks} job={run.plan.job} services={services} parentSessionId={parentSessionId} baseline={baseline} />
     </>
   )
 }
@@ -121,7 +137,7 @@ export function CurrentTab({ view, services }) {
     <>
       <PlanCard plan={plan} openOverview={openOverview} />
       <div className="nw-section-label">任务（{plan.tasks.length}）</div>
-      <TaskList tasks={plan.tasks} services={services} baseline={view.baseline} />
+      <TaskList tasks={plan.tasks} job={plan.job} services={services} baseline={view.baseline} />
     </>
   )
 }

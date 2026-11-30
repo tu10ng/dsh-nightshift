@@ -56,7 +56,7 @@ Templates marked `pinned: true` hold standing rules. Through `systemPrompt.conte
 
 ## Tools
 
-Router: `nightshift_status [task_id]`, `nightshift_plan … [job{id[,name,description]}]`, jobs `nightshift_jobs [query]`, `nightshift_history [job_id] [run_id [task_id]] [limit]`, `nightshift_job_save job_id [name] [description] [attach_runs]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save [templateId|id] … [pinned] note`, `nightshift_template_delete templateId note`.
+Router: `nightshift_status [task_id]`, `nightshift_plan … [job{id[,name,description]}]`, `nightshift_plan_from source` (job id or runId: copy that plan, from any Session, into this one as a draft), jobs `nightshift_jobs [query]`, `nightshift_history [job_id] [run_id [task_id]] [limit]`, `nightshift_job_save job_id [name] [description] [attach_runs]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save [templateId|id] … [pinned] note`, `nightshift_template_delete templateId note`.
 
 Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}] }`, plus `nightshift_template_read`.
 

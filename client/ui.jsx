@@ -89,6 +89,12 @@ export function Clamp({ text, lines = 4 }) {
 
 // ------------------------------------------------------------- markdown
 
+/** A folded box's one line: the first line of text under the headings, else the first heading. */
+export function previewLine(text) {
+  const value = String(text ?? '')
+  return plainLine(value.split('\n').filter(line => !/^#+\s/.test(line)).join('\n')) || plainLine(value)
+}
+
 /** First line of Markdown as plain text, for one-line previews. */
 export function plainLine(text) {
   const line = String(text ?? '').split('\n').find(item => item.trim() && !item.startsWith('```')) ?? ''

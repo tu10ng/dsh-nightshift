@@ -2,7 +2,7 @@ import React from 'react'
 
 import { RUN_LABEL, taskTone } from './labels.js'
 import { TaskList } from './TaskCard.jsx'
-import { Badge, Clamp, Disclosure, Empty, Field, Markdown, Time, plainLine } from './ui.jsx'
+import { Badge, Clamp, Disclosure, Empty, Field, Markdown, Time, plainLine, previewLine } from './ui.jsx'
 
 function PlanCard({ plan, openOverview }) {
   return (
@@ -82,16 +82,26 @@ function Attention({ run }) {
   )
 }
 
+/** The run's final report, folded by default to its first line; the heading or that line unfolds it. */
+function FinalReport({ text }) {
+  const [folded, setFolded] = React.useState(true)
+  return (
+    <section className="nw-card nw-final">
+      <button type="button" className="nw-card-head nw-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+        <h3><span aria-hidden="true">{folded ? '▸' : '▾'}</span> 最终报告</h3>
+      </button>
+      {folded
+        ? <button type="button" className="nw-fold nw-final-preview" title="展开最终报告" onClick={() => setFolded(false)}>{previewLine(text)}</button>
+        : <Markdown text={text} />}
+    </section>
+  )
+}
+
 export function RunView({ run, services, parentSessionId, baseline = null, openOverview = null }) {
   return (
     <>
       <RunSummary run={run} openOverview={openOverview} />
-      {run.finalReport ? (
-        <section className="nw-card nw-final">
-          <div className="nw-card-head"><h3>最终报告</h3></div>
-          <Markdown text={run.finalReport} />
-        </section>
-      ) : null}
+      {run.finalReport ? <FinalReport text={run.finalReport} /> : null}
       {run.status === 'stopped' ? <p className="nw-hint">本轮已被停止，未完成的任务已取消。可以重新开始一轮。</p> : null}
       <Attention run={run} />
       <div className="nw-section-label">任务（{run.tasks.length}）</div>

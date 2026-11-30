@@ -2,7 +2,7 @@ import React from 'react'
 
 import { useSessionActivity } from './api.js'
 import { RESULT_LABEL, STEP_LABEL, taskBadge } from './labels.js'
-import { Badge, Clamp, Disclosure, Markdown, Time, plainLine } from './ui.jsx'
+import { Badge, Clamp, Disclosure, Markdown, Time, previewLine } from './ui.jsx'
 
 /** A node holds its title and, under it, its run time against the expected time. */
 const NODE_H = 44
@@ -272,7 +272,7 @@ function ResultBox({ task, folded = false, onUnfold }) {
       <button type="button" className={`nw-resultbox nw-resultbox-folded nw-resultbox-${result.kind}`} title="展开结果" onClick={onUnfold}>
         <span className="nw-result-head">
           <Badge tone={result.kind === 'done' ? 'success' : 'error'}>{RESULT_LABEL[result.kind]}</Badge>
-          <span className="nw-result-preview">{plainLine(result.summary.split('\n').filter(line => !/^#+\s/.test(line)).join('\n')) || plainLine(result.summary)}</span>
+          <span className="nw-result-preview">{previewLine(result.summary)}</span>
           <span className="nw-dim"><Time value={result.at} /></span>
         </span>
       </button>

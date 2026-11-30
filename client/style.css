@@ -191,6 +191,8 @@
 .nw-history-summary { display: -webkit-box; overflow: hidden; font-size: 12px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .nw-template { display: flex; flex-direction: column; gap: 2px; }
 .nw-template-row { flex-direction: row; align-items: center; justify-content: space-between; }
+.nw-template-row strong { margin-right: auto; }
+.nw-template-row .nw-chip { margin-right: 8px; }
 .nw-template > .nw-dim { padding: 0 10px; }
 .nw-template-body { padding: 6px 10px; }
 .nw-changes { margin: 4px 0 0; padding: 0; list-style: none; font-size: 11.5px; }

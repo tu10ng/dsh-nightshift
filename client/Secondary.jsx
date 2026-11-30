@@ -17,6 +17,7 @@ function TemplateItem({ item }) {
     <li className={`nw-template${open ? ' nw-open' : ''}`}>
       <button type="button" className="nw-template-row" aria-expanded={open} onClick={toggle}>
         <strong>{item.name}</strong>
+        {item.pinned ? <span className="nw-chip" title="通用规定：每一轮都放进 Router 和 Worker 的上下文">常驻</span> : null}
         <span className="nw-dim">{formatTime(Date.parse(item.updatedAt))}</span>
       </button>
       {item.description ? <div className="nw-dim">{item.description}</div> : null}
@@ -52,7 +53,7 @@ export function TemplatesTab() {
   const shown = needle ? items.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(needle)) : items
   return (
     <>
-      <p className="nw-hint">模板是 Router 积累的经验。Router 会在每轮结束后提出改动，你在对话里同意后才写入；也可以直接让它新建、修改或改回去。</p>
+      <p className="nw-hint">模板是 Router 积累的经验。标着「常驻」的是通用规定，每一轮都放进 Router 和 Worker 的上下文；其余的按需读取。Router 会在每轮结束后提出改动，你在对话里同意后才写入；也可以直接让它新建、修改或改回去。</p>
       {items.length === 0 ? <Empty title="还没有模板" /> : (
         <>
           <input className="nw-input" type="search" placeholder="搜索模板" value={query} onChange={event => setQuery(event.target.value)} />

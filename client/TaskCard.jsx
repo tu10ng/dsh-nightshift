@@ -177,27 +177,26 @@ function useAvailableWidth(ref) {
   return width
 }
 
-/** The current time, ticking every 30 seconds while `active`. */
+/** The current time, ticking every second while `active`. */
 function useNow(active) {
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
     if (!active) return undefined
     setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    const timer = setInterval(() => setNow(Date.now()), 1_000)
     return () => clearInterval(timer)
   }, [active])
   return now
 }
 
-/** Minutes for a node's clock line: one decimal under ten, "分" only. */
+/** A duration with its units, for the card and its step nodes: "24s", "3min24s", "15min", "2h30min". */
 function short(ms) {
-  const value = ms / 60_000
-  return value < 10 ? `${Math.max(0.1, Math.round(value * 10) / 10)}` : `${Math.round(value)}`
-}
-
-function span(ms) {
-  const value = ms / 60_000
-  return value < 10 ? `${Math.max(0.1, Math.round(value * 10) / 10)} 分钟` : `${Math.round(value)} 分钟`
+  const seconds = Math.max(0, Math.floor(ms / 1_000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}min${seconds % 60 ? `${seconds % 60}s` : ''}`
+  const hours = Math.floor(minutes / 60)
+  return `${hours}h${minutes % 60 ? `${minutes % 60}min` : ''}`
 }
 
 /** Step nodes show only their title; status is the node's colour, amber once past its time limit. */
@@ -207,9 +206,9 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
   const measureRef = React.useRef(null)
   const available = useAvailableWidth(scrollRef)
   const [natural, setNatural] = React.useState(() => new Map())
-  const titles = steps.map(step => step.title).join('\n')
+  const titles = steps.map(step => `${step.title}\t${step.limitMinutes ?? ''}`).join('\n')
 
-  // Measure each title as a node would draw it, before paint.
+  // Measure each node as it would draw, before paint: its title over the widest its clock line gets.
   React.useLayoutEffect(() => {
     const nodes = measureRef.current?.children ?? []
     setNatural(new Map([...nodes].map((node, index) => [steps[index]?.id, Math.ceil(node.getBoundingClientRect().width)])))
@@ -219,7 +218,12 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
   return (
     <div className="nw-flow-scroll" ref={scrollRef}>
       <div className="nw-flow-measure" ref={measureRef} aria-hidden="true">
-        {steps.map(step => <span key={step.id} className="nw-node">{step.title}</span>)}
+        {steps.map(step => (
+          <span key={step.id} className="nw-node">
+            <span className="nw-node-title">{step.title}</span>
+            <span className="nw-node-clock">{`88min88s${step.limitMinutes ? ` / ${short(step.limitMinutes * 60_000)}` : ''}`}</span>
+          </span>
+        ))}
       </div>
       <div className="nw-flow" style={{ width: layout.width, height: layout.height }}>
         <svg className="nw-flow-edges" width={layout.width} height={layout.height} aria-hidden="true">
@@ -236,13 +240,14 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
           const late = status === 'running' && step.deadline != null && now > step.deadline
           const label = status === 'stopped' ? '已停止' : late ? '进行中，已超时限' : STEP_LABEL[status]
           const timing = [
-            step.limitMinutes ? `时限 ${step.limitMinutes} 分钟${step.limitBasis ? `（${step.limitBasis}）` : ''}` : '',
-            step.startedAt ? `用时 ${span((step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt)}` : '',
+            step.limitMinutes ? `时限 ${short(step.limitMinutes * 60_000)}${step.limitBasis ? `（${step.limitBasis}）` : ''}` : '',
+            step.startedAt ? `用时 ${short((step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt)}` : '',
           ].filter(Boolean).join(' · ')
           const used = step.startedAt ? (step.endedAt ?? (status === 'running' ? now : step.at ?? now)) - step.startedAt : null
+          const limit = step.limitMinutes ? short(step.limitMinutes * 60_000) : ''
           const clock = used != null
-            ? `${short(used)}${step.limitMinutes ? ` / ${step.limitMinutes} 分` : ''}`
-            : step.limitMinutes ? (status === 'pending' ? `预计 ${step.limitMinutes} 分` : `未计时 / ${step.limitMinutes} 分`) : ''
+            ? `${short(used)}${limit ? ` / ${limit}` : ''}`
+            : limit ? (status === 'pending' ? `预计 ${limit}` : `未计时 / ${limit}`) : ''
           const before = previous?.steps.find(item => item.id === step.id)
           const tip = [`${step.title}（${label}）`, timing, before ? `上一次：${pastLabel(before, false)}` : '', step.detail, step.summary].filter(Boolean).join('\n')
           return (
@@ -335,7 +340,7 @@ function Records({ task }) {
       {(task.extensions ?? []).map((item, index) => (
         <div key={`x${index}`} className="nw-log">
           <span className="nw-dim"><Time value={item.at} /> Router 延长时限</span>
-          <div>{item.stepId ? `「${task.steps.find(step => step.id === item.stepId)?.title ?? item.stepId}」` : '整个任务'}再给 {item.minutes} 分钟{item.reason ? `：${item.reason}` : ''}</div>
+          <div>{item.stepId ? `「${task.steps.find(step => step.id === item.stepId)?.title ?? item.stepId}」` : '整个任务'}再给 {short(item.minutes * 60_000)}{item.reason ? `：${item.reason}` : ''}</div>
         </div>
       ))}
       {task.worker ? <div className="nw-dim nw-mono">Worker {task.worker.name}</div> : null}
@@ -358,16 +363,16 @@ function expectedMinutes(task) {
  */
 function Timing({ task, now, late }) {
   const expected = expectedMinutes(task)
-  const plan = expected ? `预计 ${expected} 分钟内` : ''
+  const plan = expected ? `预计 ${short(expected * 60_000)} 内` : ''
   const first = task.results?.[0]
   let text = ''
   if (task.status === 'running' && task.startedAt && !first) {
-    const limit = task.deadline != null ? `预计 ${span(task.deadline - task.startedAt)}内` : plan
-    text = `已运行 ${span(now - task.startedAt)}${limit ? ` · ${limit}` : ''}${late ? '，已超时限，Router 会去查看' : ''}`
+    const limit = task.deadline != null ? `预计 ${short(task.deadline - task.startedAt)} 内` : plan
+    text = `已运行 ${short(now - task.startedAt)}${limit ? ` · ${limit}` : ''}${late ? '，已超时限，Router 会去查看' : ''}`
   } else if (first && task.startedAt) {
-    text = `用时 ${span(first.at - task.startedAt)}${plan ? `（${plan}）` : ''}${task.status === 'running' ? ' · 正在补充' : ''}`
+    text = `用时 ${short(first.at - task.startedAt)}${plan ? `（${plan}）` : ''}${task.status === 'running' ? ' · 正在补充' : ''}`
   } else if ((task.status === 'cancelled' || task.status === 'skipped') && task.startedAt) {
-    text = `运行 ${span((task.updatedAt ?? now) - task.startedAt)}后${task.status === 'cancelled' ? '取消' : '跳过'}${plan ? `（${plan}）` : ''}`
+    text = `运行 ${short((task.updatedAt ?? now) - task.startedAt)} 后${task.status === 'cancelled' ? '取消' : '跳过'}${plan ? `（${plan}）` : ''}`
   } else if (task.status === null || task.status === 'pending') {
     text = plan
   }
@@ -380,7 +385,7 @@ function pastLabel(item, isTask) {
   const status = isTask
     ? item.outcome ? RESULT_LABEL[item.outcome] : { skipped: '跳过', cancelled: '取消' }[item.status] ?? '未做'
     : { done: '完成', failed: '失败', blocked: '阻塞', skipped: '跳过', running: '中断', pending: '未做' }[item.status] ?? item.status
-  return item.ms != null ? `${status} · ${span(item.ms)}` : status
+  return item.ms != null ? `${status} · ${short(item.ms)}` : status
 }
 
 export function TaskCard({ task, titles, services, parentSessionId, baseline }) {

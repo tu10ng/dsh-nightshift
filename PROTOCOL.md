@@ -16,7 +16,7 @@
 Session record
   plan   Plan | null        latest version; draft → confirmed (then immutable)
   run    Run | null         latest run; may belong to an older plan version
-  runCount, schedule, notice (undelivered Router notification)
+  runCount, notice (undelivered Router notification)
 
 Plan  { id, version, status, requirement, summary, templates[{templateId,name}], job|null, tasks[] }
       job is a snapshot of the job's definition when the plan was saved: { id, name, version, service, conditions[], goals[] }
@@ -89,7 +89,6 @@ Rules enforced by the Host:
 They are queued into the Router Session as ordinary messages that start with `【夜班】`. Each one states a fact and leaves the response to the Router:
 
 - the user clicked 开始执行 / 再次执行 (plan version and task count);
-- the daily schedule fired;
 - task X submitted result vN (kind, summary);
 - task X's Worker ended without reporting;
 - a running step, or a task still without a result, passed its deadline (elapsed, limit, the Worker's latest progress);
@@ -102,10 +101,10 @@ If delivery fails, the text is stored in `notice`. The panel shows it, and the u
 
 All routes are under `/api/nightshift`, and all go through the Host's connection check.
 
-- `GET /state?sessionId`: the panel view, including `stage`, `plan`, `run`, `history` (this Session's ledger rows) and `can.{confirm,start,stop,fresh,exit,schedule,notify}`.
+- `GET /state?sessionId`: the panel view, including `stage`, `plan`, `run`, `history` (this Session's ledger rows) and `can.{confirm,start,stop,fresh,exit,notify}`.
 - `GET /stream?sessionId`: SSE that pushes the same view on every change.
 - `GET /run?runId`: one archived run from the ledger, whichever Session ran it.
 - `GET /overview` and `GET /overview/stream` (SSE, at most one frame a second): the shared page, `{ jobs[{…job, runs[]}], other[], running[{sessionId, runId, jobId, summary, counts, active[]}] }`, rows newest first with `ordinal` (place within the job).
 - `POST /rerun { job }`: 重新执行 from the shared page. The Host creates a new Session (`sessionController.create`, in the workspace where the job last ran), makes it a Router and tells it which job; the Router plans, the user confirms there. Returns `{ sessionId, jobId }`.
 - `GET /templates` and `GET /template?id`: templates, read-only.
-- `POST /action { sessionId, action, … }`, where action is `enter | exit | confirm{planId,version} | start{planId,version} | stop | fresh | notify | schedule{time,timeZone} | unschedule`.
+- `POST /action { sessionId, action, … }`, where action is `enter | exit | confirm{planId,version} | start{planId,version} | stop | fresh | notify`.

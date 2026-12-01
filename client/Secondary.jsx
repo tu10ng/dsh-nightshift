@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { request } from './api.js'
-import { Button, ConfirmButton, Disclosure, Empty, Markdown, formatTime } from './ui.jsx'
+import { ConfirmButton, Disclosure, Empty, Markdown, formatTime } from './ui.jsx'
 
 function TemplateItem({ item }) {
   const [open, setOpen] = React.useState(false)
@@ -64,37 +64,9 @@ export function TemplatesTab() {
   )
 }
 
-const LOCAL_ZONE = (() => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
-  } catch {
-    return 'Asia/Shanghai'
-  }
-})()
-
 export function SettingsTab({ view, pending, act }) {
-  const saved = view.schedule
-  const [time, setTime] = React.useState(saved?.time ?? '01:00')
-  React.useEffect(() => setTime(saved?.time ?? '01:00'), [saved?.time])
-  const valid = /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
   return (
     <>
-      <section className="nw-card">
-        <div className="nw-card-head"><h3>每日定时</h3></div>
-        <p className="nw-hint">
-          {saved ? `每天 ${saved.time}（${saved.timeZone}）提醒 Router 执行当前计划。` : '到点会给 Router 发一条消息，由 Router 决定是否开始新一轮。'}
-          {' '}需要 DSH 保持运行。
-        </p>
-        <div className="nw-row">
-          <input className="nw-input nw-time" type="time" value={time} step={60} onChange={event => setTime(event.target.value)} aria-label="每日时间" />
-          <Button tone="primary" small busy={pending === 'schedule'} disabled={!view.can.schedule || !valid || Boolean(pending)} onClick={() => act('schedule', { time, timeZone: saved?.timeZone ?? LOCAL_ZONE })}>
-            {saved ? '更新' : '设置'}
-          </Button>
-          {saved ? <Button small busy={pending === 'unschedule'} disabled={Boolean(pending)} onClick={() => act('unschedule')}>取消定时</Button> : null}
-        </div>
-        {!view.can.schedule && !saved ? <p className="nw-hint">确认计划后才能设置。</p> : null}
-      </section>
-
       <section className="nw-card">
         <div className="nw-card-head"><h3>会话</h3></div>
         <div className="nw-setting">

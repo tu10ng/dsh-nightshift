@@ -1,9 +1,11 @@
 import React from 'react'
 
+import { foldLatest, isTableGoal } from '../lib/table-goal.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
+import { TableGrid, latestLines } from './TableGoal.jsx'
 import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
 
 /**
@@ -75,13 +77,11 @@ function useOverview() {
 
 const shortHash = commit => String(commit ?? '').slice(0, 7)
 
-/** Each goal's latest accepted result over a job's runs (newest first). */
+/** Each goal's latest accepted result over a job's runs (newest first); a table goal's rows each the latest of their case. */
 function latestGoals(runs) {
   const latest = {}
   for (const run of runs) {
-    for (const [name, result] of Object.entries(run.goals ?? {})) {
-      latest[name] ??= { ...result, runId: run.runId, endedAt: run.endedAt }
-    }
+    for (const [name, result] of Object.entries(run.goals ?? {})) foldLatest(latest, name, result, { runId: run.runId, endedAt: run.endedAt, ordinal: run.ordinal })
   }
   return latest
 }
@@ -221,7 +221,7 @@ function useRerun(openSession) {
 // ------------------------------------------------------------ 作业表
 
 const FILTERS_KEY = 'dsh-nightshift.jobTable'
-const NO_FILTERS = { query: '', service: [], conditions: {}, goal: 'all', sort: { key: 'last', dir: -1 } }
+const NO_FILTERS = { query: '', service: [], conditions: {}, goal: 'all', sort: { key: 'last', dir: -1 }, folded: [] }
 
 /** The table's filters and sort, kept in this browser across visits. */
 function useFilters() {
@@ -328,6 +328,8 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
   const showService = visible.some(({ job }) => job.service)
   const conditionCols = conditionNames.filter(name => visible.some(({ job }) => conditionOf(job, name) !== undefined))
   const goalCols = uniq(visible.flatMap(({ job }) => job.goals.map(goal => goal.name)))
+  const tableCols = new Set(visible.flatMap(({ job }) => job.goals.filter(isTableGoal).map(goal => goal.name)))
+  const folded = filters.folded ?? []
   const filtered = needle || filters.service.length || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
 
   const visibleIds = visible.map(({ job }) => job.id)
@@ -336,13 +338,14 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
   const togglePick = id => setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]))
 
   /** A sortable header: a click sorts by it, again reverses. */
-  const head = (sortKey, label, { className = '', title = '点击排序' } = {}) => {
+  const head = (sortKey, label, { className = '', title = '点击排序', extra = null } = {}) => {
     const on = filters.sort.key === sortKey
     return (
       <th key={sortKey} className={className} aria-sort={on ? (filters.sort.dir > 0 ? 'ascending' : 'descending') : undefined}>
         <button type="button" className="nw-sort" title={title} onClick={() => set({ sort: { key: sortKey, dir: on ? -filters.sort.dir : sortKey === 'last' ? -1 : 1 } })}>
           {label}<span className="nw-sort-mark" aria-hidden="true">{on ? (filters.sort.dir > 0 ? '▲' : '▼') : ''}</span>
         </button>
+        {extra}
       </th>
     )
   }
@@ -392,7 +395,15 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
                 </th>
                 {showService ? head('service', '服务') : null}
                 {conditionCols.map(name => head(`c:${name}`, name))}
-                {goalCols.map((name, index) => head(`g:${name}`, name, { className: index === 0 ? 'nw-jt-goals' : '', title: '最近一次验收的结果；点击按数值排序' }))}
+                {goalCols.map((name, index) => {
+                  if (!tableCols.has(name)) return head(`g:${name}`, name, { className: index === 0 ? 'nw-jt-goals' : '', title: '最近一次验收的结果；点击按数值排序' })
+                  const isFolded = folded.includes(name)
+                  return head(`g:${name}`, name, {
+                    className: `nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`,
+                    title: '表格目标：每个测试集最近一次验收的结果，没在最近一次里测的沿用更早的；点击按结果排序',
+                    extra: <button type="button" className="nw-link nw-jt-fold" onClick={() => set({ folded: isFolded ? folded.filter(item => item !== name) : [...folded, name] })}>{isFolded ? '展开' : '折叠'}</button>,
+                  })
+                })}
                 {head('last', '最近执行')}
                 <th />
               </tr>
@@ -410,7 +421,15 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
                   {showService ? <td className="nw-jt-cond">{job.service}</td> : null}
                   {conditionCols.map(name => <td key={`c-${name}`} className="nw-jt-cond">{conditionOf(job, name) ?? ''}</td>)}
                   {goalCols.map((name, index) => {
-                    const own = job.goals.some(goal => goal.name === name)
+                    const goal = job.goals.find(item => item.name === name)
+                    const own = Boolean(goal)
+                    if (isTableGoal(goal)) {
+                      return (
+                        <td key={`g-${name}`} className={`nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`}>
+                          <TableGrid goal={goal} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} />
+                        </td>
+                      )
+                    }
                     return (
                       <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name]) : '这个作业没有这个目标'}>
                         {own ? <GoalValue result={latest[name]} /> : null}

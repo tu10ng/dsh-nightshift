@@ -1,7 +1,9 @@
 import React from 'react'
 
+import { isTableGoal } from '../lib/table-goal.js'
 import { useSessionActivity } from './api.js'
 import { GOAL_LABEL, RESULT_LABEL, STEP_LABEL, goalTone, taskBadge } from './labels.js'
+import { TableGrid, runLines } from './TableGoal.jsx'
 import { Badge, Clamp, Disclosure, Markdown, Time, plainLine, previewLine } from './ui.jsx'
 
 /** A node holds its title and, under it, its run time against the expected time. */
@@ -293,26 +295,42 @@ function GoalDots({ results = {} }) {
   )
 }
 
-/** What the task reported for each goal, and the code it ran. */
-function GoalTable({ results = {}, revision = null }) {
+/**
+ * What the task reported for each goal, and the code it ran. A table goal is
+ * its grid: the cases this run tested against their latest earlier results,
+ * the others carried over from `earlier`.
+ */
+function GoalTable({ results = {}, revision = null, goals = [], earlier = null }) {
   const entries = Object.entries(results ?? {})
   if (entries.length === 0 && !revision) return null
   return (
     <div className="nw-goaltable">
-      {entries.map(([name, result]) => (
-        <div key={name} className="nw-goalrow">
-          <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
-          <span className="nw-goalvalue">{result.value}</span>
-          {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
-        </div>
-      ))}
+      {entries.map(([name, result]) => {
+        const goal = goals.find(item => item.name === name)
+        if (result.rows && isTableGoal(goal)) {
+          return (
+            <div key={name} className="nw-goalgrid">
+              <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
+              <TableGrid goal={goal} lines={runLines(goal, result, earlier?.[name])} />
+              {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
+            </div>
+          )
+        }
+        return (
+          <div key={name} className="nw-goalrow">
+            <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
+            <span className="nw-goalvalue">{result.value}</span>
+            {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
+          </div>
+        )
+      })}
       {revision?.commit ? <div className="nw-dim nw-mono">代码 {revision.branch ? `${revision.branch}@` : ''}{revision.commit.slice(0, 10)}</div> : null}
     </div>
   )
 }
 
 /** Folded, the box keeps one line: the verdict and the result's first line; clicking it unfolds. */
-function ResultBox({ task, folded = false, onUnfold }) {
+function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
   const results = task.results ?? []
   const result = results.at(-1)
   if (folded && result) {
@@ -346,7 +364,7 @@ function ResultBox({ task, folded = false, onUnfold }) {
             <span className="nw-dim nw-push"><Time value={result.at} /></span>
           </div>
           {result.synthetic ? <p className="nw-hint">Worker 没有主动汇报，以下是它结束时的回答。</p> : null}
-          <GoalTable results={task.goalResults} revision={task.revision} />
+          <GoalTable results={task.goalResults} revision={task.revision} goals={task.job?.goals ?? []} earlier={earlier} />
           <Markdown text={result.summary} />
           {result.details && result.details !== result.summary ? (
             <Disclosure summary="完整结果">
@@ -461,7 +479,7 @@ function changeMark(task, changes) {
   return null
 }
 
-export function TaskCard({ task, titles, services, parentSessionId, baseline = null, changes = null }) {
+export function TaskCard({ task, titles, services, parentSessionId, baseline = null, earlier = null, changes = null }) {
   const mark = changeMark(task, changes)
   const previous = baseline?.task ?? null
   const plan = task.status === null
@@ -521,7 +539,7 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
               <span aria-hidden="true">{folded ? '▸' : '▾'}</span> 结果
             </button>
           ) : <span className="nw-label">结果</span>}
-          <ResultBox task={task} folded={foldable && folded} onUnfold={() => setFolded(false)} />
+          <ResultBox task={task} folded={foldable && folded} onUnfold={() => setFolded(false)} earlier={earlier} />
           {foldable && folded ? null : <Records task={task} />}
         </>
       )}
@@ -529,11 +547,11 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
   )
 }
 
-export function TaskList({ tasks, services, parentSessionId, baselines = null, changes = null }) {
+export function TaskList({ tasks, services, parentSessionId, baselines = null, earlier = null, changes = null }) {
   const titles = new Map(tasks.map(task => [task.id, task.title]))
   return (
     <ul className="nw-tasks">
-      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baselines?.[task.id] ?? null} changes={changes} />)}
+      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baselines?.[task.id] ?? null} earlier={earlier?.[task.id] ?? null} changes={changes} />)}
     </ul>
   )
 }

@@ -27,19 +27,19 @@ Task  { id, title, job|null, originalPrompt (optional for a job's task), goal, d
 
 Run   { id, number, status: running|finished|stopped, plan (snapshot), tasks{id → TaskRun}, finalReport }
 Ledger (shared by every Session)
-  jobs.json        Job { id, name, service, conditions[{name,value}], goals[{name,note}], doc, version,
+  jobs.json        Job { id, name, service, conditions[{name,value}], goals[Goal], doc, version,
                    changes[{at,version,note}], deletedAt|null }: the stable description of one piece of recurring work;
                    name + conditions identify it (jobs may share a name); a deleted job keeps everything and can be restored
   jobs/<id>/<v>.json  each earlier version of a job's definition
   runs/index.json  one row per ended run { runId, sessionId, planId, number, status, startedAt, endedAt, counts,
                    tasks[{id, title, jobId|null, jobVersion, status, outcome, ms,
-                          goals{name → {status,value,number,note,revision}} (accepted tasks only),
+                          goals{name → {status,value,number,note,revision, rows?}} (accepted tasks only),
                           revision{branch,commit,committedAt}|null, steps[{id,title,status,ms}]}] }
   A job's execution is its task in one run; its history is read off the rows.
 
 TaskRun { status, amendment{kind: added|changed, reason, at, version} | null, worker{sessionId,name}, steps{id → {status,summary,at,startedAt,endedAt}},
           progress[], results[{version,kind,summary,details,artifacts,issues,lessons,synthetic}],
-          followups[], review{notes}, goals{name → {status: pass|warn|fail|untested, value, number|null, note, at}},
+          followups[], review{notes}, goals{name → {status: pass|warn|fail|untested, value, number|null, note, at, rows?{case → {status, values{metric → number|null}, note}}}},
           revision{branch,commit,committedAt,at}|null, error,
           extensions[{stepId,startedAt,minutes,reason,at,deadline}], alerted{key → at} }
 ```
@@ -65,6 +65,8 @@ A job is the stable, normalized description of one piece of recurring work, like
 
 Tasks and jobs are one to one: a task is one execution of one job, or a piece of one-off work filed under no job (其他). A plan may run many jobs, one task each. Each run is the Router lowering the jobs onto this time's situation: it designs tasks and steps afresh. A job's Worker reports every goal of its job (`status`, `value`, optional `number`, `note`) and the revision it tested (`branch`, `commit`, `committedAt`), in progress reports or results; the Router can correct both at acceptance. Only accepted tasks' goal results are filed under their job, so each task of a ledger row carries its own goals and revision. The shared page lines a job's executions up by commit.
 
+A goal is plain, `{ name, note }`, with one result; or a table, `{ name, note, kind: 'table', cases[], metrics[{name, unit, better: lower|higher|''}] }`, for a set of test cases each measured on the same metrics (such as 3500 / 4800 / 6000 / 10k requests, each with p95, throughput and error rate). A table goal's result is `rows`, one per case the run tested, each a verdict and a number per metric; its own `status` is the worst row's and its `value` says which cases were tested. A run may test only some cases: reports add rows up, the latest of each case winning, and a job's latest picture (`latestGoals`, the panel's table) takes each case from the latest execution that has it, so a case not tested this time shows its earlier row, marked as carried over. Comparisons are case by case, each with the latest earlier run that tested it. Cases and metrics not in the definition are refused; a new case is a `nightshift_job_save`.
+
 A run that ends (finish or stop) is archived to `runs/<id>.json` and indexed in the ledger, tagged with the Session that ran it; each task is filed under its job (or 其他 when it has none). The Host never guesses a job: each task names an existing one by name. Each task is compared with its own baseline: the latest finished execution of its job (stopped runs never count), or the same task of the same plan when it has no job; `nightshift_status`, `nightshift_finish` and the panel show it per task, steps aligned by id. Judging what changed is the Router's. Each job, and 其他, keeps its latest 100 runs. On first load, the old per-Session `history` lists are imported under 其他; plans and rows from when a whole plan had one job give that job to each of its tasks. Running the same plan again starts a new Run.
 
 ## Standing rules
@@ -75,7 +77,7 @@ Templates marked `pinned: true` hold standing rules. Through `systemPrompt.conte
 
 Router: `nightshift_status [task_id]`, `nightshift_plan … tasks[{… [job]}] [reason]`, `nightshift_plan_edit [upsert[]] [remove[]] [requirement] [summary] [templates] reason`, jobs `nightshift_jobs [query]`, `nightshift_job_read job [version]`, `nightshift_job_save [job] [name] [service] [conditions] [goals] [doc] note [attach_runs: runId | runId/taskId]`, `nightshift_job_delete job note`, `nightshift_history [job] [run_id [task_id]] [limit]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept task_id [notes] [goals] [revision]`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save [templateId|id] … [pinned] note`, `nightshift_template_delete templateId note`.
 
-Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}], goals?[{name,status,value,number?,note?}], revision?{branch?,commit,committedAt?} }`, plus `nightshift_template_read`.
+Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}], goals?[{name,status,value,number?,note?} | {name, rows[{case,status,values{metric → number},note?}], note?}], revision?{branch?,commit,committedAt?} }`, plus `nightshift_template_read`.
 
 Rules enforced by the Host:
 
@@ -106,7 +108,7 @@ If delivery fails, the text is stored in `notice`. The panel shows it, and the u
 
 All routes are under `/api/nightshift`, and all go through the Host's connection check.
 
-- `GET /state?sessionId`: the panel view, including `stage`, `plan`, `run`, `history` (this Session's ledger rows), `baselines` (task id → `{runId, endedAt, ordinal, sessionId, task}`) and `can.{confirm,start,stop,fresh,exit,notify}`.
+- `GET /state?sessionId`: the panel view, including `stage`, `plan`, `run`, `history` (this Session's ledger rows), `baselines` (task id → `{runId, endedAt, ordinal, sessionId, task}`), `earlier` (a job task's id → each goal's latest result before this run, table rows each the latest of their case) and `can.{confirm,start,stop,fresh,exit,notify}`.
 - `GET /stream?sessionId`: SSE that pushes the same view on every change.
 - `GET /run?runId`: one archived run from the ledger, whichever Session ran it.
 - `GET /overview` and `GET /overview/stream` (SSE, at most one frame a second): the shared page, `{ jobs[{…job, runs[]}], deleted[{id, name, service, conditions, deletedAt, runCount}], other[], running[{sessionId, runId, jobIds[], summary, counts, active[]}] }`. A job's `runs` are its executions newest first, with `ordinal` (place within the job), `goals`, `revision` and the job's `tasks`; `other` are the rows with a task under no job.

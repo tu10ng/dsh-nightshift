@@ -99,7 +99,7 @@ function FinalReport({ text }) {
   )
 }
 
-export function RunView({ run, services, parentSessionId, baselines = null }) {
+export function RunView({ run, services, parentSessionId, baselines = null, earlier = null }) {
   return (
     <>
       <RunSummary run={run} />
@@ -107,7 +107,7 @@ export function RunView({ run, services, parentSessionId, baselines = null }) {
       {run.status === 'stopped' ? <p className="nw-hint">本轮已被停止，未完成的任务已取消。可以重新开始一轮。</p> : null}
       <Attention run={run} />
       <div className="nw-section-label">任务（{run.tasks.length}）</div>
-      <TaskList tasks={run.tasks} services={services} parentSessionId={parentSessionId} baselines={baselines} />
+      <TaskList tasks={run.tasks} services={services} parentSessionId={parentSessionId} baselines={baselines} earlier={earlier} />
     </>
   )
 }
@@ -117,12 +117,12 @@ export function CurrentTab({ view, services }) {
   if (stage === 'discuss') {
     return <Empty title="还没有计划">在左侧对话里向 Router 描述需求。Router 保存计划后会显示在这里，等你确认。</Empty>
   }
-  if (run && stage !== 'review') return <RunView run={run} services={services} parentSessionId={view.sessionId} baselines={view.baselines} />
+  if (run && stage !== 'review') return <RunView run={run} services={services} parentSessionId={view.sessionId} baselines={view.baselines} earlier={view.earlier} />
   return (
     <>
       <PlanCard plan={plan} />
       <div className="nw-section-label">任务（{plan.tasks.length}）</div>
-      <TaskList tasks={plan.tasks} services={services} baselines={view.baselines} changes={plan.status === 'draft' ? plan.changes : null} />
+      <TaskList tasks={plan.tasks} services={services} baselines={view.baselines} earlier={view.earlier} changes={plan.status === 'draft' ? plan.changes : null} />
     </>
   )
 }

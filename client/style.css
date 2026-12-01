@@ -350,3 +350,31 @@
 .nw-goalnote { min-width: 0; overflow: hidden; color: var(--nw-dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .nw-history-goals { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; }
 .nw-history-goals span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* A table goal: rows its cases, columns its metrics; carried-over rows dimmed. */
+table.nw-tg { border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+table.nw-tg th, table.nw-tg td { padding: 1px 6px; border: 0; background: transparent; text-align: right; white-space: nowrap; vertical-align: baseline; }
+table.nw-tg thead th { padding-bottom: 2px; border-bottom: 1px solid var(--nw-line); background: transparent; color: var(--nw-dim); font-size: 10.5px; font-weight: 600; }
+table.nw-tg th.nw-tg-case { padding-left: 0; font-weight: 600; text-align: left; }
+table.nw-tg thead th.nw-tg-case { font-weight: 400; }
+.nw-tg-case .nw-gdot { margin-right: 5px; }
+.nw-tg-unit { font-weight: 400; }
+.nw-tg-stale > * { color: var(--nw-dim); opacity: 0.6; }
+.nw-tg-none > * { color: var(--nw-dim); }
+table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; text-align: left; }
+.nw-tg-delta { margin-left: 3px; font-size: 10px; }
+.nw-tg-success { color: var(--nw-success); }
+.nw-tg-error { color: var(--nw-error); }
+.nw-tg-muted { color: var(--nw-dim); }
+.nw-tg-dots { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; white-space: nowrap; }
+.nw-tg-dots .nw-dim { margin-left: 4px; }
+.nw-tg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--nw-line-2); color: var(--nw-line-2); }
+.nw-tg-dot.nw-tone-success { background: var(--nw-success); color: var(--nw-success); }
+.nw-tg-dot.nw-tone-warn { background: var(--nw-warn); color: var(--nw-warn); }
+.nw-tg-dot.nw-tone-error { background: var(--nw-error); color: var(--nw-error); }
+.nw-tg-dot.nw-tg-dot-stale { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.nw-tg-dot.nw-tg-dot-none { background: transparent; box-shadow: inset 0 0 0 1px var(--nw-line-2); }
+.nw-jt td.nw-jt-tg { padding: 4px 8px; vertical-align: top; }
+.nw-jt td.nw-jt-tg .nw-tg tr > * { background: transparent; }
+.nw-jt-fold { margin-left: 6px; font-size: 10.5px; font-weight: 400; }
+.nw-goalgrid { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }

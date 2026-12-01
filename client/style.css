@@ -258,9 +258,18 @@
 .nw-jt tbody tr:hover > *, .nw-hist tbody tr:hover > * { background: color-mix(in srgb, var(--nw-layer) 70%, transparent); }
 
 /* 作业表 */
-.nw-jt-group { display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px; }
-.nw-jt-group .nw-card-head h3 { font-size: 13.5px; }
-.nw-jt .nw-jt-sec { color: var(--nw-text); text-align: center; }
+.nw-jt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.nw-jt-search { width: 220px; }
+.nw-filter { position: relative; }
+.nw-filter > summary { display: inline-flex; align-items: center; min-height: 28px; padding: 2px 10px; border: 1px solid var(--nw-line-2); border-radius: 7px; background: var(--nw-bg); cursor: pointer; font-size: 12px; list-style: none; white-space: nowrap; }
+.nw-filter > summary::-webkit-details-marker { display: none; }
+.nw-filter > summary::after { content: '▾'; margin-left: 5px; color: var(--nw-dim); }
+.nw-filter-on > summary { border-color: var(--nw-brand); color: var(--nw-brand); }
+.nw-filter-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; display: flex; flex-direction: column; gap: 4px; min-width: 140px; max-height: 280px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--nw-line-2); border-radius: 8px; background: var(--nw-bg); box-shadow: 0 6px 18px rgb(0 0 0 / 12%); }
+.nw-sort { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; font: inherit; white-space: nowrap; }
+.nw-sort:hover { color: var(--nw-text); }
+.nw-sort-mark { min-width: 8px; font-size: 9px; }
+.nw-jt-deleted { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .nw-jt .nw-jt-goals { border-left: 1px solid var(--nw-line-2); }
 .nw-jt-name { position: sticky; left: 0; z-index: 1; min-width: 180px; max-width: 280px; background: var(--nw-bg); }
 .nw-jt thead .nw-jt-name { background: var(--nw-layer); }
@@ -271,6 +280,7 @@
 .nw-jt-na { background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--nw-line) 60%, transparent) 5px 6px); }
 .nw-jt-last { white-space: nowrap; }
 .nw-jt-act { width: 1%; text-align: right; white-space: nowrap; }
+.nw-jt tbody tr.nw-jt-picked > * { background: color-mix(in srgb, var(--nw-brand) 12%, var(--nw-bg)); }
 
 /* A goal result: verdict dot, value, change. */
 .nw-gval { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; white-space: nowrap; }

@@ -4,21 +4,23 @@ import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
-import { Badge, Empty, Markdown, Time, plainLine } from './ui.jsx'
+import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
 
 /**
  * The shared 作业 page in the main column, opened from the left Sidebar.
  *
- * - 作业表: every job, grouped by service; columns are the group's conditions
- *   and goals, cells the latest accepted result of each goal.
+ * - 作业表: every job in one table; columns are the service, the conditions
+ *   and the goals, cells the latest accepted result of each goal. Filters and
+ *   sorting are the user's; picked jobs run together in one new Session.
  * - A job: its history laid out by commit (rows are goals, columns are the
  *   commits its runs ran on), its definition, and its runs.
  * - 其他: runs filed under no job.
  *
  * The page shows what the ledger holds and judges nothing: a cell is marked
  * when its verdict differs from the commit before, and numbers show their
- * change, but whether that is a regression is the Router's call. The one
- * action is 重新执行, which hands the job to a new Router Session.
+ * change, but whether that is a regression is the Router's call. Its actions
+ * are 重新执行 / 执行选中, which hand jobs to a new Router Session, and
+ * deleting or restoring a job (its history stays).
  */
 
 const ROOT = '/api/nightshift'
@@ -185,25 +187,30 @@ function Sparkline({ points }) {
 function RerunButton({ job, rerun }) {
   const busy = rerun.pending === job.id
   return (
-    <button type="button" className="nw-btn" disabled={Boolean(rerun.pending)} onClick={() => rerun.start(job)} title="新开一个会话，让 Router 按这个作业出计划；你在那个会话里确认后才执行">
+    <button type="button" className="nw-btn" disabled={Boolean(rerun.pending)} onClick={() => rerun.start([job])} title="新开一个会话，让 Router 按这个作业出计划；你在那个会话里确认后才执行">
       {busy ? <span className="nw-spin" aria-hidden="true" /> : null}
       重新执行
     </button>
   )
 }
 
-/** 重新执行: the Host opens a new Router Session for the job, the page switches to it. */
+/**
+ * 重新执行 / 执行选中: the Host opens a new Router Session for the jobs, the
+ * page switches to it. `pending` is the one job's id, or 'selected'.
+ */
 function useRerun(openSession) {
   const [pending, setPending] = React.useState(null)
   const [error, setError] = React.useState(null)
-  const start = React.useCallback(async job => {
-    setPending(job.id)
+  const start = React.useCallback(async (jobs, key = jobs.length === 1 ? jobs[0].id : 'selected') => {
+    setPending(key)
     setError(null)
     try {
-      const { sessionId } = await request('/rerun', { method: 'POST', body: { job: job.name } })
+      const { sessionId } = await request('/rerun', { method: 'POST', body: { jobs: jobs.map(job => job.id) } })
       openSession?.(sessionId)
+      return true
     } catch (cause) {
-      setError(`重新执行「${job.name}」失败：${cause.message}`)
+      setError(`${jobs.length === 1 ? `重新执行「${jobs[0].name}」` : `执行 ${jobs.length} 个作业`}失败：${cause.message}`)
+      return false
     } finally {
       setPending(null)
     }
@@ -213,77 +220,239 @@ function useRerun(openSession) {
 
 // ------------------------------------------------------------ 作业表
 
-function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun }) {
-  const groups = new Map()
-  for (const job of jobs) {
-    const key = job.service || '（未写服务）'
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(job)
-  }
+const FILTERS_KEY = 'dsh-nightshift.jobTable'
+const NO_FILTERS = { query: '', service: [], conditions: {}, goal: 'all', sort: { key: 'last', dir: -1 } }
+
+/** The table's filters and sort, kept in this browser across visits. */
+function useFilters() {
+  const [filters, setFilters] = React.useState(() => {
+    try {
+      return { ...NO_FILTERS, ...JSON.parse(window.localStorage.getItem(FILTERS_KEY) ?? '{}') }
+    } catch {
+      return NO_FILTERS
+    }
+  })
+  React.useEffect(() => {
+    try {
+      window.localStorage.setItem(FILTERS_KEY, JSON.stringify(filters))
+    } catch {
+      /* private mode: filters just don't persist */
+    }
+  }, [filters])
+  return [filters, setFilters]
+}
+
+const uniq = values => [...new Set(values)]
+const conditionOf = (job, name) => job.conditions.find(item => item.name === name)?.value
+
+const GOAL_FILTERS = [
+  ['all', '全部'],
+  ['fail', '有失败的目标'],
+  ['warn', '有警告的目标'],
+  ['pass', '目标全部通过'],
+  ['none', '有目标还没结果'],
+]
+
+function goalMatch(filter, job, latest) {
+  const results = job.goals.map(goal => latest[goal.name])
+  if (filter === 'fail') return results.some(result => result?.status === 'fail')
+  if (filter === 'warn') return results.some(result => result?.status === 'warn')
+  if (filter === 'pass') return results.length > 0 && results.every(result => result?.status === 'pass')
+  if (filter === 'none') return results.some(result => !result)
+  return true
+}
+
+const STATUS_RANK = { fail: 0, warn: 1, untested: 2, pass: 3 }
+
+/** What a row sorts by in a column; null sorts last either way. */
+function sortValue(row, key) {
+  if (key === 'name') return row.job.name
+  if (key === 'service') return row.job.service || null
+  if (key === 'last') return row.last?.endedAt ?? null
+  if (key.startsWith('c:')) return conditionOf(row.job, key.slice(2)) ?? null
+  const result = row.latest[key.slice(2)]
+  if (!result) return null
+  return typeof result.number === 'number' ? result.number : STATUS_RANK[result.status] ?? null
+}
+
+function compareRows(a, b, { key, dir }) {
+  const x = sortValue(a, key)
+  const y = sortValue(b, key)
+  if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
+  return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'zh-CN', { numeric: true })) * dir
+}
+
+/** A multi-pick filter over one column's values; nothing picked means all. */
+function PickFilter({ label, values, picked, onChange }) {
+  if (values.length === 0) return null
+  const toggle = value => onChange(picked.includes(value) ? picked.filter(item => item !== value) : [...picked, value])
+  return (
+    <details className={`nw-filter${picked.length ? ' nw-filter-on' : ''}`}>
+      <summary>{label}{picked.length ? `：${picked.length === 1 ? picked[0] : `${picked.length} 项`}` : ''}</summary>
+      <div className="nw-filter-menu">
+        {values.map(value => (
+          <label key={value} className="nw-check"><input type="checkbox" checked={picked.includes(value)} onChange={() => toggle(value)} /> {value}</label>
+        ))}
+        {picked.length ? <button type="button" className="nw-link" onClick={() => onChange([])}>全部</button> : null}
+      </div>
+    </details>
+  )
+}
+
+/**
+ * Every job in one table. Rows are jobs; columns are the service, every
+ * condition and every goal the shown jobs have, so jobs that share a goal
+ * name line up for comparison. Filters narrow the rows and the columns follow:
+ * a column no shown job has disappears. Headers sort; rows can be picked and
+ * run together in one new Session.
+ */
+function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun, restore }) {
+  const [filters, setFilters] = useFilters()
+  const [picked, setPicked] = React.useState([])
+  const [showDeleted, setShowDeleted] = React.useState(false)
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
+  const set = patch => setFilters(current => ({ ...current, ...patch }))
+
+  const rows = jobs.map(job => ({ job, latest: latestGoals(job.runs), last: job.runs[0] ?? null }))
+  const services = uniq(jobs.map(job => job.service).filter(Boolean)).sort()
+  const conditionNames = uniq(jobs.flatMap(job => job.conditions.map(item => item.name)))
+  const needle = filters.query.trim().toLowerCase()
+  const visible = rows.filter(({ job, latest }) => {
+    if (needle && ![job.name, job.service, ...job.conditions.flatMap(item => [item.name, item.value]), ...job.goals.map(goal => goal.name)].some(value => String(value).toLowerCase().includes(needle))) return false
+    if (filters.service.length && !filters.service.includes(job.service)) return false
+    for (const [name, values] of Object.entries(filters.conditions)) {
+      if (values.length && !values.includes(conditionOf(job, name))) return false
+    }
+    return goalMatch(filters.goal, job, latest)
+  }).sort((a, b) => compareRows(a, b, filters.sort))
+  const showService = visible.some(({ job }) => job.service)
+  const conditionCols = conditionNames.filter(name => visible.some(({ job }) => conditionOf(job, name) !== undefined))
+  const goalCols = uniq(visible.flatMap(({ job }) => job.goals.map(goal => goal.name)))
+  const filtered = needle || filters.service.length || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
+
+  const visibleIds = visible.map(({ job }) => job.id)
+  const pickedJobs = jobs.filter(job => picked.includes(job.id))
+  const allPicked = visibleIds.length > 0 && visibleIds.every(id => picked.includes(id))
+  const togglePick = id => setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]))
+
+  /** A sortable header: a click sorts by it, again reverses. */
+  const head = (sortKey, label, { className = '', title = '点击排序' } = {}) => {
+    const on = filters.sort.key === sortKey
+    return (
+      <th key={sortKey} className={className} aria-sort={on ? (filters.sort.dir > 0 ? 'ascending' : 'descending') : undefined}>
+        <button type="button" className="nw-sort" title={title} onClick={() => set({ sort: { key: sortKey, dir: on ? -filters.sort.dir : sortKey === 'last' ? -1 : 1 } })}>
+          {label}<span className="nw-sort-mark" aria-hidden="true">{on ? (filters.sort.dir > 0 ? '▲' : '▼') : ''}</span>
+        </button>
+      </th>
+    )
+  }
+
   return (
     <>
-      {[...groups.entries()].map(([service, members]) => {
-        const conditions = [...new Set(members.flatMap(job => job.conditions.map(item => item.name)))]
-        const goals = [...new Set(members.flatMap(job => job.goals.map(goal => goal.name)))]
-        return (
-          <section key={service} className="nw-card nw-jt-group">
-            <div className="nw-card-head"><h3>{service}</h3><span className="nw-dim">{members.length} 个作业</span></div>
-            <div className="nw-table-wrap">
-              <table className="nw-jt">
-                <thead>
-                  <tr>
-                    <th rowSpan={2} className="nw-jt-name">作业</th>
-                    {conditions.length ? <th colSpan={conditions.length} className="nw-jt-sec">条件</th> : null}
-                    {goals.length ? <th colSpan={goals.length} className="nw-jt-sec nw-jt-goals">目标（最近一次验收的结果）</th> : null}
-                    <th rowSpan={2}>最近执行</th>
-                    <th rowSpan={2} />
-                  </tr>
-                  <tr>
-                    {conditions.map(name => <th key={`c-${name}`}>{name}</th>)}
-                    {goals.map((name, index) => <th key={`g-${name}`} className={index === 0 ? 'nw-jt-goals' : ''}>{name}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {members.map(job => {
-                    const latest = latestGoals(job.runs)
-                    const last = job.runs[0]
+      <div className="nw-jt-bar">
+        <input className="nw-input nw-jt-search" type="search" placeholder="搜索名称、服务、条件、目标" value={filters.query} onChange={event => set({ query: event.target.value })} />
+        <PickFilter label="服务" values={services} picked={filters.service} onChange={value => set({ service: value })} />
+        {conditionNames.map(name => (
+          <PickFilter
+            key={name}
+            label={name}
+            values={uniq(jobs.map(job => conditionOf(job, name)).filter(value => value !== undefined)).sort()}
+            picked={filters.conditions[name] ?? []}
+            onChange={value => set({ conditions: { ...filters.conditions, [name]: value } })}
+          />
+        ))}
+        <select className="nw-input" value={filters.goal} onChange={event => set({ goal: event.target.value })} aria-label="按目标结果筛选">
+          {GOAL_FILTERS.map(([value, label]) => <option key={value} value={value}>{value === 'all' ? '目标：全部' : label}</option>)}
+        </select>
+        {filtered ? <button type="button" className="nw-link" onClick={() => set({ query: '', service: [], conditions: {}, goal: 'all' })}>清除筛选</button> : null}
+        <span className="nw-dim nw-push">显示 {visible.length}/{jobs.length} 个作业</span>
+        <button
+          type="button"
+          className="nw-btn nw-btn-primary"
+          disabled={pickedJobs.length === 0 || Boolean(rerun.pending)}
+          title="新开一个会话，让 Router 为选中的作业出一个计划（每个作业一项任务）；你在那个会话里确认后才执行"
+          onClick={async () => { if (await rerun.start(pickedJobs, 'selected')) setPicked([]) }}
+        >
+          {rerun.pending === 'selected' ? <span className="nw-spin" aria-hidden="true" /> : null}
+          执行选中{pickedJobs.length ? `（${pickedJobs.length}）` : ''}
+        </button>
+      </div>
+      {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
+        <div className="nw-table-wrap">
+          <table className="nw-jt">
+            <thead>
+              <tr>
+                <th className="nw-jt-name">
+                  <span className="nw-jt-name-in">
+                    <input type="checkbox" aria-label="全选显示的作业" checked={allPicked} onChange={() => setPicked(current => (allPicked ? current.filter(id => !visibleIds.includes(id)) : uniq([...current, ...visibleIds])))} />
+                    <button type="button" className="nw-sort" title="点击排序" onClick={() => set({ sort: { key: 'name', dir: filters.sort.key === 'name' ? -filters.sort.dir : 1 } })}>
+                      作业<span className="nw-sort-mark" aria-hidden="true">{filters.sort.key === 'name' ? (filters.sort.dir > 0 ? '▲' : '▼') : ''}</span>
+                    </button>
+                  </span>
+                </th>
+                {showService ? head('service', '服务') : null}
+                {conditionCols.map(name => head(`c:${name}`, name))}
+                {goalCols.map((name, index) => head(`g:${name}`, name, { className: index === 0 ? 'nw-jt-goals' : '', title: '最近一次验收的结果；点击按数值排序' }))}
+                {head('last', '最近执行')}
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map(({ job, latest, last }) => (
+                <tr key={job.id} className={picked.includes(job.id) ? 'nw-jt-picked' : ''}>
+                  <th scope="row" className="nw-jt-name">
+                    <div className="nw-jt-name-in">
+                      <input type="checkbox" aria-label={`选中「${job.name}」`} checked={picked.includes(job.id)} onChange={() => togglePick(job.id)} />
+                      <button type="button" className="nw-link nw-jt-open" onClick={() => onOpenJob(job.id)} title="查看历史、定义和执行记录">{job.name}</button>
+                      {runningJobs.has(job.id) ? <Badge tone="brand">执行中</Badge> : null}
+                    </div>
+                  </th>
+                  {showService ? <td className="nw-jt-cond">{job.service}</td> : null}
+                  {conditionCols.map(name => <td key={`c-${name}`} className="nw-jt-cond">{conditionOf(job, name) ?? ''}</td>)}
+                  {goalCols.map((name, index) => {
+                    const own = job.goals.some(goal => goal.name === name)
                     return (
-                      <tr key={job.id}>
-                        <th scope="row" className="nw-jt-name">
-                          <div className="nw-jt-name-in">
-                            <button type="button" className="nw-link nw-jt-open" onClick={() => onOpenJob(job.id)} title="查看历史、定义和执行记录">{job.name}</button>
-                            {runningJobs.has(job.id) ? <Badge tone="brand">执行中</Badge> : null}
-                          </div>
-                        </th>
-                        {conditions.map(name => <td key={`c-${name}`} className="nw-jt-cond">{job.conditions.find(item => item.name === name)?.value ?? ''}</td>)}
-                        {goals.map((name, index) => {
-                          const own = job.goals.some(goal => goal.name === name)
-                          return (
-                            <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name]) : '这个作业没有这个目标'}>
-                              {own ? <GoalValue result={latest[name]} /> : null}
-                            </td>
-                          )
-                        })}
-                        <td className="nw-jt-last">
-                          {last ? <><Time value={last.endedAt} />{last.status === 'stopped' ? <span className="nw-dim"> · 已停止</span> : null}</> : <span className="nw-dim">还没跑过</span>}
-                          {last?.revision?.commit ? <div className="nw-dim nw-mono">{shortHash(last.revision.commit)}</div> : null}
-                        </td>
-                        <td className="nw-jt-act"><RerunButton job={job} rerun={rerun} /></td>
-                      </tr>
+                      <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name]) : '这个作业没有这个目标'}>
+                        {own ? <GoalValue result={latest[name]} /> : null}
+                      </td>
                     )
                   })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )
-      })}
+                  <td className="nw-jt-last">
+                    {last ? <><Time value={last.endedAt} />{last.status === 'stopped' ? <span className="nw-dim"> · 已停止</span> : null}</> : <span className="nw-dim">还没跑过</span>}
+                    {last?.revision?.commit ? <div className="nw-dim nw-mono">{shortHash(last.revision.commit)}</div> : null}
+                  </td>
+                  <td className="nw-jt-act"><RerunButton job={job} rerun={rerun} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {other.length ? (
         <button type="button" className="nw-ov-other" onClick={onOpenOther}>
           <strong>其他</strong>
-          <span className="nw-dim">{other.length} 次没有归入作业的执行（临时的零散工作，或作业出现之前的旧记录）›</span>
+          <span className="nw-dim">{other.length} 轮执行里有没归入作业的任务（临时的零散工作，或作业出现之前的旧记录）›</span>
         </button>
+      ) : null}
+      {deleted.length ? (
+        <section className="nw-jt-deleted">
+          <button type="button" className="nw-link" aria-expanded={showDeleted} onClick={() => setShowDeleted(!showDeleted)}>
+            {showDeleted ? '▾' : '▸'} 已删除的作业（{deleted.length}）
+          </button>
+          {showDeleted ? (
+            <ul className="nw-ov-list">
+              {deleted.map(job => (
+                <li key={job.id}>
+                  <span className="nw-ov-grow">
+                    <strong>{job.name}</strong>
+                    <span className="nw-dim"> · {job.conditions.map(item => `${item.name} ${item.value}`).join(' · ') || '无条件'} · 执行过 {job.runCount} 次 · 删除于 <Time value={job.deletedAt} /></span>
+                  </span>
+                  <button type="button" className="nw-btn nw-btn-sm" disabled={restore.pending === job.id} onClick={() => restore.run(job.id)}>恢复</button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
       ) : null}
     </>
   )
@@ -519,14 +688,28 @@ function RunRows({ runs, onOpen, sessionLabel, showSummary }) {
 
 const JOB_TABS = [['history', '历史'], ['definition', '定义'], ['runs', '执行记录']]
 
-function JobPage({ job, tab, setTab, onOpenRun, sessionLabel, rerun }) {
+function JobPage({ job, tab, setTab, onOpenRun, sessionLabel, rerun, busy, onDelete }) {
+  const [deleting, setDeleting] = React.useState(false)
   return (
     <>
       <section className="nw-card nw-job-head">
         <div className="nw-card-head">
           <h3>{job.name}</h3>
           <span className="nw-version">定义 v{job.version}</span>
-          <span className="nw-push"><RerunButton job={job} rerun={rerun} /></span>
+          <span className="nw-push nw-row">
+            <ConfirmButton
+              small
+              tone="danger"
+              question="删除这个作业？历史保留，可以恢复"
+              confirmLabel="删除"
+              busy={deleting}
+              disabled={busy || deleting}
+              onConfirm={async () => { setDeleting(true); await onDelete(job); setDeleting(false) }}
+            >
+              {busy ? '执行中，不能删除' : '删除作业'}
+            </ConfirmButton>
+            <RerunButton job={job} rerun={rerun} />
+          </span>
         </div>
         <div className="nw-row nw-job-meta">
           <span>{job.service || <span className="nw-dim">（未写服务）</span>}</span>
@@ -628,6 +811,22 @@ export function NightshiftOverview(props) {
   const sessionLabel = useSessionLabel(props.sessions)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
   const rerun = useRerun(openSession)
+  const [jobError, setJobError] = React.useState(null)
+  const [restoring, setRestoring] = React.useState(null)
+  const restore = {
+    pending: restoring,
+    run: async jobId => {
+      setRestoring(jobId)
+      setJobError(null)
+      try {
+        await request('/job', { method: 'POST', body: { action: 'restore', job: jobId } })
+      } catch (cause) {
+        setJobError(`恢复失败：${cause.message}`)
+      } finally {
+        setRestoring(null)
+      }
+    },
+  }
 
   const jobs = data?.jobs ?? []
   const job = place.jobId && place.jobId !== OTHER ? jobs.find(item => item.id === place.jobId) ?? null : null
@@ -647,11 +846,21 @@ export function NightshiftOverview(props) {
       ? <RunRows runs={data.other} onOpen={runId => setPlace(current => ({ ...current, runId }))} sessionLabel={sessionLabel} showSummary />
       : <Empty title="「其他」里没有执行记录" />
   } else if (job) {
-    main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} sessionLabel={sessionLabel} rerun={rerun} />
-  } else if (jobs.length === 0 && data.other.length === 0) {
+    const remove = async target => {
+      setJobError(null)
+      try {
+        await request('/job', { method: 'POST', body: { action: 'delete', job: target.id } })
+        go({ jobId: null })
+      } catch (cause) {
+        setJobError(`删除「${target.name}」失败：${cause.message}`)
+      }
+    }
+    const busy = data.running.some(item => item.jobIds.includes(job.id))
+    main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} sessionLabel={sessionLabel} rerun={rerun} busy={busy} onDelete={remove} />
+  } else if (jobs.length === 0 && data.other.length === 0 && data.deleted.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} />
+    main = <JobTable jobs={jobs} deleted={data.deleted} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} restore={restore} />
   }
 
   return (
@@ -671,6 +880,9 @@ export function NightshiftOverview(props) {
       <div className="nw-scroll">
         {rerun.error ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{rerun.error}</span><button type="button" className="nw-x" onClick={rerun.clear} aria-label="关闭">×</button></div>
+        ) : null}
+        {jobError ? (
+          <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} /> : null}
         {main}

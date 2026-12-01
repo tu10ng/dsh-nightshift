@@ -355,13 +355,15 @@
 table.nw-tg { border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 table.nw-tg th, table.nw-tg td { padding: 1px 6px; border: 0; background: transparent; text-align: right; white-space: nowrap; vertical-align: baseline; }
 table.nw-tg thead th { padding-bottom: 2px; border-bottom: 1px solid var(--nw-line); background: transparent; color: var(--nw-dim); font-size: 10.5px; font-weight: 600; }
-table.nw-tg th.nw-tg-case { padding-left: 0; font-weight: 600; text-align: left; }
-table.nw-tg thead th.nw-tg-case { font-weight: 400; }
-.nw-tg-case .nw-gdot { margin-right: 5px; }
+table.nw-tg th.nw-tg-key { padding-left: 0; padding-right: 10px; font-weight: 600; text-align: left; }
+table.nw-tg th.nw-tg-key-last { border-right: 1px solid var(--nw-line); }
+table.nw-tg tbody th.nw-tg-key:not(.nw-tg-key-last) { font-weight: 400; }
+.nw-tg-key .nw-gdot { margin-right: 5px; }
+.nw-tg-hdot { visibility: hidden; }
 .nw-tg-unit { font-weight: 400; }
 .nw-tg-stale > * { color: var(--nw-dim); opacity: 0.6; }
 .nw-tg-none > * { color: var(--nw-dim); }
-table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; text-align: left; }
+table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 400; text-align: left; }
 .nw-tg-delta { margin-left: 3px; font-size: 10px; }
 .nw-tg-success { color: var(--nw-success); }
 .nw-tg-error { color: var(--nw-error); }

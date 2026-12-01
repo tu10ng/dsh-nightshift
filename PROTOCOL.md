@@ -14,11 +14,12 @@
 
 ```
 Session record
-  plan   Plan | null        latest version; draft → confirmed (then immutable)
+  plan   Plan | null        latest version; draft → confirmed (then immutable); a new version replaces it
   run    Run | null         latest run; may belong to an older plan version
   runCount, notice (undelivered Router notification)
 
-Plan  { id, version, status, requirement, summary, templates[{templateId,name}], tasks[] }
+Plan  { id, version, status, requirement, summary, templates[{templateId,name}], tasks[],
+        changes{from, added[], changed[], removed[{id,title}], reason, duringRun, at} | null (against the version before) }
 Task  { id, title, job|null, originalPrompt (optional for a job's task), goal, deliverables[], dependsOn[],
         limitMinutes?, limitBasis?, steps[{id,title,detail,dependsOn,limitMinutes,limitBasis?}] }
       job is a snapshot of the job's definition when the plan was saved: { id, name, version, service, conditions[], goals[] };
@@ -35,7 +36,7 @@ Ledger (shared by every Session)
                           revision{branch,commit,committedAt}|null, steps[{id,title,status,ms}]}] }
   A job's execution is its task in one run; its history is read off the rows.
 
-TaskRun { status, worker{sessionId,name}, steps{id → {status,summary,at,startedAt,endedAt}},
+TaskRun { status, amendment{kind: added|changed, reason, at, version} | null, worker{sessionId,name}, steps{id → {status,summary,at,startedAt,endedAt}},
           progress[], results[{version,kind,summary,details,artifacts,issues,lessons,synthetic}],
           followups[], review{notes}, goals{name → {status: pass|warn|fail|untested, value, number|null, note, at}},
           revision{branch,commit,committedAt,at}|null, error,
@@ -71,13 +72,14 @@ Templates marked `pinned: true` hold standing rules. Through `systemPrompt.conte
 
 ## Tools
 
-Router: `nightshift_status [task_id]`, `nightshift_plan … tasks[{… [job]}]`, jobs `nightshift_jobs [query]`, `nightshift_job_read job [version]`, `nightshift_job_save [job] [name] [service] [conditions] [goals] [doc] note [attach_runs: runId | runId/taskId]`, `nightshift_history [job] [run_id [task_id]] [limit]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept task_id [notes] [goals] [revision]`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save [templateId|id] … [pinned] note`, `nightshift_template_delete templateId note`.
+Router: `nightshift_status [task_id]`, `nightshift_plan … tasks[{… [job]}] [reason]`, `nightshift_plan_edit [upsert[]] [remove[]] [requirement] [summary] [templates] reason`, jobs `nightshift_jobs [query]`, `nightshift_job_read job [version]`, `nightshift_job_save [job] [name] [service] [conditions] [goals] [doc] note [attach_runs: runId | runId/taskId]`, `nightshift_history [job] [run_id [task_id]] [limit]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept task_id [notes] [goals] [revision]`, `nightshift_skip`, `nightshift_finish`, plus templates `nightshift_templates`, `nightshift_template_read templateId [version]`, `nightshift_template_save [templateId|id] … [pinned] note`, `nightshift_template_delete templateId note`.
 
 Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}], goals?[{name,status,value,number?,note?}], revision?{branch?,commit,committedAt?} }`, plus `nightshift_template_read`.
 
 Rules enforced by the Host:
 
 - `begin` needs a confirmed plan and no running run.
+- `nightshift_plan` replaces the whole plan and is refused while a run is going. `nightshift_plan_edit` changes it task by task: `upsert` adds a task or replaces the fields it gives of one, `remove` drops tasks. With no run going it makes a draft for the user to confirm. While a run is going it may append tasks and change or remove tasks never dispatched; the new version is confirmed at once, the run takes it in (each appended or changed task gets a fresh TaskRun marked with its `amendment`), and the panel shows every change with its reason. Tasks already dispatched cannot change; the Router skips them instead.
 - `dispatch` needs a running run, a `pending` task, and every dependency `accepted`. `restart` replaces a task's Worker that has died.
 - A report is validated as a whole: an unknown step id or a bad status rejects all of it.
 - A Worker that ends without reporting a result gets a synthetic result made from its final answer.

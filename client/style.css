@@ -139,6 +139,7 @@
 .nw-task-head { display: flex; align-items: center; gap: 7px; }
 .nw-task-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .nw-task-deps, .nw-task-timing { margin-top: -5px; }
+.nw-plan-changes { padding-top: 6px; border-top: 1px solid var(--nw-line); font-size: 12px; }
 .nw-task-timing.nw-late { color: var(--nw-warn); }
 .nw .nw-open-worker { flex: none; padding: 0 7px; border: 1px solid var(--nw-line-2); border-radius: 6px; background: var(--nw-bg); color: var(--nw-dim); cursor: pointer; font-size: 11px; line-height: 19px; white-space: nowrap; }
 .nw .nw-open-worker:hover { border-color: var(--nw-brand); color: var(--nw-brand); }

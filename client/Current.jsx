@@ -19,7 +19,21 @@ function PlanCard({ plan }) {
       {plan.templates.length ? (
         <div className="nw-dim">参考模板：{plan.templates.map(item => item.name).join('、')}</div>
       ) : null}
+      {plan.status === 'draft' && plan.changes ? <PlanChanges changes={plan.changes} /> : null}
     </section>
+  )
+}
+
+/** What this draft changed from the version before it, and why. */
+function PlanChanges({ changes }) {
+  const { added, changed, removed } = changes
+  if (added.length + changed.length + removed.length === 0 && !changes.reason) return null
+  return (
+    <div className="nw-plan-changes">
+      <span className="nw-dim">相对 v{changes.from}：</span>
+      {[added.length ? `新增 ${added.length} 项` : '', changed.length ? `修改 ${changed.length} 项` : '', removed.length ? `删除「${removed.map(item => item.title).join('」「')}」` : ''].filter(Boolean).join('，') || '任务没变'}
+      {changes.reason ? <span className="nw-dim"> · {changes.reason}</span> : null}
+    </div>
   )
 }
 
@@ -108,7 +122,7 @@ export function CurrentTab({ view, services }) {
     <>
       <PlanCard plan={plan} />
       <div className="nw-section-label">任务（{plan.tasks.length}）</div>
-      <TaskList tasks={plan.tasks} services={services} baselines={view.baselines} />
+      <TaskList tasks={plan.tasks} services={services} baselines={view.baselines} changes={plan.status === 'draft' ? plan.changes : null} />
     </>
   )
 }

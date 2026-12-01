@@ -329,9 +329,6 @@
 
 /* Definition and runs */
 .nw-goal-list, .nw-change-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 16px; font-size: 12px; }
-.nw-jobline { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px solid var(--nw-line); font-size: 12px; }
-.nw-jobline-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-.nw-jobline-conds { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .nw-goalline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; }
 .nw-goalchip { display: inline-flex; align-items: center; gap: 4px; }
 .nw-goaldots { display: inline-flex; flex: none; gap: 3px; }

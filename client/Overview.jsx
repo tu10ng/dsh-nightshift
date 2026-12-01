@@ -220,7 +220,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun }) {
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(job)
   }
-  const runningJobs = new Set(running.map(item => item.jobId).filter(Boolean))
+  const runningJobs = new Set(running.flatMap(item => item.jobIds))
   return (
     <>
       {[...groups.entries()].map(([service, members]) => {
@@ -592,7 +592,7 @@ function Running({ items, jobName, openSession, sessionLabel }) {
           <li key={item.runId}>
             <span className="nw-spin" aria-hidden="true" />
             <span className="nw-ov-grow">
-              <strong>{item.jobId ? jobName(item.jobId) : plainLine(item.summary)}</strong>
+              <strong>{item.jobIds.length ? item.jobIds.map(jobName).join('、') : plainLine(item.summary)}</strong>
               <span className="nw-dim"> · 已验收 {item.counts.accepted}/{item.counts.total}{item.active.length ? ` · 执行中：${item.active.join('、')}` : ''} · 开始于 <Time value={item.startedAt} /></span>
             </span>
             {openSession ? <button type="button" className="nw-link" onClick={() => openSession(item.sessionId)}>{sessionLabel(item.sessionId)} ↗</button> : null}

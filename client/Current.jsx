@@ -4,7 +4,7 @@ import { RUN_LABEL, taskTone } from './labels.js'
 import { TaskList } from './TaskCard.jsx'
 import { Badge, Clamp, Disclosure, Empty, Field, Markdown, Time, plainLine, previewLine } from './ui.jsx'
 
-function PlanCard({ plan, openOverview }) {
+function PlanCard({ plan }) {
   return (
     <section className="nw-card">
       <div className="nw-card-head">
@@ -19,34 +19,7 @@ function PlanCard({ plan, openOverview }) {
       {plan.templates.length ? (
         <div className="nw-dim">参考模板：{plan.templates.map(item => item.name).join('、')}</div>
       ) : null}
-      <JobLine job={plan.job} openOverview={openOverview} />
     </section>
-  )
-}
-
-/**
- * Which job the plan is filed under, as the plan saw it: service, conditions,
- * goals. Confirming the plan confirms running this definition; its history is
- * on the shared page.
- */
-function JobLine({ job, openOverview }) {
-  if (!job) return <div className="nw-dim">未归入作业（记在「其他」）</div>
-  return (
-    <div className="nw-jobline">
-      <div className="nw-jobline-head">
-        <span className="nw-dim">作业</span>
-        <strong>{job.name}</strong>
-        {job.version ? <span className="nw-version">v{job.version}</span> : null}
-        {openOverview ? <button type="button" className="nw-link nw-push" onClick={openOverview}>历史 ↗</button> : null}
-      </div>
-      {job.service || job.conditions?.length ? (
-        <div className="nw-jobline-conds">
-          {job.service ? <span>{job.service}</span> : null}
-          {(job.conditions ?? []).map(item => <span key={item.name} className="nw-cond"><span className="nw-dim">{item.name}</span> {item.value}</span>)}
-        </div>
-      ) : null}
-      {job.goals?.length ? <div className="nw-dim">目标：{job.goals.map(goal => goal.name).join('、')}</div> : null}
-    </div>
   )
 }
 
@@ -59,13 +32,13 @@ const LEGEND = [
   ['cancelled', '取消', 'muted'],
 ]
 
-function RunSummary({ run, openOverview }) {
+function RunSummary({ run }) {
   const { counts } = run
   const bad = counts.failed + counts.blocked
   return (
     <section className="nw-card">
       <div className="nw-card-head">
-        <h3>{run.ordinal ? `作业第 ${run.ordinal} 次` : `第 ${run.number} 轮`}</h3>
+        <h3>第 {run.number} 轮</h3>
         <Badge tone={run.status === 'running' ? 'brand' : run.status === 'finished' ? 'success' : 'muted'}>{RUN_LABEL[run.status]}</Badge>
         <span className="nw-dim">
           <Time value={run.startedAt} />
@@ -81,7 +54,6 @@ function RunSummary({ run, openOverview }) {
         ))}
         {bad > 0 ? <span className="nw-legend-bad"><i className="nw-tone-error" />失败/阻塞 {bad}</span> : null}
       </div>
-      {run.plan.job || openOverview ? <JobLine job={run.plan.job} openOverview={openOverview} /> : null}
     </section>
   )
 }
@@ -113,31 +85,30 @@ function FinalReport({ text }) {
   )
 }
 
-export function RunView({ run, services, parentSessionId, baseline = null, openOverview = null }) {
+export function RunView({ run, services, parentSessionId, baselines = null }) {
   return (
     <>
-      <RunSummary run={run} openOverview={openOverview} />
+      <RunSummary run={run} />
       {run.finalReport ? <FinalReport text={run.finalReport} /> : null}
       {run.status === 'stopped' ? <p className="nw-hint">本轮已被停止，未完成的任务已取消。可以重新开始一轮。</p> : null}
       <Attention run={run} />
       <div className="nw-section-label">任务（{run.tasks.length}）</div>
-      <TaskList tasks={run.tasks} job={run.plan.job} services={services} parentSessionId={parentSessionId} baseline={baseline} />
+      <TaskList tasks={run.tasks} services={services} parentSessionId={parentSessionId} baselines={baselines} />
     </>
   )
 }
 
 export function CurrentTab({ view, services }) {
-  const openOverview = services?.openOverview ?? null
   const { stage, plan, run } = view
   if (stage === 'discuss') {
     return <Empty title="还没有计划">在左侧对话里向 Router 描述需求。Router 保存计划后会显示在这里，等你确认。</Empty>
   }
-  if (run && stage !== 'review') return <RunView run={run} services={services} parentSessionId={view.sessionId} baseline={view.baseline} openOverview={openOverview} />
+  if (run && stage !== 'review') return <RunView run={run} services={services} parentSessionId={view.sessionId} baselines={view.baselines} />
   return (
     <>
-      <PlanCard plan={plan} openOverview={openOverview} />
+      <PlanCard plan={plan} />
       <div className="nw-section-label">任务（{plan.tasks.length}）</div>
-      <TaskList tasks={plan.tasks} job={plan.job} services={services} baseline={view.baseline} />
+      <TaskList tasks={plan.tasks} services={services} baselines={view.baselines} />
     </>
   )
 }
@@ -188,7 +159,7 @@ export function HistoryTab({ view, services, load }) {
         <li key={item.runId}>
           <button type="button" onClick={() => setSelected(item.runId)}>
             <div className="nw-history-head">
-              <strong>{item.ordinal ? `作业第 ${item.ordinal} 次` : `第 ${item.number} 轮`}</strong>
+              <strong>第 {item.number} 轮</strong>
               <Badge tone={item.status === 'finished' ? 'success' : 'muted'}>{RUN_LABEL[item.status]}</Badge>
               <span className="nw-dim"><Time value={item.endedAt} /></span>
             </div>

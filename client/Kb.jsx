@@ -1,0 +1,197 @@
+import React from 'react'
+
+import { request } from './api.js'
+import { Button, Disclosure, Empty, Markdown, formatTime } from './ui.jsx'
+
+/**
+ * The knowledge base: the local Markdown entries Routers and Workers use, and
+ * how they line up with the shared wiki. Entries are read here; editing,
+ * history and going back happen on the wiki (each entry links to its page).
+ * `full` is the 夜班 page's section, with the wiki settings and conflicts; the
+ * right panel shows the list only.
+ */
+
+const wikiPage = (sync, id, suffix = '') => (sync?.url ? `${sync.url}/${suffix}${encodeURIComponent(sync.locale || 'zh')}/${id.split('/').map(encodeURIComponent).join('/')}` : null)
+
+function useKb() {
+  const [data, setData] = React.useState(null)
+  const [error, setError] = React.useState(null)
+  const load = React.useCallback(() => request('/kb').then(value => { setData(value); setError(null) }, cause => setError(cause.message)), [])
+  React.useEffect(() => { void load() }, [load])
+  // While a sync goes, look again shortly.
+  React.useEffect(() => {
+    if (!data?.sync?.syncing) return undefined
+    const timer = window.setTimeout(() => void load(), 1_500)
+    return () => window.clearTimeout(timer)
+  }, [data, load])
+  return { data, setData, error, load }
+}
+
+function EntryItem({ item, sync }) {
+  const [open, setOpen] = React.useState(false)
+  const [record, setRecord] = React.useState(null)
+  const [error, setError] = React.useState(null)
+  const toggle = () => {
+    setOpen(!open)
+    if (!open && record === null) {
+      request(`/kb/entry?id=${encodeURIComponent(item.id)}`).then(setRecord, cause => setError(cause.message))
+    }
+  }
+  const page = wikiPage(sync, item.id)
+  return (
+    <li className={`nw-template${open ? ' nw-open' : ''}`}>
+      <button type="button" className="nw-template-row" aria-expanded={open} onClick={toggle}>
+        <strong>{item.title}</strong>
+        {item.description ? <span className="nw-dim">{item.description}</span> : null}
+        <span className="nw-dim nw-mono">{item.id}{item.updatedAt ? ` · ${formatTime(Date.parse(item.updatedAt))}` : ''}</span>
+      </button>
+      {open ? (
+        <div className="nw-template-body">
+          {page ? (
+            <div className="nw-kb-links">
+              <a className="nw-link" href={page} target="_blank" rel="noreferrer">在 wiki 中打开</a>
+              <a className="nw-link" href={wikiPage(sync, item.id, 'e/')} target="_blank" rel="noreferrer">编辑</a>
+              <a className="nw-link" href={wikiPage(sync, item.id, 'h/')} target="_blank" rel="noreferrer">历史</a>
+            </div>
+          ) : null}
+          {error ? <p className="nw-error-text">{error}</p> : record === null ? <p className="nw-hint">正在读取…</p> : <Markdown text={record.body} />}
+          {record?.changes?.length ? (
+            <Disclosure summary={`更新记录（${record.changes.length}）`}>
+              <ul className="nw-changes">
+                {[...record.changes].reverse().map((change, index) => (
+                  <li key={index}><span className="nw-dim">{formatTime(Date.parse(change.at))}</span> {change.note}</li>
+                ))}
+              </ul>
+            </Disclosure>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+function SyncLine({ sync, busy, onSync }) {
+  if (!sync.configured) return <span className="nw-dim">没有连接 wiki，知识库只在本机</span>
+  let state
+  if (sync.syncing) state = '正在同步…'
+  else if (sync.pending) state = '有执行在进行，结束后同步'
+  else if (sync.error) state = `同步失败：${sync.error}`
+  else if (sync.at) state = `${formatTime(sync.at)} 同步${sync.summary ? `（${sync.summary}）` : ''}`
+  else state = '还没有同步过'
+  return (
+    <>
+      <span className={sync.error && !sync.syncing ? 'nw-error-text' : 'nw-dim'} title={sync.error ?? ''}>{state}</span>
+      <Button small busy={busy || sync.syncing} disabled={sync.busy} title={sync.busy ? '有执行在进行时不同步' : '和 wiki 对一次'} onClick={onSync}>同步</Button>
+    </>
+  )
+}
+
+function Settings({ sync, onSaved }) {
+  const [url, setUrl] = React.useState(sync.url)
+  const [apiKey, setApiKey] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState(null)
+  const save = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      onSaved(await request('/kb', { method: 'POST', body: { action: 'configure', url, ...(apiKey ? { apiKey } : {}) } }))
+      setApiKey('')
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="nw-kb-settings">
+      <label>wiki 地址 <input className="nw-input" value={url} placeholder="http://192.168.1.10:3000" onChange={event => setUrl(event.target.value)} /></label>
+      <label>API key <input className="nw-input" type="password" value={apiKey} placeholder={sync.hasKey ? '已设置，留空不改' : 'Wiki.js 管理后台 → API 访问'} onChange={event => setApiKey(event.target.value)} /></label>
+      <Button small tone="primary" busy={busy} onClick={save}>保存并测试</Button>
+      {error ? <p className="nw-error-text">{error}</p> : null}
+      <p className="nw-hint">知识库在本机目录 <code>{sync.dir}</code>，可以直接用编辑器改。连上 wiki 后，DSH 启动时、每轮开始执行前、Router 改了条目后，以及点「同步」时双向同步一次；有执行在进行时不同步。设置存在 <code>{sync.configFile}</code>。</p>
+    </div>
+  )
+}
+
+function Conflicts({ sync, onResolved }) {
+  const [shown, setShown] = React.useState(null)
+  const [error, setError] = React.useState(null)
+  const look = id => request(`/kb/conflict?id=${encodeURIComponent(id)}`).then(setShown, cause => setError(cause.message))
+  const pick = async (id, side) => {
+    setError(null)
+    try {
+      onResolved(await request('/kb', { method: 'POST', body: { action: 'resolve', entry: id, side } }))
+      setShown(null)
+    } catch (cause) {
+      setError(cause.message)
+    }
+  }
+  return (
+    <section className="nw-card nw-kb-conflicts">
+      <div className="nw-card-head"><h3>冲突 {sync.conflicts.length}</h3></div>
+      <p className="nw-hint">这些条目在本机和 wiki 上都改过，没有自动合并。看过 wiki 上的版本后选一边；要两边都留，先在 wiki 上合并好再选「用 wiki 的」。</p>
+      <ul className="nw-ov-list">
+        {sync.conflicts.map(item => (
+          <li key={item.id}>
+            <strong className="nw-ov-grow">{item.id}</strong>
+            <span className="nw-dim">{item.author ? `${item.author} 在 wiki 上改过` : ''}</span>
+            <button type="button" className="nw-link" onClick={() => look(item.id)}>看 wiki 的版本</button>
+            <button type="button" className="nw-link" onClick={() => pick(item.id, 'wiki')}>用 wiki 的</button>
+            <button type="button" className="nw-link" onClick={() => pick(item.id, 'local')}>用本机的</button>
+          </li>
+        ))}
+      </ul>
+      {error ? <p className="nw-error-text">{error}</p> : null}
+      {shown ? <div className="nw-template-body"><div className="nw-dim">wiki 上的「{shown.title}」</div><Markdown text={shown.body} /></div> : null}
+    </section>
+  )
+}
+
+export function KnowledgeBase({ full = false }) {
+  const { data, setData, error, load } = useKb()
+  const [query, setQuery] = React.useState('')
+  const [syncing, setSyncing] = React.useState(false)
+  const [settings, setSettings] = React.useState(false)
+  const [syncError, setSyncError] = React.useState(null)
+  const sync = async () => {
+    setSyncing(true)
+    setSyncError(null)
+    try {
+      setData(await request('/kb', { method: 'POST', body: { action: 'sync' } }))
+    } catch (cause) {
+      setSyncError(cause.message)
+    } finally {
+      setSyncing(false)
+    }
+  }
+  if (error) return <p className="nw-error-text">{error}</p>
+  if (!data) return <p className="nw-hint">正在读取…</p>
+  const needle = query.trim().toLowerCase()
+  const shown = needle ? data.entries.filter(item => `${item.id} ${item.title} ${item.description}`.toLowerCase().includes(needle)) : data.entries
+  const pinned = shown.filter(item => item.pinned)
+  const rest = shown.filter(item => !item.pinned)
+  return (
+    <>
+      <div className="nw-kb-head">
+        <SyncLine sync={data.sync} busy={syncing} onSync={sync} />
+        {data.sync.url ? <a className="nw-link" href={data.sync.url} target="_blank" rel="noreferrer">打开 wiki</a> : null}
+        {full ? <button type="button" className="nw-link nw-push" onClick={() => setSettings(!settings)}>{settings ? '收起设置' : '设置'}</button> : null}
+      </div>
+      {syncError ? <p className="nw-error-text">{syncError}</p> : null}
+      {full && (settings || !data.sync.configured) ? <Settings sync={data.sync} onSaved={value => { setData(value); setSettings(false); window.setTimeout(() => void load(), 1_500) }} /> : null}
+      {full && data.sync.conflicts.length ? <Conflicts sync={data.sync} onResolved={setData} /> : null}
+      {!full ? <p className="nw-hint">知识库是 Router 积累的经验，一类工作一个条目；「常驻」下的是通用规定，每一轮都放进 Router 和 Worker 的上下文。Router 每轮结束后提出改动，你同意后才写入。在 wiki 上编辑、看历史、改回旧版本。</p> : null}
+      {data.entries.length === 0 ? <Empty title="知识库还是空的">Router 会在每轮结束后提出要记下的经验，你同意后写进来；也可以直接在 wiki 上新建页面。</Empty> : (
+        <>
+          <input className="nw-input" type="search" placeholder="搜索知识库" value={query} onChange={event => setQuery(event.target.value)} />
+          {pinned.length ? <h4 className="nw-kb-group">常驻规定</h4> : null}
+          {pinned.length ? <ul className="nw-templates">{pinned.map(item => <EntryItem key={item.id} item={item} sync={data.sync} />)}</ul> : null}
+          {rest.length ? <h4 className="nw-kb-group">条目</h4> : null}
+          {rest.length ? <ul className="nw-templates">{rest.map(item => <EntryItem key={item.id} item={item} sync={data.sync} />)}</ul> : null}
+          {shown.length === 0 ? <p className="nw-hint">没有匹配的条目。</p> : null}
+        </>
+      )}
+    </>
+  )
+}

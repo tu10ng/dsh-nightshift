@@ -4,7 +4,8 @@ import CSS from './style.css'
 import { request, useNightshift, useSessionActivity } from './api.js'
 import { CurrentTab, HistoryTab } from './Current.jsx'
 import { STAGES, STAGE_INDEX } from './labels.js'
-import { SettingsTab, TemplatesTab } from './Secondary.jsx'
+import { KnowledgeBase } from './Kb.jsx'
+import { SettingsTab } from './Secondary.jsx'
 import { Button, ConfirmButton, Empty, Time } from './ui.jsx'
 
 function StageBar({ stage }) {
@@ -80,7 +81,7 @@ function Intro({ pending, act }) {
 const TABS = [
   { id: 'current', label: '当前' },
   { id: 'history', label: '历史' },
-  { id: 'templates', label: '模板' },
+  { id: 'kb', label: '知识库' },
   { id: 'settings', label: '设置' },
 ]
 
@@ -165,7 +166,7 @@ export function NightshiftPanel(props) {
         {showMain && hasData ? (
           tab === 'current' ? (view.entered || view.plan ? <CurrentTab view={view} services={services} /> : null)
             : tab === 'history' ? <HistoryTab view={view} services={services} load={loadRun} />
-              : tab === 'templates' ? <TemplatesTab />
+              : tab === 'kb' ? <KnowledgeBase />
                 : <SettingsTab view={view} pending={pending} act={act} />
         ) : null}
       </div>

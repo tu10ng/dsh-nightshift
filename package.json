@@ -25,6 +25,7 @@
     "locale/*.json",
     "README.md",
     "PROTOCOL.md",
+    "docs",
     "icon.svg"
   ],
   "dsh": {

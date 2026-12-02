@@ -4,6 +4,7 @@ import { foldLatest, isTableGoal } from '../lib/table-goal.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
+import { KnowledgeBase } from './Kb.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -824,7 +825,31 @@ function useSessionLabel(sessions) {
   }, [snapshot])
 }
 
+const SECTION_KEY = 'dsh-nightshift.section'
+const SECTIONS = [['jobs', '作业表'], ['kb', '知识库']]
+
+/** Which section of the 夜班 page is open, kept in the browser. */
+function useSection() {
+  const [section, setSection] = React.useState(() => {
+    try {
+      return window.localStorage.getItem(SECTION_KEY) === 'kb' ? 'kb' : 'jobs'
+    } catch {
+      return 'jobs'
+    }
+  })
+  const pick = next => {
+    setSection(next)
+    try {
+      window.localStorage.setItem(SECTION_KEY, next)
+    } catch {
+      /* private mode */
+    }
+  }
+  return [section, pick]
+}
+
 export function NightshiftOverview(props) {
+  const [section, setSection] = useSection()
   const { data, error } = useOverview()
   // Where the page is: the table, a job (with its tab), 其他, and optionally one run on top.
   const [place, setPlace] = React.useState({ jobId: null, tab: 'history', runId: null })
@@ -853,10 +878,10 @@ export function NightshiftOverview(props) {
   const jobName = id => jobs.find(item => item.id === id)?.name ?? id
   const go = next => setPlace(current => ({ ...current, runId: null, ...next }))
 
-  const crumbs = [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
-  if (place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
-  if (job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
-  if (place.runId) crumbs.push({ label: '一次执行', onClick: null })
+  const crumbs = section === 'kb' ? [{ label: '知识库', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
+  if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
+  if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
+  if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
 
   let main
   if (!data) main = error ? <p className="nw-error-text">{error}</p> : <p className="nw-hint">正在读取…</p>
@@ -897,6 +922,17 @@ export function NightshiftOverview(props) {
           ))}
         </nav>
       </header>
+      <div className="nw-ov-body">
+      <nav className="nw-ov-side" aria-label="夜班">
+        {SECTIONS.map(([id, label]) => (
+          <button key={id} type="button" className={section === id ? 'nw-on' : ''} aria-current={section === id ? 'page' : undefined} onClick={() => {
+            // Clicking 作业表 while on it goes back to the table.
+            if (id === 'jobs' && section === 'jobs') go({ jobId: null })
+            setSection(id)
+          }}>{label}</button>
+        ))}
+      </nav>
+      {section === 'kb' ? <div className="nw-scroll"><KnowledgeBase full /></div> : (
       <div className="nw-scroll">
         {rerun.error ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{rerun.error}</span><button type="button" className="nw-x" onClick={rerun.clear} aria-label="关闭">×</button></div>
@@ -907,6 +943,8 @@ export function NightshiftOverview(props) {
         {!place.jobId && !place.runId ? <ServerStrip /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} /> : null}
         {main}
+      </div>
+      )}
       </div>
     </div>
   )

@@ -380,3 +380,20 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-jt td.nw-jt-tg .nw-tg tr > * { background: transparent; }
 .nw-jt-fold { margin-left: 6px; font-size: 10.5px; font-weight: 400; }
 .nw-goalgrid { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+
+/* Server strip: one compact line per server, cards as circles in a pill (solid green free, hollow grey busy). */
+.nw-srvs { padding: 6px 10px; }
+.nw-srvs-head { display: flex; align-items: center; gap: 10px; font-size: 11.5px; }
+.nw-srvs-toggle { color: var(--nw-text); font-size: 12.5px; font-weight: 600; }
+.nw-srvs .nw-hint, .nw-srvs .nw-error-text { margin: 6px 0 2px; }
+.nw-srv-grid { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; }
+.nw-srv { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.nw-srv-name { min-width: 28px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.nw-srv-pill { display: inline-flex; align-items: center; gap: 3px; min-height: 16px; padding: 2px 5px; border: 1.5px solid var(--nw-line-2); border-radius: 999px; }
+.nw-slot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.5px var(--nw-line-2); }
+.nw-slot.nw-slot-free { background: var(--nw-success); box-shadow: none; }
+.nw-srv-count { min-width: 10px; color: var(--nw-success); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.nw-srv-bad .nw-srv-pill { border-style: dashed; }
+.nw-srv-err { color: var(--nw-error); font-size: 10.5px; }
+.nw-srv-hidden { opacity: 0.45; }
+.nw-srv-interval { min-height: 22px; padding: 0 4px; font-size: 11px; }

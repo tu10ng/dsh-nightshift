@@ -4,6 +4,7 @@ import { foldLatest, isTableGoal } from '../lib/table-goal.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
+import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
 import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
@@ -903,6 +904,7 @@ export function NightshiftOverview(props) {
         {jobError ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}
+        {!place.jobId && !place.runId ? <ServerStrip /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} /> : null}
         {main}
       </div>

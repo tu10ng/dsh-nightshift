@@ -31,6 +31,7 @@ Ledger (shared by every Session)
                    changes[{at,version,note}], deletedAt|null }: the stable description of one piece of recurring work;
                    name + conditions identify it (jobs may share a name); a deleted job keeps everything and can be restored
   jobs/<id>/<v>.json  each earlier version of a job's definition
+  servers.json     the shared page's server strip: { command, intervalSeconds (0 = no timed refresh), timeoutSeconds, hidden[] }; command and timeout edited by hand, interval and hidden by the page
   runs/index.json  one row per ended run { runId, sessionId, planId, number, status, startedAt, endedAt, counts,
                    tasks[{id, title, jobId|null, jobVersion, status, outcome, ms,
                           goals{name → {status,value,number,note,revision, rows?}} (accepted tasks only),
@@ -116,5 +117,7 @@ All routes are under `/api/nightshift`, and all go through the Host's connection
 - `GET /overview` and `GET /overview/stream` (SSE, at most one frame a second): the shared page, `{ jobs[{…job, runs[]}], deleted[{id, name, service, conditions, deletedAt, runCount}], other[], running[{sessionId, runId, jobIds[], summary, counts, active[]}] }`. A job's `runs` are its executions newest first, with `ordinal` (place within the job), `goals`, `revision` and the job's `tasks`; `other` are the rows with a task under no job.
 - `POST /rerun { jobs[] }`: 重新执行 (one job) or 执行选中 (several) from the shared page. The Host creates a new Session (`sessionController.create`, in the workspace where the most recent of them last ran), makes it a Router and tells it which jobs; the Router plans one task per job, the user confirms there. Returns `{ sessionId, jobIds }`.
 - `POST /job { action: delete | restore, job }`: delete or restore a job from the shared page.
+- `GET /servers[?force=1]`: the server strip, `{ configured, intervalSeconds, pending, error, at, servers[{name, hidden, cards[{free, label, note}]|null, error}], contract, file }`. servers.json is read again on every request. The command runs on the Host's machine only with `force` (the page asks when it opens, on 刷新, and every `intervalSeconds` when that is set) or when there is no result yet since DSH started, and prints a JSON array, one item per server in display order (`servers.js` `CONTRACT`); a request answers at once with the last result, `pending` while a query is out. A failed query keeps the last servers and sets `error`. Nothing here reaches Routers.
+- `POST /servers { name, hidden }` hides or shows one server; `POST /servers { intervalSeconds }` sets the page's timed refresh (0 = off). Only that field of servers.json changes.
 - `GET /templates` and `GET /template?id`: templates, read-only.
 - `POST /action { sessionId, action, … }`, where action is `enter | exit | confirm{planId,version} | start{planId,version} | stop | fresh | notify`.

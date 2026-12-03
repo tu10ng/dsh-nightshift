@@ -4,7 +4,8 @@ import { request } from './api.js'
 import { Button, Disclosure, Empty, Markdown, formatTime } from './ui.jsx'
 
 /**
- * The knowledge base: the local Markdown entries Routers and Workers use, and
+ * The knowledge base: the local Markdown entries Routers and Workers use
+ * (scripts/ among them, each with its runnable file on this machine), and
  * how they line up with the shared wiki. Entries are read here; editing,
  * history and going back happen on the wiki (each entry links to its page).
  * `full` is the 夜班 page's section, with the wiki settings and conflicts; the
@@ -54,6 +55,7 @@ function EntryItem({ item, sync }) {
               <a className="nw-link" href={wikiPage(sync, item.id, 'h/')} target="_blank" rel="noreferrer">历史</a>
             </div>
           ) : null}
+          {record?.file ? <p className="nw-hint">本机文件 <code>{record.file}</code>{record.edited ? '（直接改过，下次同步时送到 wiki）' : ''}</p> : null}
           {error ? <p className="nw-error-text">{error}</p> : record === null ? <p className="nw-hint">正在读取…</p> : <Markdown text={record.body} />}
           {record?.changes?.length ? (
             <Disclosure summary={`更新记录（${record.changes.length}）`}>
@@ -170,7 +172,8 @@ export function KnowledgeBase({ full = false }) {
   const needle = query.trim().toLowerCase()
   const shown = needle ? data.entries.filter(item => `${item.id} ${item.title} ${item.description}`.toLowerCase().includes(needle)) : data.entries
   const pinned = shown.filter(item => item.pinned)
-  const rest = shown.filter(item => !item.pinned)
+  const scripts = shown.filter(item => item.script)
+  const rest = shown.filter(item => !item.pinned && !item.script)
   return (
     <>
       <div className="nw-knowledge-head">
@@ -181,7 +184,7 @@ export function KnowledgeBase({ full = false }) {
       {syncError ? <p className="nw-error-text">{syncError}</p> : null}
       {full && (settings || !data.sync.configured) ? <Settings sync={data.sync} onSaved={value => { setData(value); setSettings(false); window.setTimeout(() => void load(), 1_500) }} /> : null}
       {full && data.sync.conflicts.length ? <Conflicts sync={data.sync} onResolved={setData} /> : null}
-      {!full ? <p className="nw-hint">知识库是 Router 积累的经验，一类工作一个条目；「常驻」下的是通用规定，每一轮都放进 Router 和 Worker 的上下文。Router 每轮结束后提出改动，你同意后才写入。在 wiki 上编辑、看历史、改回旧版本。</p> : null}
+      {!full ? <p className="nw-hint">知识库是 Router 积累的经验，一类工作一个条目；「常驻」下的是通用规定，每一轮都放进 Router 和 Worker 的上下文；「脚本」是可复用的脚本，本机知识库里各有一份能直接运行的文件。Router 每轮结束后提出改动，你同意后才写入。在 wiki 上编辑、看历史、改回旧版本。</p> : null}
       {data.entries.length === 0 ? <Empty title="知识库还是空的">Router 会在每轮结束后提出要记下的经验，你同意后写进来；也可以直接在 wiki 上新建页面。</Empty> : (
         <>
           <input className="nw-input" type="search" placeholder="搜索知识库" value={query} onChange={event => setQuery(event.target.value)} />
@@ -189,6 +192,8 @@ export function KnowledgeBase({ full = false }) {
           {pinned.length ? <ul className="nw-templates">{pinned.map(item => <EntryItem key={item.id} item={item} sync={data.sync} />)}</ul> : null}
           {rest.length ? <h4 className="nw-knowledge-group">条目</h4> : null}
           {rest.length ? <ul className="nw-templates">{rest.map(item => <EntryItem key={item.id} item={item} sync={data.sync} />)}</ul> : null}
+          {scripts.length ? <h4 className="nw-knowledge-group">脚本</h4> : null}
+          {scripts.length ? <ul className="nw-templates">{scripts.map(item => <EntryItem key={item.id} item={item} sync={data.sync} />)}</ul> : null}
           {shown.length === 0 ? <p className="nw-hint">没有匹配的条目。</p> : null}
         </>
       )}

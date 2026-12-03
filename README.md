@@ -18,7 +18,9 @@ DSH 插件：把当前 Session 变成 **Router**。你在左侧对话里描述�
 
 左侧栏有一个「夜班」入口，打开的是所有会话共用的夜班页，左边分「作业表」和「知识库」两项。
 
-**知识库**是 Router 和 Worker 用的经验和规定，存在本机目录里，和团队的 wiki 双向同步：大家在 wiki（Wiki.js）上看、编辑、看历史、改回旧版本，夜班只读写本机这份。DSH 启动时、每轮开始执行前、Router 改了条目后，以及点「同步」时同步一次；有执行在进行时不同步，等执行结束再补。两边都改了同一个条目时不自动合并，页面上列出冲突，看过后选用哪一边。没连 wiki 时知识库只在本机，照样能用。wiki 的部署见 [docs/wiki.md](docs/wiki.md)。
+**知识库**是 Router 和 Worker 用的经验和规定，存在本机目录里，和团队的 wiki 双向同步：大家在 wiki（Wiki.js）上看、编辑、看历史、改回旧版本，夜班只读写本机这份。DSH 启动时、每轮开始执行前、Router 改了条目后，以及点「同步」时同步一次；有执行在进行时不同步，等执行结束再补。两边都改了同一个条目时不自动合并，页面上列出冲突，看过后选用哪一边。没连 wiki 时知识库只在本机，照样能用。
+
+可复用的脚本也放在知识库里（`scripts/` 下，如查卡脚本）：wiki 上每个脚本一页，前面是说明（用途、参数、部署在哪），最后一个代码块是脚本全文，在网页上改代码块就是改脚本；本机知识库里同时有一份能直接运行的文件（`scripts/ns_server_status.py`），同步时跟着更新。Router 会把 Worker 写出的、以后还用得上的脚本提出来，你同意后收进来；Router 和 Worker 的上下文里列着现有脚本的本机路径，用的时候直接按路径运行。脚本会同步到 wiki，谁都看得到，密码、令牌不要写进去。wiki 的部署见 [docs/wiki.md](docs/wiki.md)。
 
 **作业表**：
 
@@ -47,8 +49,8 @@ DSH 插件：把当前 Session 变成 **Router**。你在左侧对话里描述�
 - `runs/<runId>.json`：已结束的每一轮，内容完整，按需读取。
 - `runs/index.json`：所有 Session 已结束轮次的索引，每项任务按它的作业归档，每个作业（以及「其他」）保留最近 100 轮。第一次启动时会把旧的各 Session 历史并入，归到「其他」；整个计划归入一个作业的旧记录，改为它的每项任务都归入这个作业。
 - `jobs.json`：作业定义（服务、条件、目标、作业文档、更新记录）；`jobs/<id>/<版本>.json` 是旧版本的定义。旧版本的作业（只有名称和说明）读入时说明变成作业文档，条件和目标为空，由 Router 以后补上。
-- `servers.json`：作业页「服务器」的配置，`{ "command": "查询命令", "intervalSeconds": 0, "timeoutSeconds": 20, "hidden": ["隐藏的服务器名称"] }`。`intervalSeconds` 是页面开着时自动刷新的间隔，0 或不写就不自动刷新。`command` 和 `timeoutSeconds` 手动编辑，不用重启；`intervalSeconds` 和 `hidden` 由页面维护。
-- `knowledge/`：知识库，普通的 Markdown 文件，一个条目一个文件，路径就是条目名（如 `订单服务压测.md`、`常驻/共享机器规矩.md`），可以直接用编辑器改。`常驻/` 下的是常驻规定：全文像 CLAUDE.md 一样放进每个 Router 和 Worker 的上下文，压缩后自动补回，合计不超过 8000 字；其余条目只把标题和说明列进上下文，需要时再读。文件头里带最近 20 条更新记录，`.history/` 保留旧版本，`.sync/` 是和 wiki 同步的记录。设置环境变量 `NIGHTSHIFT_KNOWLEDGE_DIR` 可以换一个目录。旧版本的 `memory/templates/` 第一次启动时迁进来（置顶的放到 `常驻/` 下），原目录不动。
+- `servers.json`：作业页「服务器」的配置，`{ "command": "查询命令", "intervalSeconds": 0, "timeoutSeconds": 20, "hidden": ["隐藏的服务器名称"] }`。`intervalSeconds` 是页面开着时自动刷新的间隔，0 或不写就不自动刷新。`command` 和 `timeoutSeconds` 手动编辑，不用重启；查询脚本收进了知识库时，`command` 里用 `{knowledge}` 代表知识库目录，如 `python {knowledge}/scripts/ns_server_status.py`，换台机器也不用改。`intervalSeconds` 和 `hidden` 由页面维护。
+- `knowledge/`：知识库，普通的 Markdown 文件，一个条目一个文件，路径就是条目名（如 `订单服务压测.md`、`常驻/共享机器规矩.md`），可以直接用编辑器改。`常驻/` 下的是常驻规定：全文像 CLAUDE.md 一样放进每个 Router 和 Worker 的上下文，压缩后自动补回，合计不超过 8000 字；其余条目只把标题和说明列进上下文，需要时再读。`scripts/` 下的是脚本：`ns_server_status.md` 是它的条目（标题就是文件名，最后一个代码块是脚本），旁边的 `ns_server_status.py` 是能运行的文件，每次保存或同步时按条目写出（LF 换行）；直接改了这个文件的话，下次同步会把改动送到 wiki。条目路径里不能有点（Wiki.js 会把带点的路径当成文件）。文件头里带最近 20 条更新记录，`.history/` 保留旧版本，`.sync/` 是和 wiki 同步的记录。设置环境变量 `NIGHTSHIFT_KNOWLEDGE_DIR` 可以换一个目录。旧版本的 `memory/templates/` 第一次启动时迁进来（置顶的放到 `常驻/` 下），原目录不动。
 - `knowledge.json`：团队 wiki 的地址和 API key，`{ "url": "http://…:3000", "apiKey": "…", "locale": "zh" }`，在作业页「知识库 → 设置」里填。
 
 ## 开发

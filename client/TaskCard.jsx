@@ -523,7 +523,7 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
           上一次：{pastLabel(previous, true)}（<Time value={baseline.endedAt} />）
         </div>
       ) : null}
-      {task.dependsOn.length ? <div className="nw-dim nw-task-deps">在「{task.dependsOn.map(id => titles.get(id) ?? id).join('」「')}」之后</div> : null}
+      {task.dependsOn.length ? <div className="nw-dim nw-task-deps" title="这些任务成功后才执行；它们失败时这一项跳过">依赖「{task.dependsOn.map(id => titles.get(id) ?? id).join('」「')}」</div> : null}
       {task.job ? <JobLine job={task.job} results={task.goalResults} /> : null}
       {task.originalPrompt ? (
         <div className="nw-prompt">

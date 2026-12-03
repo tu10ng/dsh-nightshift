@@ -1,6 +1,6 @@
 # 团队 wiki（Wiki.js）
 
-夜班的知识库存在每个人本机的 `~/.dsh/nightshift/kb/`，和团队共用的一个 Wiki.js 双向同步。大家都在 wiki 上看、编辑、看历史、改回旧版本，不用登录。wiki 部署在一台大家都能访问的机器上，和 DSH 开不开无关。
+夜班的知识库存在每个人本机的 `~/.dsh/nightshift/knowledge/`，和团队共用的一个 Wiki.js 双向同步。大家都在 wiki 上看、编辑、看历史、改回旧版本，不用登录。wiki 部署在一台大家都能访问的机器上，和 DSH 开不开无关。
 
 ## 部署（Windows，不需要 Docker 或 WSL）
 

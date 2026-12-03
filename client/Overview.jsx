@@ -4,7 +4,7 @@ import { foldLatest, isTableGoal } from '../lib/table-goal.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
-import { KnowledgeBase } from './Kb.jsx'
+import { KnowledgeBase } from './Knowledge.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -826,13 +826,13 @@ function useSessionLabel(sessions) {
 }
 
 const SECTION_KEY = 'dsh-nightshift.section'
-const SECTIONS = [['jobs', '作业表'], ['kb', '知识库']]
+const SECTIONS = [['jobs', '作业表'], ['knowledge', '知识库']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
   const [section, setSection] = React.useState(() => {
     try {
-      return window.localStorage.getItem(SECTION_KEY) === 'kb' ? 'kb' : 'jobs'
+      return window.localStorage.getItem(SECTION_KEY) === 'knowledge' ? 'knowledge' : 'jobs'
     } catch {
       return 'jobs'
     }
@@ -878,7 +878,7 @@ export function NightshiftOverview(props) {
   const jobName = id => jobs.find(item => item.id === id)?.name ?? id
   const go = next => setPlace(current => ({ ...current, runId: null, ...next }))
 
-  const crumbs = section === 'kb' ? [{ label: '知识库', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
+  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
@@ -932,7 +932,7 @@ export function NightshiftOverview(props) {
           }}>{label}</button>
         ))}
       </nav>
-      {section === 'kb' ? <div className="nw-scroll"><KnowledgeBase full /></div> : (
+      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full /></div> : (
       <div className="nw-scroll">
         {rerun.error ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{rerun.error}</span><button type="button" className="nw-x" onClick={rerun.clear} aria-label="关闭">×</button></div>

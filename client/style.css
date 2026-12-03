@@ -407,10 +407,10 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-ov-side button.nw-on { background: color-mix(in srgb, var(--nw-brand) 12%, transparent); color: var(--nw-text); font-weight: 600; }
 
 /* 知识库 */
-.nw-kb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
-.nw-kb-group { margin: 6px 0 0; color: var(--nw-dim); font-size: 11.5px; font-weight: 600; }
-.nw-kb-links { display: flex; gap: 12px; margin-bottom: 6px; }
-.nw-kb-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--nw-line); border-radius: 10px; background: var(--nw-layer); font-size: 12px; }
-.nw-kb-settings label { display: inline-flex; align-items: center; gap: 6px; }
-.nw-kb-settings .nw-input { width: 240px; }
-.nw-kb-settings .nw-hint { flex-basis: 100%; margin: 0; }
+.nw-knowledge-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.nw-knowledge-group { margin: 6px 0 0; color: var(--nw-dim); font-size: 11.5px; font-weight: 600; }
+.nw-knowledge-links { display: flex; gap: 12px; margin-bottom: 6px; }
+.nw-knowledge-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--nw-line); border-radius: 10px; background: var(--nw-layer); font-size: 12px; }
+.nw-knowledge-settings label { display: inline-flex; align-items: center; gap: 6px; }
+.nw-knowledge-settings .nw-input { width: 240px; }
+.nw-knowledge-settings .nw-hint { flex-basis: 100%; margin: 0; }

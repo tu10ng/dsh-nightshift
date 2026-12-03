@@ -16,8 +16,8 @@ function PlanCard({ plan }) {
       <Disclosure summary="完整需求">
         <Clamp text={plan.requirement} lines={12} />
       </Disclosure>
-      {plan.kb?.length ? (
-        <div className="nw-dim">参考知识库：{plan.kb.map(item => item.title).join('、')}</div>
+      {plan.knowledge?.length ? (
+        <div className="nw-dim">参考知识库：{plan.knowledge.map(item => item.title).join('、')}</div>
       ) : null}
       {plan.status === 'draft' && plan.changes ? <PlanChanges changes={plan.changes} /> : null}
     </section>

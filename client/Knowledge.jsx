@@ -13,10 +13,10 @@ import { Button, Disclosure, Empty, Markdown, formatTime } from './ui.jsx'
 
 const wikiPage = (sync, id, suffix = '') => (sync?.url ? `${sync.url}/${suffix}${encodeURIComponent(sync.locale || 'zh')}/${id.split('/').map(encodeURIComponent).join('/')}` : null)
 
-function useKb() {
+function useKnowledge() {
   const [data, setData] = React.useState(null)
   const [error, setError] = React.useState(null)
-  const load = React.useCallback(() => request('/kb').then(value => { setData(value); setError(null) }, cause => setError(cause.message)), [])
+  const load = React.useCallback(() => request('/knowledge').then(value => { setData(value); setError(null) }, cause => setError(cause.message)), [])
   React.useEffect(() => { void load() }, [load])
   // While a sync goes, look again shortly.
   React.useEffect(() => {
@@ -34,7 +34,7 @@ function EntryItem({ item, sync }) {
   const toggle = () => {
     setOpen(!open)
     if (!open && record === null) {
-      request(`/kb/entry?id=${encodeURIComponent(item.id)}`).then(setRecord, cause => setError(cause.message))
+      request(`/knowledge/entry?id=${encodeURIComponent(item.id)}`).then(setRecord, cause => setError(cause.message))
     }
   }
   const page = wikiPage(sync, item.id)
@@ -48,7 +48,7 @@ function EntryItem({ item, sync }) {
       {open ? (
         <div className="nw-template-body">
           {page ? (
-            <div className="nw-kb-links">
+            <div className="nw-knowledge-links">
               <a className="nw-link" href={page} target="_blank" rel="noreferrer">在 wiki 中打开</a>
               <a className="nw-link" href={wikiPage(sync, item.id, 'e/')} target="_blank" rel="noreferrer">编辑</a>
               <a className="nw-link" href={wikiPage(sync, item.id, 'h/')} target="_blank" rel="noreferrer">历史</a>
@@ -95,7 +95,7 @@ function Settings({ sync, onSaved }) {
     setBusy(true)
     setError(null)
     try {
-      onSaved(await request('/kb', { method: 'POST', body: { action: 'configure', url, ...(apiKey ? { apiKey } : {}) } }))
+      onSaved(await request('/knowledge', { method: 'POST', body: { action: 'configure', url, ...(apiKey ? { apiKey } : {}) } }))
       setApiKey('')
     } catch (cause) {
       setError(cause.message)
@@ -104,7 +104,7 @@ function Settings({ sync, onSaved }) {
     }
   }
   return (
-    <div className="nw-kb-settings">
+    <div className="nw-knowledge-settings">
       <label>wiki 地址 <input className="nw-input" value={url} placeholder="http://192.168.1.10:3000" onChange={event => setUrl(event.target.value)} /></label>
       <label>API key <input className="nw-input" type="password" value={apiKey} placeholder={sync.hasKey ? '已设置，留空不改' : 'Wiki.js 管理后台 → API 访问'} onChange={event => setApiKey(event.target.value)} /></label>
       <Button small tone="primary" busy={busy} onClick={save}>保存并测试</Button>
@@ -117,18 +117,18 @@ function Settings({ sync, onSaved }) {
 function Conflicts({ sync, onResolved }) {
   const [shown, setShown] = React.useState(null)
   const [error, setError] = React.useState(null)
-  const look = id => request(`/kb/conflict?id=${encodeURIComponent(id)}`).then(setShown, cause => setError(cause.message))
+  const look = id => request(`/knowledge/conflict?id=${encodeURIComponent(id)}`).then(setShown, cause => setError(cause.message))
   const pick = async (id, side) => {
     setError(null)
     try {
-      onResolved(await request('/kb', { method: 'POST', body: { action: 'resolve', entry: id, side } }))
+      onResolved(await request('/knowledge', { method: 'POST', body: { action: 'resolve', entry: id, side } }))
       setShown(null)
     } catch (cause) {
       setError(cause.message)
     }
   }
   return (
-    <section className="nw-card nw-kb-conflicts">
+    <section className="nw-card nw-knowledge-conflicts">
       <div className="nw-card-head"><h3>冲突 {sync.conflicts.length}</h3></div>
       <p className="nw-hint">这些条目在本机和 wiki 上都改过，没有自动合并。看过 wiki 上的版本后选一边；要两边都留，先在 wiki 上合并好再选「用 wiki 的」。</p>
       <ul className="nw-ov-list">
@@ -149,7 +149,7 @@ function Conflicts({ sync, onResolved }) {
 }
 
 export function KnowledgeBase({ full = false }) {
-  const { data, setData, error, load } = useKb()
+  const { data, setData, error, load } = useKnowledge()
   const [query, setQuery] = React.useState('')
   const [syncing, setSyncing] = React.useState(false)
   const [settings, setSettings] = React.useState(false)
@@ -158,7 +158,7 @@ export function KnowledgeBase({ full = false }) {
     setSyncing(true)
     setSyncError(null)
     try {
-      setData(await request('/kb', { method: 'POST', body: { action: 'sync' } }))
+      setData(await request('/knowledge', { method: 'POST', body: { action: 'sync' } }))
     } catch (cause) {
       setSyncError(cause.message)
     } finally {
@@ -173,7 +173,7 @@ export function KnowledgeBase({ full = false }) {
   const rest = shown.filter(item => !item.pinned)
   return (
     <>
-      <div className="nw-kb-head">
+      <div className="nw-knowledge-head">
         <SyncLine sync={data.sync} busy={syncing} onSync={sync} />
         {data.sync.url ? <a className="nw-link" href={data.sync.url} target="_blank" rel="noreferrer">打开 wiki</a> : null}
         {full ? <button type="button" className="nw-link nw-push" onClick={() => setSettings(!settings)}>{settings ? '收起设置' : '设置'}</button> : null}
@@ -185,9 +185,9 @@ export function KnowledgeBase({ full = false }) {
       {data.entries.length === 0 ? <Empty title="知识库还是空的">Router 会在每轮结束后提出要记下的经验，你同意后写进来；也可以直接在 wiki 上新建页面。</Empty> : (
         <>
           <input className="nw-input" type="search" placeholder="搜索知识库" value={query} onChange={event => setQuery(event.target.value)} />
-          {pinned.length ? <h4 className="nw-kb-group">常驻规定</h4> : null}
+          {pinned.length ? <h4 className="nw-knowledge-group">常驻规定</h4> : null}
           {pinned.length ? <ul className="nw-templates">{pinned.map(item => <EntryItem key={item.id} item={item} sync={data.sync} />)}</ul> : null}
-          {rest.length ? <h4 className="nw-kb-group">条目</h4> : null}
+          {rest.length ? <h4 className="nw-knowledge-group">条目</h4> : null}
           {rest.length ? <ul className="nw-templates">{rest.map(item => <EntryItem key={item.id} item={item} sync={data.sync} />)}</ul> : null}
           {shown.length === 0 ? <p className="nw-hint">没有匹配的条目。</p> : null}
         </>

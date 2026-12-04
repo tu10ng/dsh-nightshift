@@ -308,6 +308,7 @@
 .nw-rerun-job legend { padding: 0 4px; font-size: 12px; font-weight: 600; }
 .nw-rerun-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
 .nw-rerun-field .nw-input { width: 100%; }
+.nw-wiki-sync { gap: 8px; margin: 0 0 10px; font-size: 12px; }
 .nw-subtabs { margin: 0; }
 .nw-hist-bar { margin-top: 0; gap: 12px; }
 .nw-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }

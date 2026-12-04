@@ -73,7 +73,7 @@ function EntryItem({ item, sync }) {
 }
 
 function SyncLine({ sync, busy, onSync }) {
-  if (!sync.configured) return <span className="nw-dim">没有连接 wiki，知识库只在本机</span>
+  if (!sync.configured) return <span className="nw-dim">没有连接 wiki，知识库和作业表只在本机</span>
   let state
   if (sync.syncing) state = '正在同步…'
   else if (sync.pending) state = '有执行在进行，结束后同步'
@@ -111,7 +111,7 @@ function Settings({ sync, onSaved }) {
       <label>API key <input className="nw-input" type="password" value={apiKey} placeholder={sync.hasKey ? '已设置，留空不改' : 'Wiki.js 管理后台 → API 访问'} onChange={event => setApiKey(event.target.value)} /></label>
       <Button small tone="primary" busy={busy} onClick={save}>保存并测试</Button>
       {error ? <p className="nw-error-text">{error}</p> : null}
-      <p className="nw-hint">知识库在本机目录 <code>{sync.dir}</code>，可以直接用编辑器改。连上 wiki 后，DSH 启动时、每轮开始执行前、Router 改了条目后，以及点「同步」时双向同步一次；有执行在进行时不同步。设置存在 <code>{sync.configFile}</code>。</p>
+      <p className="nw-hint">知识库在本机目录 <code>{sync.dir}</code>，可以直接用编辑器改。连上 wiki 后，知识库和作业表（特性、作业、执行记录）都和它双向同步：DSH 启动时、进入夜班时、每轮开始执行前和结束后、Router 改了条目或作业后，以及点「同步」时各一次；有执行在进行时不同步。设置存在 <code>{sync.configFile}</code>。</p>
     </div>
   )
 }
@@ -132,11 +132,11 @@ function Conflicts({ sync, onResolved }) {
   return (
     <section className="nw-card nw-knowledge-conflicts">
       <div className="nw-card-head"><h3>冲突 {sync.conflicts.length}</h3></div>
-      <p className="nw-hint">这些条目在本机和 wiki 上都改过，没有自动合并。看过 wiki 上的版本后选一边；要两边都留，先在 wiki 上合并好再选「用 wiki 的」。</p>
+      <p className="nw-hint">这些条目（或作业、特性）在本机和 wiki 上都改过，没有自动合并。看过 wiki 上的版本后选一边；要两边都留，先在 wiki 上合并好再选「用 wiki 的」。</p>
       <ul className="nw-ov-list">
         {sync.conflicts.map(item => (
           <li key={item.id}>
-            <strong className="nw-ov-grow">{item.id}</strong>
+            <strong className="nw-ov-grow">{item.title && item.title !== item.id ? <>{item.title} <span className="nw-dim">{item.id}</span></> : item.id}</strong>
             <span className="nw-dim">{item.author ? `${item.author} 在 wiki 上改过` : ''}</span>
             <button type="button" className="nw-link" onClick={() => look(item.id)}>看 wiki 的版本</button>
             <button type="button" className="nw-link" onClick={() => pick(item.id, 'wiki')}>用 wiki 的</button>
@@ -147,6 +147,33 @@ function Conflicts({ sync, onResolved }) {
       {error ? <p className="nw-error-text">{error}</p> : null}
       {shown ? <div className="nw-template-body"><div className="nw-dim">wiki 上的「{shown.title}」</div><Markdown text={shown.body} /></div> : null}
     </section>
+  )
+}
+
+/** The sync's state and its 同步 button for the 作业表: the job table goes to the wiki with the knowledge base. */
+export function WikiSync() {
+  const { data, setData } = useKnowledge()
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState(null)
+  if (!data) return null
+  const sync = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      setData(await request('/knowledge', { method: 'POST', body: { action: 'sync' } }))
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="nw-row nw-wiki-sync">
+      <span className="nw-dim">和 wiki 同步：</span>
+      <SyncLine sync={data.sync} busy={busy} onSync={sync} />
+      {data.sync.url ? <a className="nw-link" href={data.sync.url} target="_blank" rel="noreferrer">打开 wiki</a> : null}
+      {error ? <span className="nw-error-text">{error}</span> : null}
+    </div>
   )
 }
 

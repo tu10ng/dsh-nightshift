@@ -4,7 +4,7 @@ import { foldLatest, isTableGoal } from '../lib/table-goal.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
-import { KnowledgeBase } from './Knowledge.jsx'
+import { KnowledgeBase, WikiSync } from './Knowledge.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -157,6 +157,11 @@ function GoalValue({ result, delta = null }) {
     </span>
   )
 }
+
+/** A run this machine ran (or one from before runs said who ran them): its Session opens here. */
+const ranHere = (origin, me) => !origin || !me || (origin.host === me.host && origin.user === me.user)
+/** A wiki page of the team's job table, when a wiki is connected. */
+const wikiPage = (wiki, path) => (wiki?.url ? `${wiki.url}/${encodeURIComponent(wiki.locale || 'zh')}/${path.split('/').map(encodeURIComponent).join('/')}` : null)
 
 const inputsLine = inputs => Object.entries(inputs ?? {}).map(([name, value]) => `${name} ${value}`).join('，')
 /** "输入 机器 191" for a run of the job, for a cell's tooltip. */
@@ -787,7 +792,7 @@ function Definition({ job }) {
   )
 }
 
-function RunRows({ runs, onOpen, sessionLabel, showSummary }) {
+function RunRows({ runs, onOpen, runBy, showSummary }) {
   return (
     <ul className="nw-history">
       {runs.map(run => (
@@ -807,7 +812,7 @@ function RunRows({ runs, onOpen, sessionLabel, showSummary }) {
               </div>
             ) : null}
             <div className="nw-dim">
-              {sessionLabel(run.sessionId)} · {run.counts.total} 项任务 · 已验收 {run.counts.accepted}
+              {runBy(run)} · {run.counts.total} 项任务 · 已验收 {run.counts.accepted}
               {run.counts.failed + run.counts.blocked > 0 ? <span className="nw-bad"> · 失败/阻塞 {run.counts.failed + run.counts.blocked}</span> : null}
             </div>
           </button>
@@ -819,7 +824,7 @@ function RunRows({ runs, onOpen, sessionLabel, showSummary }) {
 
 const JOB_TABS = [['history', '历史'], ['definition', '定义'], ['runs', '执行记录']]
 
-function JobPage({ job, tab, setTab, onOpenRun, sessionLabel, rerun, busy, onDelete }) {
+function JobPage({ job, tab, setTab, onOpenRun, runBy, wiki, rerun, busy, onDelete }) {
   const [deleting, setDeleting] = React.useState(false)
   return (
     <>
@@ -828,6 +833,7 @@ function JobPage({ job, tab, setTab, onOpenRun, sessionLabel, rerun, busy, onDel
           <h3>{job.name}</h3>
           <span className="nw-version">定义 v{job.version}</span>
           <span className="nw-push nw-row">
+            {wikiPage(wiki, `作业/${job.id}`) ? <a className="nw-link" href={wikiPage(wiki, `作业/${job.id}`)} target="_blank" rel="noreferrer" title="团队共用的作业定义；「作业文档」可以在 wiki 上直接改">wiki 上的页面 ↗</a> : null}
             <ConfirmButton
               small
               tone="danger"
@@ -856,12 +862,12 @@ function JobPage({ job, tab, setTab, onOpenRun, sessionLabel, rerun, busy, onDel
       </nav>
       {tab === 'history' ? <History job={job} onOpenRun={onOpenRun} /> : null}
       {tab === 'definition' ? <Definition job={job} /> : null}
-      {tab === 'runs' ? (job.runs.length ? <RunRows runs={job.runs} onOpen={onOpenRun} sessionLabel={sessionLabel} /> : <Empty title="还没有执行记录" />) : null}
+      {tab === 'runs' ? (job.runs.length ? <RunRows runs={job.runs} onOpen={onOpenRun} runBy={runBy} /> : <Empty title="还没有执行记录" />) : null}
     </>
   )
 }
 
-function RunDetail({ runId, openSession, sessionLabel }) {
+function RunDetail({ runId, openSession, sessionLabel, wiki }) {
   const [detail, setDetail] = React.useState(null)
   const [error, setError] = React.useState(null)
   React.useEffect(() => {
@@ -883,13 +889,17 @@ function RunDetail({ runId, openSession, sessionLabel }) {
           <section className="nw-card">
             <div className="nw-card-head">
               <h3>计划 v{detail.plan.version}</h3>
-              {detail.sessionId && openSession ? (
-                <button type="button" className="nw-link nw-push" onClick={() => openSession(detail.sessionId)}>打开所在会话：{sessionLabel(detail.sessionId)} ↗</button>
-              ) : null}
+              <span className="nw-push nw-row">
+                {detail.mine === false && detail.origin ? <span className="nw-dim">{detail.origin.user}（{detail.origin.host}）跑的</span> : null}
+                {detail.mine !== false && detail.sessionId && openSession ? (
+                  <button type="button" className="nw-link" onClick={() => openSession(detail.sessionId)}>打开所在会话：{sessionLabel(detail.sessionId)} ↗</button>
+                ) : null}
+                {wikiPage(wiki, `执行记录/${runId}`) && detail.tasks.some(task => task.job) ? <a className="nw-link" href={wikiPage(wiki, `执行记录/${runId}`)} target="_blank" rel="noreferrer">wiki 上的记录 ↗</a> : null}
+              </span>
             </div>
             <Markdown text={detail.plan.summary} />
           </section>
-          <RunView run={detail} services={null} parentSessionId={detail.sessionId} />
+          <RunView run={detail} services={null} parentSessionId={detail.mine === false ? null : detail.sessionId} />
         </>
       ) : null}
     </>
@@ -964,6 +974,7 @@ export function NightshiftOverview(props) {
   // Where the page is: the table, a job (with its tab), 其他, and optionally one run on top.
   const [place, setPlace] = React.useState({ jobId: null, tab: 'history', runId: null })
   const sessionLabel = useSessionLabel(props.sessions)
+  const runBy = run => (ranHere(run.origin, data?.me) ? sessionLabel(run.sessionId) : `${run.origin.user}（${run.origin.host}）`)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
   const rerun = useRerun(openSession)
   const [jobError, setJobError] = React.useState(null)
@@ -995,10 +1006,10 @@ export function NightshiftOverview(props) {
 
   let main
   if (!data) main = error ? <p className="nw-error-text">{error}</p> : <p className="nw-hint">正在读取…</p>
-  else if (place.runId) main = <RunDetail runId={place.runId} openSession={openSession} sessionLabel={sessionLabel} />
+  else if (place.runId) main = <RunDetail runId={place.runId} openSession={openSession} sessionLabel={sessionLabel} wiki={data.wiki} />
   else if (place.jobId === OTHER) {
     main = data.other.length
-      ? <RunRows runs={data.other} onOpen={runId => setPlace(current => ({ ...current, runId }))} sessionLabel={sessionLabel} showSummary />
+      ? <RunRows runs={data.other} onOpen={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} showSummary />
       : <Empty title="「其他」里没有执行记录" />
   } else if (job) {
     const remove = async target => {
@@ -1011,7 +1022,7 @@ export function NightshiftOverview(props) {
       }
     }
     const busy = data.running.some(item => item.jobIds.includes(job.id))
-    main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} sessionLabel={sessionLabel} rerun={rerun} busy={busy} onDelete={remove} />
+    main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} wiki={data.wiki} rerun={rerun} busy={busy} onDelete={remove} />
   } else if (jobs.length === 0 && data.other.length === 0 && data.deleted.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
@@ -1052,6 +1063,7 @@ export function NightshiftOverview(props) {
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}
         {!place.jobId && !place.runId ? <ServerStrip /> : null}
+        {!place.jobId && !place.runId ? <WikiSync /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} /> : null}
         {main}
       </div>

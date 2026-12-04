@@ -102,7 +102,7 @@ export default {
       inject: sessionId => ({ sessionId, services }),
     }, NightshiftPanel)), 'nightshift: sidebar body')
 
-    // The composer chip, beside DSH's own 计划 chip, while a Session is in Router mode.
+    // The composer chip, beside DSH's own 计划 chip: enters Router mode, or shows it.
     const openPanel = () => {
       try {
         ctx.get('sidebarRight')?.openTab?.(TAB_KIND, {})
@@ -150,7 +150,7 @@ export default {
 
     // Bare `/nightshift` from the command picker runs through this action, which
     // does not emit `command/executed`, so it reveals the panel itself.
-    ctx.inject(['commandUi', 'remote', 'sidebarRight', 'sessions'], scope => guarded('命令装饰', () => scope.get('commandUi').decorate({
+    ctx.inject(['commandUi', 'remote', 'remote.commands', 'sidebarRight', 'sessions'], scope => guarded('命令装饰', () => scope.get('commandUi').decorate({
       name: COMMAND,
       available: session => typeof session?.sessionId === 'string' && session.sessionId !== '',
       ui: {

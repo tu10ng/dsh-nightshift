@@ -14,6 +14,10 @@
 .nw-chip-exit:focus-visible .nw-chip-glyph-rest { display: none; }
 .nw-chip-exit:hover:not(:disabled) .nw-chip-glyph-close,
 .nw-chip-exit:focus-visible .nw-chip-glyph-close { display: block; }
+.nw-chip-enter { display: inline-flex; align-items: center; gap: 5px; height: 28px; margin: 0; padding: 0 8px; border: none; border-radius: var(--dsw-radius-sm, 6px); background: none; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; }
+.nw-chip-enter:hover:not(:disabled) { background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); }
+.nw-chip-enter:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.nw-chip-enter:disabled { opacity: 0.6; cursor: default; }
 .nw-chip-busy { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: nw-chip-pulse 1.4s ease-in-out infinite; }
 .nw-chip-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }
 @keyframes nw-chip-pulse { 50% { opacity: 0.35; } }

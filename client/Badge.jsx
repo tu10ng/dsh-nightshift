@@ -28,12 +28,34 @@ function progressText(view) {
 }
 
 /**
- * The composer's 夜班 chip, shown only while this Session is a Router: the
- * left half leaves (`/nightshift off`), the label opens the panel.
+ * The composer's 夜班 chip, in every Session but a Worker's. Outside Router
+ * mode it is a quiet button that enters it (like `/nightshift`) and opens the
+ * panel; in Router mode the left half leaves (`/nightshift off`), the label
+ * opens the panel.
  */
 export function NightshiftBadge({ sessionId, openPanel }) {
   const { view, pending, act, actionError } = useNightshift(sessionId, true)
-  if (!view?.entered || view.role !== 'router') return null
+  if (!view || view.role === 'worker') return null
+  if (!view.entered) {
+    return (
+      <span className="nw-badge-wrap">
+        <style>{CSS}</style>
+        <button
+          type="button"
+          className="nw-chip-enter"
+          title="进入夜班（等同 /nightshift）：这个会话成为 Router，右侧打开夜班面板"
+          disabled={Boolean(pending)}
+          onClick={async () => { if (await act('enter')) openPanel?.() }}
+        >
+          <svg className="nw-chip-glyph" viewBox="0 0 16 16" aria-hidden="true">
+            <path d={MOON} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          </svg>
+          夜班
+        </button>
+        {actionError ? <span className="nw-chip-error" role="status" title={actionError}>进入失败</span> : null}
+      </span>
+    )
+  }
   const progress = progressText(view)
   const busy = view.stage === 'running' || view.stage === 'accepting'
   return (

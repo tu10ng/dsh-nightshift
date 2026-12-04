@@ -297,6 +297,17 @@
 .nw-job-meta { margin-top: 0; font-size: 12px; }
 .nw-conds { display: inline-flex; flex-wrap: wrap; gap: 5px; }
 .nw-cond { padding: 1px 8px; border: 1px solid var(--nw-line-2); border-radius: 999px; background: var(--nw-bg); font-size: 11.5px; }
+/* What one execution was given: stands out from the conditions it fills in. */
+.nw-inputchip { padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--nw-brand) 55%, var(--nw-line)); border-radius: 999px; background: color-mix(in srgb, var(--nw-brand) 10%, var(--nw-bg)); font-size: 11.5px; }
+.nw-inputchip strong { color: var(--nw-brand); font-variant-numeric: tabular-nums; }
+.nw-inputs { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+/* 重新执行's form: what this execution is given */
+.nw-modal-back { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, 0.32); }
+.nw-modal { display: flex; flex-direction: column; gap: 10px; width: min(520px, 100%); max-height: 100%; overflow: auto; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
+.nw-rerun-job { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 8px 10px; border: 1px solid var(--nw-line); border-radius: 8px; }
+.nw-rerun-job legend { padding: 0 4px; font-size: 12px; font-weight: 600; }
+.nw-rerun-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.nw-rerun-field .nw-input { width: 100%; }
 .nw-subtabs { margin: 0; }
 .nw-hist-bar { margin-top: 0; gap: 12px; }
 .nw-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }

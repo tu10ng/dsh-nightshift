@@ -23,7 +23,8 @@ import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx
  * The page shows what the ledger holds and judges nothing: a cell is marked
  * when its verdict differs from the commit before, and numbers show their
  * change, but whether that is a regression is the Router's call. Its actions
- * are 重新执行 / 执行选中, which hand jobs to a new Router Session, and
+ * are 重新执行 / 执行选中, which hand jobs to a new Router Session (with
+ * what the user filled in for the inputs they ask, when they ask any), and
  * deleting or restoring a job (its history stays).
  */
 
@@ -157,6 +158,26 @@ function GoalValue({ result, delta = null }) {
   )
 }
 
+const inputsLine = inputs => Object.entries(inputs ?? {}).map(([name, value]) => `${name} ${value}`).join('，')
+/** "输入 机器 191" for a run of the job, for a cell's tooltip. */
+const ranWith = (job, runId) => {
+  const line = inputsLine(job.runs.find(run => run.runId === runId)?.inputs)
+  return line ? `输入 ${line}` : ''
+}
+/** What the job's latest execution that had inputs was given: the form's defaults. */
+const lastInputs = job => job.runs.find(run => Object.keys(run.inputs ?? {}).length)?.inputs ?? {}
+
+/** What one execution was given for its job's inputs (which machines and so on). */
+function InputChips({ inputs }) {
+  const given = Object.entries(inputs ?? {})
+  if (given.length === 0) return null
+  return (
+    <span className="nw-inputs">
+      {given.map(([name, value]) => <span key={name} className="nw-inputchip" title={`这次的输入：${name}`}><span className="nw-dim">{name}</span> <strong>{value}</strong></span>)}
+    </span>
+  )
+}
+
 function Conditions({ conditions }) {
   if (!conditions.length) return null
   return (
@@ -189,7 +210,7 @@ function Sparkline({ points }) {
 function RerunButton({ job, rerun }) {
   const busy = rerun.pending === job.id
   return (
-    <button type="button" className="nw-btn" disabled={Boolean(rerun.pending)} onClick={() => rerun.start([job])} title="新开一个会话，让 Router 按这个作业出计划；你在那个会话里确认后才执行">
+    <button type="button" className="nw-btn" disabled={Boolean(rerun.pending)} onClick={() => rerun.ask([job])} title={`新开一个会话，让 Router 按这个作业出计划；你在那个会话里确认后才执行${job.inputs?.length ? '。先填这一次的输入' : ''}`}>
       {busy ? <span className="nw-spin" aria-hidden="true" /> : null}
       重新执行
     </button>
@@ -197,17 +218,20 @@ function RerunButton({ job, rerun }) {
 }
 
 /**
- * 重新执行 / 执行选中: the Host opens a new Router Session for the jobs, the
- * page switches to it. `pending` is the one job's id, or 'selected'.
+ * 重新执行 / 执行选中: the Host opens a new Router Session for the jobs and
+ * what the user gave for their inputs, the page switches to it. Jobs that
+ * ask inputs go through the form first (`asking`). `pending` is the one
+ * job's id, or 'selected'.
  */
 function useRerun(openSession) {
   const [pending, setPending] = React.useState(null)
   const [error, setError] = React.useState(null)
-  const start = React.useCallback(async (jobs, key = jobs.length === 1 ? jobs[0].id : 'selected') => {
+  const [asking, setAsking] = React.useState(null)
+  const start = React.useCallback(async (jobs, key = jobs.length === 1 ? jobs[0].id : 'selected', inputs = {}) => {
     setPending(key)
     setError(null)
     try {
-      const { sessionId } = await request('/rerun', { method: 'POST', body: { jobs: jobs.map(job => job.id) } })
+      const { sessionId } = await request('/rerun', { method: 'POST', body: { jobs: jobs.map(job => job.id), inputs } })
       openSession?.(sessionId)
       return true
     } catch (cause) {
@@ -217,7 +241,69 @@ function useRerun(openSession) {
       setPending(null)
     }
   }, [openSession])
-  return { pending, error, start, clear: () => setError(null) }
+  /** Straight to a new Session, or the form first when a job asks inputs; `done` runs once it has started. */
+  const ask = React.useCallback((jobs, key, done = null) => {
+    if (jobs.some(job => job.inputs?.length)) setAsking({ jobs, key, done })
+    else void start(jobs, key).then(ok => { if (ok) done?.() })
+  }, [start])
+  const submit = React.useCallback(async inputs => {
+    if (!asking) return
+    if (await start(asking.jobs, asking.key, inputs)) {
+      asking.done?.()
+      setAsking(null)
+    }
+  }, [asking, start])
+  return { pending, error, start, ask, asking, submit, cancel: () => setAsking(null), clear: () => setError(null) }
+}
+
+/**
+ * What this execution is given for the inputs the jobs ask, before the new
+ * Session opens; each field starts from the job's last execution. A field
+ * left blank the Router asks in the conversation.
+ */
+function RerunForm({ rerun }) {
+  const { jobs } = rerun.asking
+  const asking = jobs.filter(job => job.inputs?.length)
+  const [values, setValues] = React.useState(() => Object.fromEntries(asking.map(job => {
+    const last = lastInputs(job)
+    return [job.id, Object.fromEntries(job.inputs.map(item => [item.name, last[item.name] ?? '']))]
+  })))
+  const set = (jobId, name, value) => setValues(current => ({ ...current, [jobId]: { ...current[jobId], [name]: value } }))
+  return (
+    <div className="nw-modal-back" onClick={rerun.cancel}>
+      <form
+        className="nw-card nw-modal"
+        role="dialog"
+        aria-label="这一次的输入"
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => { if (event.key === 'Escape') rerun.cancel() }}
+        onSubmit={event => { event.preventDefault(); void rerun.submit(values) }}
+      >
+        <div className="nw-card-head"><h3>{jobs.length === 1 ? `重新执行「${jobs[0].name}」` : `执行 ${jobs.length} 个作业`}</h3></div>
+        <p className="nw-hint">填这一次具体用什么，Router 照着出计划；留空的它会在对话里问你。默认是上一次用的。</p>
+        {asking.map(job => (
+          <fieldset key={job.id} className="nw-rerun-job">
+            {jobs.length > 1 ? <legend>{job.name}</legend> : null}
+            {job.inputs.map((item, index) => (
+              <label key={item.name} className="nw-rerun-field">
+                <span><strong>{item.name}</strong> <span className="nw-dim">· 条件 {item.condition}</span></span>
+                <input className="nw-input" autoFocus={job === asking[0] && index === 0} value={values[job.id]?.[item.name] ?? ''} placeholder={item.input} onChange={event => set(job.id, item.name, event.target.value)} />
+                <span className="nw-dim">{item.input}</span>
+              </label>
+            ))}
+          </fieldset>
+        ))}
+        {jobs.length > asking.length ? <p className="nw-hint">另外 {jobs.length - asking.length} 个作业不用填输入。</p> : null}
+        <div className="nw-row">
+          <button type="submit" className="nw-btn nw-btn-primary" disabled={Boolean(rerun.pending)}>
+            {rerun.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
+            新开会话出计划
+          </button>
+          <button type="button" className="nw-btn" onClick={rerun.cancel}>取消</button>
+        </div>
+      </form>
+    </div>
+  )
 }
 
 // ------------------------------------------------------------ 作业表
@@ -376,7 +462,7 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
           className="nw-btn nw-btn-primary"
           disabled={pickedJobs.length === 0 || Boolean(rerun.pending)}
           title="新开一个会话，让 Router 为选中的作业出一个计划（每个作业一项任务）；你在那个会话里确认后才执行"
-          onClick={async () => { if (await rerun.start(pickedJobs, 'selected')) setPicked([]) }}
+          onClick={() => rerun.ask(pickedJobs, 'selected', () => setPicked([]))}
         >
           {rerun.pending === 'selected' ? <span className="nw-spin" aria-hidden="true" /> : null}
           执行选中{pickedJobs.length ? `（${pickedJobs.length}）` : ''}
@@ -433,7 +519,7 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
                       )
                     }
                     return (
-                      <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name]) : '这个作业没有这个目标'}>
+                      <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.runId)) : '这个作业没有这个目标'}>
                         {own ? <GoalValue result={latest[name]} /> : null}
                       </td>
                     )
@@ -441,6 +527,7 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
                   <td className="nw-jt-last">
                     {last ? <><Time value={last.endedAt} />{last.status === 'stopped' ? <span className="nw-dim"> · 已停止</span> : null}</> : <span className="nw-dim">还没跑过</span>}
                     {last?.revision?.commit ? <div className="nw-dim nw-mono">{shortHash(last.revision.commit)}</div> : null}
+                    {inputsLine(last?.inputs) ? <div><InputChips inputs={last.inputs} /></div> : null}
                   </td>
                   <td className="nw-jt-act"><RerunButton job={job} rerun={rerun} /></td>
                 </tr>
@@ -526,6 +613,7 @@ function History({ job, onOpenRun }) {
                     {column.branch && column.branch !== job.conditions.find(item => /分支|branch/i.test(item.name))?.value ? <span className="nw-dim">{column.branch}</span> : null}
                     <span className="nw-dim"><Time value={column.at} /></span>
                     {column.runs.length > 1 ? <span className="nw-dim">跑了 {column.runs.length} 次</span> : null}
+                    {uniq(column.runs.map(run => inputsLine(run.inputs)).filter(Boolean)).map(line => <span key={line} className="nw-dim">{line}</span>)}
                   </button>
                 </th>
               ))}
@@ -546,7 +634,7 @@ function History({ job, onOpenRun }) {
                     <td
                       key={column.key}
                       className={`nw-hcell${changed ? ` nw-hcell-changed nw-hcell-${goalTone(result.status)}` : ''}${on ? ' nw-hcell-on' : ''}${picked.includes(column.key) ? ' nw-col-on' : ''}`}
-                      title={resultTitle(row.name, result)}
+                      title={resultTitle(row.name, result, result ? ranWith(job, result.runId) : '')}
                     >
                       {result ? (
                         <button type="button" className="nw-hcell-btn" onClick={() => setFocus(on ? null : { key: column.key, name: row.name })}>
@@ -650,8 +738,22 @@ function Compare({ rows, a, b, onOpenRun, onClear }) {
 }
 
 function Definition({ job }) {
+  const last = lastInputs(job)
   return (
     <>
+      {job.inputs?.length ? (
+        <section className="nw-card">
+          <div className="nw-card-head"><h3>每次执行要填</h3><span className="nw-dim">来自条件的特性；「重新执行」时填，或者由 Router 在对话里问你</span></div>
+          <ul className="nw-goal-list">
+            {job.inputs.map(item => (
+              <li key={item.name}>
+                <strong>{item.name}</strong><span className="nw-dim">（条件 {item.condition}）：{item.input}</span>
+                {last[item.name] ? <span className="nw-dim"> · 上一次用的 <InputChips inputs={{ [item.name]: last[item.name] }} /></span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section className="nw-card">
         <div className="nw-card-head"><h3>目标</h3><span className="nw-dim">{job.goals.length} 个</span></div>
         {job.goals.length ? (
@@ -688,6 +790,7 @@ function RunRows({ runs, onOpen, sessionLabel, showSummary }) {
               <strong>{run.ordinal ? `第 ${run.ordinal} 次` : `第 ${run.number} 轮`}</strong>
               <Badge tone={run.status === 'finished' ? 'success' : 'muted'}>{RUN_LABEL[run.status]}</Badge>
               {run.revision?.commit ? <span className="nw-mono nw-commit">{run.revision.branch ? `${run.revision.branch}@` : ''}{shortHash(run.revision.commit)}</span> : null}
+              <InputChips inputs={run.inputs} />
               <span className="nw-dim"><Time value={run.endedAt} /></span>
             </div>
             {showSummary ? <div className="nw-history-summary">{plainLine(run.summary)}</div> : null}
@@ -934,6 +1037,7 @@ export function NightshiftOverview(props) {
       </nav>
       {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full /></div> : (
       <div className="nw-scroll">
+        {rerun.asking ? <RerunForm rerun={rerun} /> : null}
         {rerun.error ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{rerun.error}</span><button type="button" className="nw-x" onClick={rerun.clear} aria-label="关闭">×</button></div>
         ) : null}

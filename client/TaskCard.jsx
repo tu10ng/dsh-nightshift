@@ -265,22 +265,42 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
 }
 
 
-/** The task's job as the plan saw it, and the job's goals, each with its verdict once reported. */
-function JobLine({ job, results = {} }) {
+/**
+ * The task's job as the plan saw it, and the job's goals, each with its
+ * verdict once reported; below, what this execution was given for the
+ * inputs its job asks (which machines and so on), set apart to be seen at once.
+ */
+function JobLine({ job, inputs = {}, results = {} }) {
+  const given = Object.entries(inputs ?? {})
   return (
-    <div className="nw-goalline">
-      <span className="nw-prompt-label">作业：</span>
-      <strong title={job.service ? `${job.service} · 定义 v${job.version}` : `定义 v${job.version}`}>{job.name}</strong>
-      {(job.conditions ?? []).map(item => <span key={item.name} className="nw-cond"><span className="nw-dim">{item.name}</span> {item.value}</span>)}
-      {(job.goals ?? []).map(goal => goal.name).map(name => {
-        const result = results?.[name]
-        return (
-          <span key={name} className="nw-goalchip" title={result ? `${GOAL_LABEL[result.status]} · ${result.value}` : '还没有结果'}>
-            <i className={`nw-gdot nw-tone-${result ? goalTone(result.status) : 'muted'}`} />{name}
-          </span>
-        )
-      })}
-    </div>
+    <>
+      <div className="nw-goalline">
+        <span className="nw-prompt-label">作业：</span>
+        <strong title={job.service ? `${job.service} · 定义 v${job.version}` : `定义 v${job.version}`}>{job.name}</strong>
+        {(job.conditions ?? []).map(item => <span key={item.name} className="nw-cond"><span className="nw-dim">{item.name}</span> {item.value}</span>)}
+        {(job.goals ?? []).map(goal => goal.name).map(name => {
+          const result = results?.[name]
+          return (
+            <span key={name} className="nw-goalchip" title={result ? `${GOAL_LABEL[result.status]} · ${result.value}` : '还没有结果'}>
+              <i className={`nw-gdot nw-tone-${result ? goalTone(result.status) : 'muted'}`} />{name}
+            </span>
+          )
+        })}
+      </div>
+      {given.length ? (
+        <div className="nw-goalline">
+          <span className="nw-prompt-label">本次输入：</span>
+          {given.map(([name, value]) => {
+            const asked = job.inputs?.find(item => item.name === name)
+            return (
+              <span key={name} className="nw-inputchip" title={asked ? `条件 ${name} = ${asked.condition}\n填法：${asked.input}` : name}>
+                <span className="nw-dim">{name}</span> <strong>{value}</strong>
+              </span>
+            )
+          })}
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -524,7 +544,7 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
         </div>
       ) : null}
       {task.dependsOn.length ? <div className="nw-dim nw-task-deps" title="这些任务成功后才执行；它们失败时这一项跳过">依赖「{task.dependsOn.map(id => titles.get(id) ?? id).join('」「')}」</div> : null}
-      {task.job ? <JobLine job={task.job} results={task.goalResults} /> : null}
+      {task.job ? <JobLine job={task.job} inputs={task.inputs} results={task.goalResults} /> : null}
       {task.originalPrompt ? (
         <div className="nw-prompt">
           <span className="nw-prompt-label">原始 prompt：</span>

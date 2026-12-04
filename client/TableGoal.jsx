@@ -61,11 +61,10 @@ function repeats(lines, at, keys, index) {
 }
 
 /**
- * The grid itself. The corner counts how many rows this picture tested anew;
- * `sources` adds a column saying where carried-over rows came from (otherwise only their tooltip does).
+ * The grid itself. Rows carried over from an earlier run are dimmed;
+ * `sources` adds a column saying where they came from (otherwise only their tooltip does).
  */
 export function TableGrid({ goal, lines, folded = false, sources = true }) {
-  const fresh = lines.filter(line => line.row && !line.stale).length
   const keys = tableKeys(goal)
   if (folded) {
     return (
@@ -73,7 +72,6 @@ export function TableGrid({ goal, lines, folded = false, sources = true }) {
         {lines.map(line => (
           <i key={line.id} className={`nw-tg-dot nw-tone-${line.row ? goalTone(line.row.status) : 'muted'}${line.stale ? ' nw-tg-dot-stale' : ''}${line.row ? '' : ' nw-tg-dot-none'}`} />
         ))}
-        <span className="nw-dim">{fresh}/{lines.length} 新</span>
       </span>
     )
   }
@@ -92,7 +90,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true }) {
               {metric.name}{metric.unit ? <span className="nw-tg-unit"> {metric.unit}</span> : null}
             </th>
           ))}
-          <th className="nw-tg-src">{fresh}/{lines.length} 新</th>
+          {carried ? <th className="nw-tg-src" /> : null}
         </tr>
       </thead>
       <tbody>
@@ -114,7 +112,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true }) {
                 </td>
               )
             })}
-            <td className="nw-tg-src">{carried && line.stale ? `沿用${sourceLabel(line.row)}` : ''}</td>
+            {carried ? <td className="nw-tg-src">{line.stale ? `沿用${sourceLabel(line.row)}` : ''}</td> : null}
           </tr>
         ))}
       </tbody>

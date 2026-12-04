@@ -168,12 +168,12 @@ const ranWith = (job, runId) => {
 const lastInputs = job => job.runs.find(run => Object.keys(run.inputs ?? {}).length)?.inputs ?? {}
 
 /** What one execution was given for its job's inputs (which machines and so on). */
-function InputChips({ inputs }) {
+function InputChips({ inputs, title = '这次执行的输入', bare = false }) {
   const given = Object.entries(inputs ?? {})
   if (given.length === 0) return null
   return (
     <span className="nw-inputs">
-      {given.map(([name, value]) => <span key={name} className="nw-inputchip" title={`这次的输入：${name}`}><span className="nw-dim">{name}</span> <strong>{value}</strong></span>)}
+      {given.map(([name, value]) => <span key={name} className="nw-inputchip" title={`${title}：${name} ${value}`}>{bare ? null : <><span className="nw-dim">{name}</span> </>}<strong>{value}</strong></span>)}
     </span>
   )
 }
@@ -283,7 +283,7 @@ function RerunForm({ rerun }) {
         <p className="nw-hint">填这一次具体用什么，Router 照着出计划；留空的它会在对话里问你。默认是上一次用的。</p>
         {asking.map(job => (
           <fieldset key={job.id} className="nw-rerun-job">
-            {jobs.length > 1 ? <legend>{job.name}</legend> : null}
+            {jobs.length > 1 ? <legend>{job.name}{job.conditions.length ? <span className="nw-dim"> · {job.conditions.map(item => item.value).join(' · ')}</span> : null}</legend> : null}
             {job.inputs.map((item, index) => (
               <label key={item.name} className="nw-rerun-field">
                 <span><strong>{item.name}</strong> <span className="nw-dim">· 条件 {item.condition}</span></span>
@@ -507,7 +507,16 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
                     </div>
                   </th>
                   {showService ? <td className="nw-jt-cond">{job.service}</td> : null}
-                  {conditionCols.map(name => <td key={`c-${name}`} className="nw-jt-cond">{conditionOf(job, name) ?? ''}</td>)}
+                  {conditionCols.map(name => {
+                    // A condition its feature asks an input for shows what the latest execution was given under it.
+                    const used = job.inputs?.some(item => item.name === name) ? lastInputs(job)[name] : null
+                    return (
+                      <td key={`c-${name}`} className="nw-jt-cond">
+                        {conditionOf(job, name) ?? ''}
+                        {used ? <div><InputChips inputs={{ [name]: used }} title="上一次执行用的" bare /></div> : null}
+                      </td>
+                    )
+                  })}
                   {goalCols.map((name, index) => {
                     const goal = job.goals.find(item => item.name === name)
                     const own = Boolean(goal)
@@ -526,9 +535,7 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
                   })}
                   <td className="nw-jt-last">
                     {last ? <><Time value={last.endedAt} />{last.status === 'stopped' ? <span className="nw-dim"> · 已停止</span> : null}</> : <span className="nw-dim">还没跑过</span>}
-                    {last?.revision?.commit ? <div className="nw-dim nw-mono">{shortHash(last.revision.commit)}</div> : null}
-                    {inputsLine(last?.inputs) ? <div><InputChips inputs={last.inputs} /></div> : null}
-                  </td>
+                    {last?.revision?.commit ? <div className="nw-dim nw-mono">{shortHash(last.revision.commit)}</div> : null}                  </td>
                   <td className="nw-jt-act"><RerunButton job={job} rerun={rerun} /></td>
                 </tr>
               ))}

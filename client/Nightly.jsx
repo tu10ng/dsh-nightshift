@@ -16,9 +16,10 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * strip's free cards or typed), each
  * change only noted and undoable, then hands them all to the Router at once
  * and confirms the version it makes.
- * Nights made by hand (创建夜航 on the job table, `CreateNight`) show as
- * cards of their own above tonight's, on whichever machine made them, and are
- * adjusted, confirmed and started the same way.
+ * Nights made by hand start as drafts (创建夜航 on the job table, or 新建夜航
+ * here; `DraftCard`), edited in place (jobs, what each tests, machines, when)
+ * until 让 Router 出计划; then they are cards of their own above tonight's, on
+ * whichever machine made them, adjusted, confirmed and started the same way.
  * A timeline lays the jobs out on their machines by how long each usually
  * takes, so it shows whether the night fits. Once the night runs, each job's
  * row shows how it went and how its goals moved.
@@ -692,118 +693,118 @@ function PastNights({ nights, onOpen, now }) {
   )
 }
 
-// ------------------------------------------------------------ 创建夜航
-
-/** What a job's latest execution that had inputs was given: the form's defaults. */
-const lastInputs = job => (job.runs ?? []).find(run => Object.keys(run.inputs ?? {}).length)?.inputs ?? {}
+// ------------------------------------------------------------ 手动夜航的草稿
 
 /**
- * 创建夜航 from the job table: the picked jobs as a night of their own, on
- * this machine. The machines to plan on (the team's default free ones to
- * start with), when it runs (once confirmed, or at a time), each job's other
- * inputs (prefilled from its last execution) and, folded, what it tests.
- * `onCreated` gets the new night's Session once the Router has it.
+ * A night being made by hand, edited in place before any Router sees it: the
+ * machines, when it runs, and the jobs, each with its other inputs and what it
+ * tests (选测哪些 opens the picker under it). Every change is saved to the
+ * draft at once; 让 Router 出计划 makes it a night, 放弃 drops it.
  */
-export function CreateNight({ jobs, onCancel, onCreated }) {
-  const [setup, setSetup] = React.useState(null)
-  const [machines, setMachines] = React.useState([])
-  const [when, setWhen] = React.useState('now')
-  const [time, setTime] = React.useState('22:00')
-  const [values, setValues] = React.useState({})
-  const [scopes, setScopes] = React.useState({})
-  const [pending, setPending] = React.useState(false)
-  const [error, setError] = React.useState(null)
-  const servers = useServerCards()
-  React.useEffect(() => {
-    let cancelled = false
-    request('/nightly').then(data => {
-      if (cancelled) return
-      setSetup(data)
-      setMachines(data.shared.machines)
-      if (data.shared.startAt) setTime(data.shared.startAt)
-    }, cause => setError(cause.message))
-    return () => { cancelled = true }
-  }, [])
-  const feature = setup?.shared.machineFeature ?? '机器'
-  // The machine input is picked from the machines above by the Router; the others are filled here.
-  const asked = job => (job.inputs ?? []).filter(item => item.name !== feature)
-  React.useEffect(() => {
-    if (!setup) return
-    setValues(Object.fromEntries(jobs.map(job => [job.id, Object.fromEntries(asked(job).map(item => [item.name, lastInputs(job)[item.name] ?? '']))])))
-  }, [setup])
-  const set = (jobId, name, value) => setValues(current => ({ ...current, [jobId]: { ...current[jobId], [name]: value } }))
-  const submit = async event => {
-    event.preventDefault()
-    setPending(true)
-    setError(null)
-    try {
-      const reply = await request('/nightly', { method: 'POST', body: { action: 'create', jobs: jobs.map(job => job.id), machines, startAt: when === 'at' ? time : '', inputs: values, scopes } })
-      onCreated(reply.created)
-    } catch (cause) {
-      setError(cause.message)
-    } finally {
-      setPending(false)
-    }
-  }
+function DraftCard({ draft, data, act, busy, servers }) {
+  const save = patch => act(`draft:${draft.id}`, { action: 'draft-save', draft: draft.id, ...patch })
+  const jobs = draft.jobs.map(item => ({ ...item, job: data.jobs.find(job => job.id === item.id) })).filter(item => item.job)
+  const setJobs = next => save({ jobs: next.map(({ id, inputs, scope }) => ({ id, inputs, scope })) })
+  const setJob = (id, patch) => setJobs(jobs.map(item => (item.id === id ? { ...item, ...patch } : item)))
+  // The job whose scope is being picked, and the pick so far; saved on 完成.
+  const [picking, setPicking] = React.useState(null)
+  const [time, setTime] = React.useState(draft.startAt || data.shared.startAt || '22:00')
+  const timed = Boolean(draft.startAt)
+  const feature = data.shared.machineFeature
+  const working = Boolean(busy)
+  const others = data.jobs.filter(job => !draft.jobs.some(item => item.id === job.id))
+  const submitKey = `draft:${draft.id}:submit`
+  const dropKey = `draft:${draft.id}:drop`
   return (
-    <div className="nw-modal-back" onClick={onCancel}>
-      <form
-        className="nw-card nw-modal nw-create-night"
-        role="dialog"
-        aria-label="创建夜航"
-        onClick={event => event.stopPropagation()}
-        onKeyDown={event => { if (event.key === 'Escape') onCancel() }}
-        onSubmit={submit}
-      >
-        <div className="nw-card-head"><h3>创建夜航</h3><span className="nw-dim">{jobs.length} 个作业，在这台电脑上跑</span></div>
-        <p className="nw-hint">Router 把这些作业排到下面的机器上，出好计划后在「夜航」里给你看：时间线、每个作业测哪些，确认后按你选的时间开跑。</p>
-        {!setup ? <p className="nw-hint">{error ?? '正在读取夜航设置…'}</p> : (
+    <section className="nw-card nw-night nw-night-current nw-night-manual nw-night-draft">
+      <div className="nw-night-head">
+        <div className="nw-night-title">
+          <h3>手动夜航 · 草稿</h3>
+          <span className="nw-dim">{hhmm(draft.at)} 创建 · 在这台电脑上跑 · 改好后交给 Router 出计划</span>
+        </div>
+        <span className="nw-night-status nw-tone-muted">还没交给 Router</span>
+      </div>
+      <StepStrip step={0} done={false} />
+      <MachinePicker value={draft.machines} servers={servers} onChange={machines => save({ machines })} label="机器" />
+      <div className="nw-create-when">
+        <span className="nw-mpick-label">什么时候跑</span>
+        <span className="nw-seg" role="radiogroup" aria-label="什么时候跑">
+          <button type="button" role="radio" aria-checked={!timed} className={timed ? '' : 'nw-on'} disabled={working} onClick={() => save({ startAt: '' })}>确认后马上跑</button>
+          <button type="button" role="radio" aria-checked={timed} className={timed ? 'nw-on' : ''} disabled={working} onClick={() => save({ startAt: time })}>定时</button>
+        </span>
+        {timed ? (
           <>
-            <MachinePicker value={machines} servers={servers} onChange={setMachines} label="可用的机器" />
-            <div className="nw-create-when">
-              <span className="nw-mpick-label">什么时候跑</span>
-              <span className="nw-seg" role="radiogroup" aria-label="什么时候跑">
-                <button type="button" role="radio" aria-checked={when === 'now'} className={when === 'now' ? 'nw-on' : ''} onClick={() => setWhen('now')}>确认后马上跑</button>
-                <button type="button" role="radio" aria-checked={when === 'at'} className={when === 'at' ? 'nw-on' : ''} onClick={() => setWhen('at')}>定时</button>
-              </span>
-              {when === 'at' ? <input type="time" className="nw-input nw-create-time" value={time} onChange={event => setTime(event.target.value)} aria-label="开跑时间" required /> : null}
-              {when === 'at' ? <span className="nw-dim">确认后到 {time} 自动开始{time && time <= hhmm(Date.now()) ? '（明天）' : ''}</span> : null}
-            </div>
-            <ul className="nw-create-jobs">
-              {jobs.map(job => (
-                <li key={job.id} className="nw-rerun-job">
+            <input type="time" className="nw-input nw-create-time" value={time} aria-label="开跑时间" onChange={event => setTime(event.target.value)} onBlur={() => { if (time && time !== draft.startAt) save({ startAt: time }) }} />
+            <span className="nw-dim">确认后到 {draft.startAt} 自动开始{draft.startAt <= hhmm(Date.now()) ? '（明天）' : ''}</span>
+          </>
+        ) : null}
+      </div>
+      <div className="nw-night-section">
+        <span className="nw-night-section-title">要跑 <span className="nw-dim">{jobs.length}</span></span>
+        <select className="nw-input nw-night-addjob" value="" disabled={working || others.length === 0} aria-label="加一个作业" onChange={event => { if (event.target.value) setJobs([...jobs, { id: event.target.value, inputs: null, scope: null }]) }}>
+          <option value="">{others.length ? '+ 加作业…' : '所有作业都加上了'}</option>
+          {others.map(job => <option key={job.id} value={job.id}>{job.name}{job.conditions.length ? `（${conditionsLine(job.conditions)}）` : ''}</option>)}
+        </select>
+      </div>
+      {jobs.length === 0 ? <p className="nw-hint">还没有作业：用右边的「+ 加作业」加，或者在作业表勾选后点「创建夜航」。</p> : (
+        <ul className="nw-night-list">
+          {jobs.map(({ id, job, inputs, scope }) => {
+            const asked = (job.inputs ?? []).filter(item => item.name !== feature)
+            return (
+              <li key={id} className="nw-night-row">
+                <i className="nw-night-mark nw-night-mark-add" aria-hidden="true" />
+                <div className="nw-night-main">
                   <div className="nw-night-line">
                     <strong>{job.name}</strong>
                     <span className="nw-dim">{conditionsLine(job.conditions)}</span>
+                    {job.inputs?.some(item => item.name === feature) ? <span className="nw-dim">· {feature}由 Router 从上面的机器里分</span> : null}
                   </div>
-                  {asked(job).map(item => (
-                    <label key={item.name} className="nw-rerun-field">
-                      <span><strong>{item.name}</strong> <span className="nw-dim">· 条件 {item.condition}</span></span>
-                      <input className="nw-input" value={values[job.id]?.[item.name] ?? ''} placeholder={`${item.input}（留空由 Router 按上一次的填）`} onChange={event => set(job.id, item.name, event.target.value)} />
-                    </label>
-                  ))}
-                  {pickable(job) ? (
-                    <details className="nw-rerun-scope" open={Boolean(scopes[job.id])}>
-                      <summary>这次测哪些：<ScopeLine goals={job.goals} scope={scopes[job.id] ?? null} /></summary>
-                      <ScopePicker goals={job.goals} value={scopes[job.id] ?? null} onChange={scope => setScopes(current => ({ ...current, [job.id]: scope }))} />
-                    </details>
+                  {asked.length ? (
+                    <div className="nw-draft-inputs">
+                      {asked.map(item => (
+                        <label key={item.name} className="nw-draft-input" title={`条件 ${item.name} = ${item.condition}\n填法：${item.input}`}>
+                          <span className="nw-dim">{item.name}</span>
+                          <input className="nw-input" defaultValue={inputs?.[item.name] ?? ''} placeholder="留空由 Router 按上一次的填" onBlur={event => {
+                            const value = event.target.value.trim()
+                            if (value !== (inputs?.[item.name] ?? '')) setJob(id, { inputs: { ...inputs, [item.name]: value } })
+                          }} />
+                        </label>
+                      ))}
+                    </div>
                   ) : null}
-                </li>
-              ))}
-            </ul>
-            {error ? <p className="nw-error-text">{error}</p> : null}
-          </>
-        )}
-        <div className="nw-row">
-          <button type="submit" className="nw-btn nw-btn-primary" disabled={!setup || pending || machines.length === 0 || (when === 'at' && !time)}>
-            {pending ? <span className="nw-spin" aria-hidden="true" /> : null}
-            创建夜航
-          </button>
-          <button type="button" className="nw-btn" onClick={onCancel}>取消</button>
-          {setup && machines.length === 0 ? <span className="nw-dim">先选可用的机器</span> : null}
-        </div>
-      </form>
-    </div>
+                  {job.goals?.length ? (
+                    <div className="nw-night-scope">
+                      <ScopeLine goals={job.goals} scope={scope} />
+                      {pickable(job) && picking?.id !== id ? <button type="button" className="nw-link" disabled={working} onClick={() => setPicking({ id, scope })}>选测哪些</button> : null}
+                    </div>
+                  ) : null}
+                  {picking?.id === id ? (
+                    <div className="nw-night-scopepick">
+                      <ScopePicker goals={job.goals} value={picking.scope} disabled={working} onChange={next => setPicking({ id, scope: next })} />
+                      <div className="nw-row">
+                        <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={working} onClick={async () => { await setJob(id, { scope: picking.scope }); setPicking(null) }}>完成</button>
+                        <button type="button" className="nw-btn nw-btn-sm" onClick={() => setPicking(null)}>取消</button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+                <button type="button" className="nw-btn nw-btn-sm" disabled={working} title="从这次夜航里去掉" onClick={() => setJobs(jobs.filter(item => item.id !== id))}>去掉</button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <div className="nw-row nw-night-actions">
+        <button type="button" className="nw-btn nw-btn-primary" disabled={working || jobs.length === 0 || draft.machines.length === 0} title={jobs.length === 0 ? '先加作业' : draft.machines.length === 0 ? '先选机器' : 'Router 把这些作业排到机器上，出好计划后在这里确认'} onClick={() => act(submitKey, { action: 'draft-submit', draft: draft.id })}>
+          {busy === submitKey ? <span className="nw-spin" aria-hidden="true" /> : null}
+          让 Router 出计划
+        </button>
+        {draft.machines.length === 0 ? <span className="nw-dim">先选机器</span> : null}
+        <span className="nw-push">
+          <ConfirmButton small question="放弃这份草稿？" confirmLabel="放弃" busy={busy === dropKey} onConfirm={() => act(dropKey, { action: 'draft-drop', draft: draft.id })}>放弃</ConfirmButton>
+        </span>
+      </div>
+    </section>
   )
 }
 
@@ -979,6 +980,7 @@ export function NightlyPage({ openSession, sessionLabel }) {
   const night = opened ? data.nights.find(item => item.sessionId === opened) : null
   const cardProps = { data, act, busy, now, openSession, sessionLabel, servers }
   const handMade = data.manual.map(item => <NightCard key={item.sessionId} night={item} {...cardProps} current />)
+  const drafts = data.drafts.map(draft => <DraftCard key={draft.id} draft={draft} data={data} act={act} busy={busy} servers={servers} />)
 
   return (
     <>
@@ -993,6 +995,11 @@ export function NightlyPage({ openSession, sessionLabel }) {
         </>
       ) : (
         <>
+          <div className="nw-row nw-night-top">
+            <span className="nw-dim">每晚按名单和 PR 自动生成；也可以自己挑作业建一次夜航。</span>
+            <button type="button" className="nw-btn nw-push" disabled={Boolean(busy)} title="开一份草稿：在卡片上加作业、选测哪些、选机器和时间，再交给 Router 出计划" onClick={() => act('draft-new', { action: 'draft-new', jobs: [] })}>+ 新建夜航</button>
+          </div>
+          {drafts}
           {handMade}
           {!ready && !editing ? (
             <Empty title="夜航：每晚挑受影响的作业自动跑">

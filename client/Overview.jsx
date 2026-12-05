@@ -6,7 +6,7 @@ import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
 import { KnowledgeBase, WikiSync } from './Knowledge.jsx'
-import { CreateNight, NightlyPage } from './Nightly.jsx'
+import { NightlyPage } from './Nightly.jsx'
 import { ScopeLine, ScopePicker, pickable } from './Scope.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
@@ -419,7 +419,7 @@ function PickFilter({ label, values, picked, onChange }) {
  * a column no shown job has disappears. Headers sort; rows can be picked and
  * made a night of their own (创建夜航).
  */
-function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreateNight }) {
+function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
@@ -484,10 +484,11 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
         <button
           type="button"
           className="nw-btn nw-btn-primary"
-          disabled={pickedJobs.length === 0}
-          title={pickedJobs.length ? '把选中的作业建成一次夜航：选机器和时间，Router 排好后在「夜航」里确认' : '先勾选要跑的作业'}
+          disabled={pickedJobs.length === 0 || creating}
+          title={pickedJobs.length ? '把选中的作业建成一次夜航：到「夜航」里的草稿上选测哪些、机器和时间，再交给 Router 出计划' : '先勾选要跑的作业'}
           onClick={() => onCreateNight(pickedJobs, () => setPicked([]))}
         >
+          {creating ? <span className="nw-spin" aria-hidden="true" /> : null}
           创建夜航{pickedJobs.length ? `（${pickedJobs.length}）` : ''}
         </button>
       </div>
@@ -1032,8 +1033,21 @@ export function NightshiftOverview(props) {
   const runBy = run => (ranHere(run.origin, data?.me) ? sessionLabel(run.sessionId) : `${run.origin.user}（${run.origin.host}）`)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
   const rerun = useRerun(openSession)
-  // 创建夜航: the picked jobs, and what to do once the night is made.
-  const [creating, setCreating] = React.useState(null)
+  // 创建夜航: a draft with the picked jobs on the 夜航 section, which the page then opens.
+  const [creating, setCreating] = React.useState(false)
+  const createNight = async (picked, done) => {
+    setCreating(true)
+    setJobError(null)
+    try {
+      await request('/nightly', { method: 'POST', body: { action: 'draft-new', jobs: picked.map(item => item.id) } })
+      done()
+      setSection('nightly')
+    } catch (cause) {
+      setJobError(`创建夜航失败：${cause.message}`)
+    } finally {
+      setCreating(false)
+    }
+  }
   const [jobError, setJobError] = React.useState(null)
   const [restoring, setRestoring] = React.useState(null)
   const restore = {
@@ -1083,7 +1097,7 @@ export function NightshiftOverview(props) {
   } else if (jobs.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={(picked, done) => setCreating({ jobs: picked, done })} />
+    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} />
   }
 
   return (
@@ -1122,17 +1136,6 @@ export function NightshiftOverview(props) {
       ) : (
       <div className="nw-scroll">
         {rerun.asking ? <RerunForm rerun={rerun} /> : null}
-        {creating ? (
-          <CreateNight
-            jobs={creating.jobs}
-            onCancel={() => setCreating(null)}
-            onCreated={() => {
-              creating.done()
-              setCreating(null)
-              setSection('nightly')
-            }}
-          />
-        ) : null}
         {rerun.error ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{rerun.error}</span><button type="button" className="nw-x" onClick={rerun.clear} aria-label="关闭">×</button></div>
         ) : null}

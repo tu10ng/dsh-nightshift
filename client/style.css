@@ -390,7 +390,9 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-tg-dot.nw-tg-dot-none { background: transparent; box-shadow: inset 0 0 0 1px var(--nw-line-2); }
 .nw-jt td.nw-jt-tg { padding: 4px 8px; vertical-align: top; }
 .nw-jt td.nw-jt-tg .nw-tg tr > * { background: transparent; }
-.nw-jt-fold { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--nw-dim); cursor: pointer; vertical-align: middle; }
+/* The fold control sits on the column's right edge, the boundary it moves. */
+.nw-jt thead th.nw-jt-tg { position: relative; padding-right: 30px; }
+.nw-jt-fold { position: absolute; top: 50%; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--nw-dim); cursor: pointer; transform: translateY(-50%); }
 .nw-jt-fold:hover { background: var(--nw-line); color: var(--nw-brand); }
 .nw-jt-fold svg { width: 12px; height: 12px; }
 .nw-goalgrid { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }

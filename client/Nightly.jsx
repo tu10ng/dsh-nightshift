@@ -9,9 +9,10 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * nights before, and the team's settings.
  *
  * Tonight reads as four steps (生成 → 确认 → 开跑 → 看结果). The Router writes
- * the plan; the page lets the user change it the simple ways: take a job out
- * (at once), ask for one more (the Router adds it), change the machines free
- * tonight (picked from the server strip's free cards or typed), and confirm.
+ * the plan; the user adjusts it on the page (jobs out, jobs in, the machines
+ * free tonight, picked from the server strip's free cards or typed), each
+ * change only noted and undoable, then hands them all to the Router at once
+ * and confirms the version it makes.
  * A timeline lays the jobs out on their machines by how long each usually
  * takes, so it shows whether the night fits. Once the night runs, each job's
  * row shows how it went and how its goals moved.
@@ -38,7 +39,7 @@ function useNightly() {
   const [actionError, setActionError] = React.useState(null)
   const load = React.useCallback(() => request('/nightly').then(next => { setData(next); setError(null) }, cause => setError(cause.message)), [])
   const stage = data?.tonight?.stage
-  const lively = Boolean(data?.preparing || data?.tonight?.asks?.length || ['discuss', 'running', 'accepting'].includes(stage))
+  const lively = Boolean(data?.preparing || data?.tonight?.updating || ['discuss', 'running', 'accepting'].includes(stage))
   React.useEffect(() => {
     void load()
   }, [load])
@@ -88,10 +89,15 @@ function useServerCards() {
 /** Where a night stands, as one label and tone. */
 function nightStatus(night, now) {
   const counts = night.run?.counts
+  if (night.stage === 'review' || night.stage === 'ready') {
+    if (night.updating) return { label: 'Router 正在按调整更新', tone: 'brand', step: 1, spin: true }
+    if (night.pending) return { label: '有调整还没交给 Router', tone: 'warn', step: 1 }
+  }
   switch (night.stage) {
     case 'gone': return { label: '会话已不在', tone: 'muted', step: 0 }
     case 'discuss': return { label: 'Router 正在分析', tone: 'brand', step: 0, spin: true }
-    case 'review': return night.late ? { label: '到点了还没确认', tone: 'warn', step: 1 } : { label: '等你确认', tone: 'warn', step: 1 }
+    case 'review':
+      return night.late ? { label: '到点了还没确认', tone: 'warn', step: 1 } : { label: '等你确认', tone: 'warn', step: 1 }
     case 'ready':
       if (night.startedAt) return { label: '正在开始', tone: 'brand', step: 2, spin: true }
       if (night.missed) return { label: '错过了开跑时间', tone: 'warn', step: 2 }
@@ -120,9 +126,10 @@ function StepStrip({ step, done }) {
 
 /**
  * The machines free tonight as chips; 「+ 机器」 picks more from the server
- * strip (each with its free cards) or takes a name typed in.
+ * strip (each with its free cards) or takes a name typed in. Chips not in
+ * `base` (the machines before the user's changes) are marked as new.
  */
-function MachinePicker({ value, onChange, servers, disabled = false, label = '今晚的机器' }) {
+function MachinePicker({ value, onChange, servers, disabled = false, label = '今晚的机器', base = null }) {
   const [typed, setTyped] = React.useState('')
   const menu = React.useRef(null)
   const byName = new Map(servers.map(server => [server.name, server]))
@@ -138,7 +145,7 @@ function MachinePicker({ value, onChange, servers, disabled = false, label = '�
       <span className="nw-mpick-label">{label}</span>
       {value.length === 0 ? <span className="nw-dim">还没选</span> : null}
       {value.map(name => (
-        <span key={name} className="nw-mchip" title={byName.get(name)?.cards ? `${name}：现在空闲 ${free(byName.get(name))} 张卡` : name}>
+        <span key={name} className={`nw-mchip${base && !base.includes(name) ? ' nw-mchip-new' : ''}`} title={byName.get(name)?.cards ? `${name}：现在空闲 ${free(byName.get(name))} 张卡` : name}>
           <strong>{name}</strong>
           {free(byName.get(name)) && !disabled ? <span className="nw-dim">空闲 {free(byName.get(name))}</span> : null}
           {disabled ? null : <button type="button" className="nw-mchip-x" aria-label={`去掉 ${name}`} onClick={() => toggle(name)}>×</button>}
@@ -289,9 +296,24 @@ function GoalChips({ goals }) {
   )
 }
 
-/** The jobs that run tonight: machines, why, about how long; once running, how each went. */
-function RunList({ night, editable, act, busy }) {
+/**
+ * The changes on their way: those noted on the page, and, while the Router
+ * works on what it was handed, the ones it hasn't made yet (`sent`).
+ */
+function onTheWay(night) {
+  const planned = new Set(night.plan.tasks.map(task => task.job?.id))
+  const sent = list => (night.updating ? list.map(job => ({ ...job, sent: true })) : [])
+  return {
+    drop: [...night.adjust.drop, ...sent(night.user.out.filter(job => planned.has(job.id)))],
+    add: [...night.adjust.add, ...sent(night.user.in.filter(job => !planned.has(job.id)))],
+  }
+}
+
+/** The jobs that run tonight: machines, why, about how long; once running, how each went. Before the start each can be noted to come out. */
+function RunList({ night, editable, adjust }) {
   const { plan, run, machineFeature } = night
+  const coming = onTheWay(night)
+  const dropping = new Map(coming.drop.map(job => [job.id, job]))
   return (
     <ul className="nw-night-list">
       {plan.tasks.map(task => {
@@ -300,8 +322,9 @@ function RunList({ night, editable, act, busy }) {
         const machines = machineTokens(task.inputs?.[machineFeature])
         const minutes = task.typicalMinutes ?? task.limitMinutes
         const took = state?.startedAt && state.endedAt ? (state.endedAt - state.startedAt) / 60_000 : null
+        const out = task.job ? dropping.get(task.job.id) : null
         return (
-          <li key={task.id} className="nw-night-row">
+          <li key={task.id} className={`nw-night-row${out ? ' nw-night-dropping' : ''}`}>
             <i className={`nw-night-mark nw-tl-${barTone(state)}`} aria-hidden="true" />
             <div className="nw-night-main">
               <div className="nw-night-line">
@@ -309,34 +332,47 @@ function RunList({ night, editable, act, busy }) {
                 {task.job ? <span className="nw-dim">{conditionsLine(task.job.conditions)}</span> : null}
                 {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm">{name}</span>)}</span> : null}
                 {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
+                {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
               </div>
               {task.why ? <div className="nw-night-why">{task.why}</div> : null}
               {state?.summary ? <div className="nw-night-summary">{state.summary}</div> : null}
               <GoalChips goals={state?.goals} />
             </div>
             <span className="nw-night-time" title={took !== null ? '这次的用时' : task.typicalMinutes !== null ? '以往的耗时' : '计划的时限（没测过）'}>{took !== null ? `用时 ${minutesText(took)}` : minutes ? `约 ${minutesText(minutes)}` : ''}</span>
-            {editable && task.job ? (
-              <button type="button" className="nw-btn nw-btn-sm" disabled={Boolean(busy)} title="今晚不跑它（马上生效）" onClick={() => act(`drop:${task.job.id}`, { action: 'drop', job: task.job.id })}>
-                {busy === `drop:${task.job.id}` ? <span className="nw-spin" aria-hidden="true" /> : null}不跑
+            {editable && task.job && !out?.sent ? (
+              <button type="button" className="nw-btn nw-btn-sm" disabled={adjust.busy} title={out ? '不去掉了' : '记下：今晚不跑它（交给 Router 前都可以撤回）'} onClick={() => adjust.job(task.job.id, out ? 'undo' : 'drop')}>
+                {out ? '撤回' : '不跑'}
               </button>
             ) : null}
           </li>
         )
       })}
-      {night.asks.map(ask => (
-        <li key={ask.jobId} className="nw-night-row nw-night-asking">
-          <span className="nw-spin" aria-hidden="true" />
-          <div className="nw-night-main"><strong>{ask.name ?? ask.jobId}</strong> <span className="nw-dim">已请 Router 加上，正在改计划…</span></div>
+      {coming.add.map(job => (
+        <li key={job.id} className="nw-night-row nw-night-adding">
+          <i className="nw-night-mark nw-night-mark-add" aria-hidden="true" />
+          <div className="nw-night-main">
+            <div className="nw-night-line"><strong>{job.name}</strong><Badge tone="brand">{job.sent ? '将加上 · 已交给 Router' : '将加上'}</Badge></div>
+            <div className="nw-night-why">{job.sent ? 'Router 正在把它排进计划' : '交给 Router 后排进计划，机器由它分'}</div>
+          </div>
+          {editable && !job.sent ? <button type="button" className="nw-btn nw-btn-sm" disabled={adjust.busy} onClick={() => adjust.job(job.id, 'undo')}>撤回</button> : null}
         </li>
       ))}
     </ul>
   )
 }
 
-/** The listed jobs that don't run tonight, each with why, and 加上. */
-function NotRunList({ night, editable, act, busy }) {
-  const asked = new Set(night.asks.map(ask => ask.jobId))
-  const entries = night.plan.notRun.filter(entry => !asked.has(entry.job.id))
+/** The listed jobs that don't run tonight, each with why (the Router's, or that the user took it out), and 加上. */
+function notRunEntries(night) {
+  const planned = new Set(night.plan.tasks.map(task => task.job?.id))
+  const adding = new Set(onTheWay(night).add.map(job => job.id))
+  const out = new Set(night.user.out.map(job => job.id))
+  const theirs = night.plan.notRun.filter(entry => !adding.has(entry.job.id) && !out.has(entry.job.id))
+  const mine = night.user.out.filter(job => !planned.has(job.id) && !adding.has(job.id)).map(job => ({ job, reason: '', mine: true }))
+  return [...mine, ...theirs]
+}
+
+function NotRunList({ night, editable, adjust }) {
+  const entries = notRunEntries(night)
   if (entries.length === 0) return null
   return (
     <ul className="nw-night-list nw-night-off">
@@ -344,13 +380,11 @@ function NotRunList({ night, editable, act, busy }) {
         <li key={entry.job.id} className="nw-night-row">
           <i className="nw-night-mark nw-night-mark-off" aria-hidden="true" />
           <div className="nw-night-main">
-            <div className="nw-night-line"><strong>{entry.job.name}</strong>{entry.by === 'user' ? <Badge>你去掉的</Badge> : null}</div>
-            {entry.by === 'user' ? null : <div className="nw-night-why">{entry.reason}</div>}
+            <div className="nw-night-line"><strong>{entry.job.name}</strong>{entry.mine ? <Badge>你去掉的</Badge> : null}</div>
+            {entry.mine ? null : <div className="nw-night-why">{entry.reason}</div>}
           </div>
           {editable ? (
-            <button type="button" className="nw-btn nw-btn-sm" disabled={Boolean(busy)} title="请 Router 把它加进今晚的计划" onClick={() => act(`add:${entry.job.id}`, { action: 'add', job: entry.job.id })}>
-              {busy === `add:${entry.job.id}` ? <span className="nw-spin" aria-hidden="true" /> : null}加上
-            </button>
+            <button type="button" className="nw-btn nw-btn-sm" disabled={adjust.busy} title="记下：今晚加上它（交给 Router 前都可以撤回）" onClick={() => adjust.job(entry.job.id, 'add')}>加上</button>
           ) : null}
         </li>
       ))}
@@ -359,23 +393,41 @@ function NotRunList({ night, editable, act, busy }) {
 }
 
 /**
- * Add any job that isn't running tonight: the listed ones the Router left out, and any other job for
- * tonight only. Always there, so adding never depends on what the list happens to hold.
+ * Add any job that isn't running tonight: the listed ones left out, and any other job for tonight only.
+ * Always there, so adding never depends on what the list happens to hold.
  */
-function AddJob({ jobs, night, act, busy }) {
-  const running = new Set([...night.plan.tasks.map(task => task.job?.id), ...night.asks.map(ask => ask.jobId)])
-  const left = new Set(night.plan.notRun.map(entry => entry.job.id))
+function AddJob({ jobs, night, adjust }) {
+  const running = new Set([...night.plan.tasks.map(task => task.job?.id), ...onTheWay(night).add.map(job => job.id)])
+  const left = new Set(notRunEntries(night).map(entry => entry.job.id))
   const label = job => `${job.name}${job.conditions.length ? `（${conditionsLine(job.conditions)}）` : ''}`
   const skipped = jobs.filter(job => left.has(job.id) && !running.has(job.id))
   const others = jobs.filter(job => !left.has(job.id) && !running.has(job.id))
   const none = skipped.length + others.length === 0
   return (
-    <select className="nw-input nw-night-addjob" value="" disabled={Boolean(busy) || none} title={none ? '所有作业今晚都已经在跑' : '请 Router 把它加进今晚的计划'} aria-label="今晚加一个作业" onChange={event => { if (event.target.value) void act(`add:${event.target.value}`, { action: 'add', job: event.target.value }) }}>
+    <select className="nw-input nw-night-addjob" value="" disabled={adjust.busy || none} title={none ? '所有作业今晚都已经在跑' : '记下：今晚加上它'} aria-label="今晚加一个作业" onChange={event => { if (event.target.value) adjust.job(event.target.value, 'add') }}>
       <option value="">{none ? '所有作业今晚都在跑' : '+ 加作业…'}</option>
       {skipped.length ? <optgroup label="今晚不跑的">{skipped.map(job => <option key={job.id} value={job.id}>{label(job)}</option>)}</optgroup> : null}
       {others.length ? <optgroup label="不在夜航名单上的（只加今晚）">{others.map(job => <option key={job.id} value={job.id}>{label(job)}</option>)}</optgroup> : null}
     </select>
   )
+}
+
+/** The changes noted on the page, in one line: 去掉 A；加上 B；机器去掉 194. Jobs carry their conditions, since names repeat. */
+function adjustText(night, jobs = []) {
+  const { drop, add, machines } = night.adjust
+  const named = job => {
+    const conditions = jobs.find(item => item.id === job.id)?.conditions ?? []
+    return conditions.length ? `${job.name}（${conditionsLine(conditions)}）` : job.name
+  }
+  const parts = []
+  if (drop.length) parts.push(`去掉 ${drop.map(named).join('、')}`)
+  if (add.length) parts.push(`加上 ${add.map(named).join('、')}`)
+  if (machines) {
+    const gone = night.machines.filter(name => !machines.includes(name))
+    const added = machines.filter(name => !night.machines.includes(name))
+    parts.push(`机器${gone.length ? `去掉 ${gone.join('、')}` : ''}${gone.length && added.length ? '、' : ''}${added.length ? `加上 ${added.join('、')}` : ''}`)
+  }
+  return { count: drop.length + add.length + (machines ? 1 : 0), text: parts.join('；') }
 }
 
 function PrList({ prs }) {
@@ -406,17 +458,24 @@ function PrList({ prs }) {
 }
 
 /**
- * One night, from its Session: the plan the Router wrote and what the user
- * may still change, or, once it ran, how it went. `editable` only for 今晚
- * before it starts.
+ * One night, from its Session: the plan the Router wrote and the user's
+ * changes to it, or, once it ran, how it went. Changes are only noted (jobs
+ * out, jobs in, the machines) until 「让 Router 按调整更新计划」 hands them to
+ * the Router at once; the Router's new version is then confirmed. `editable`
+ * only for 今晚 before it starts.
  */
 function NightCard({ night, data, act, busy, now, openSession, sessionLabel, servers, current }) {
   const status = nightStatus(night, now)
   const plan = night.plan
-  const editable = current && ['discuss', 'review', 'ready'].includes(night.stage) && !night.startedAt
+  const editable = current && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
   const origin = night.run?.startedAt ?? night.startAt ?? now
-  const canConfirm = night.stage === 'review' && plan && night.problems.length === 0
   const done = night.stage === 'done'
+  const changes = adjustText(night, data?.jobs)
+  const blocked = night.pending ? '先把调整交给 Router，或者撤销调整' : night.updating ? 'Router 还在按你的调整改计划' : night.problems.length ? '先解决上面的问题' : ''
+  const adjust = {
+    busy: Boolean(busy),
+    job: (job, change) => act(`adjust:${job}`, { action: 'adjust', job, change }),
+  }
   return (
     <section className={`nw-card nw-night${current ? ' nw-night-current' : ''}`}>
       <div className="nw-night-head">
@@ -432,15 +491,14 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       </div>
       {current ? <StepStrip step={status.step} done={done} /> : null}
       <MachinePicker
-        value={night.machines}
+        value={night.adjust.machines ?? night.machines}
+        base={night.machines}
         servers={servers}
         disabled={!editable}
-        onChange={machines => act('machines', { action: 'machines', machines })}
+        onChange={machines => act('adjust:machines', { action: 'adjust', machines })}
       />
-      {night.problems.length ? (
-        <div className="nw-alert nw-alert-warn" role="alert">
-          <span>还不能确认：{night.problems.join('；')}。{night.stage === 'review' ? 'Router 会按你的改动调整计划。' : ''}</span>
-        </div>
+      {night.problems.length && !night.updating ? (
+        <div className="nw-alert nw-alert-warn" role="alert"><span>还不能确认：{night.problems.join('；')}。</span></div>
       ) : null}
       {night.stage === 'discuss' ? (
         <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> Router 正在读名单上的作业、对照 {night.prs?.list?.length ?? 0} 个 PR 判断今晚跑哪些…</p>
@@ -450,11 +508,11 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
           <Timeline tasks={plan.tasks} run={night.run} machines={night.machines} feature={night.machineFeature} origin={origin} now={now} />
           <div className="nw-night-section">
             <span className="nw-night-section-title">要跑 <span className="nw-dim">{plan.tasks.length}</span></span>
-            {editable && data ? <AddJob jobs={data.jobs} night={night} act={act} busy={busy} /> : null}
+            {editable && data ? <AddJob jobs={data.jobs} night={night} adjust={adjust} /> : null}
           </div>
-          <RunList night={night} editable={editable} act={act} busy={busy} />
-          {plan.notRun.length ? <div className="nw-night-section"><span className="nw-night-section-title">不跑 <span className="nw-dim">{plan.notRun.length}</span></span></div> : null}
-          <NotRunList night={night} editable={editable} act={act} busy={busy} />
+          <RunList night={night} editable={editable} adjust={adjust} />
+          {notRunEntries(night).length ? <div className="nw-night-section"><span className="nw-night-section-title">不跑 <span className="nw-dim">{notRunEntries(night).length}</span></span></div> : null}
+          <NotRunList night={night} editable={editable} adjust={adjust} />
         </>
       ) : null}
       <PrList prs={night.prs} />
@@ -464,9 +522,21 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
           <Markdown text={night.run.finalReport} />
         </details>
       ) : null}
+      {current && night.pending ? (
+        <div className="nw-adjust">
+          <span><strong>已调整 {changes.count} 处</strong>：{changes.text}</span>
+          <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy)} title="一次交给 Router，它改好计划后你再确认" onClick={() => act('submit', { action: 'submit' })}>
+            {busy === 'submit' ? <span className="nw-spin" aria-hidden="true" /> : null}让 Router 按调整更新计划
+          </button>
+          <button type="button" className="nw-btn" disabled={Boolean(busy)} onClick={() => act('discard', { action: 'discard' })}>撤销调整</button>
+        </div>
+      ) : null}
+      {current && night.updating && !night.pending ? (
+        <div className="nw-adjust nw-adjust-busy"><span className="nw-spin" aria-hidden="true" /><span>已交给 Router，正在按你的调整更新计划…</span></div>
+      ) : null}
       <div className="nw-row nw-night-actions">
         {night.stage === 'review' && current ? (
-          <button type="button" className="nw-btn nw-btn-primary" disabled={!canConfirm || Boolean(busy)} title={night.problems.length ? '先解决上面的问题' : '确认后到点自动开跑'} onClick={async () => {
+          <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(blocked) || Boolean(busy)} title={blocked || '确认后到点自动开跑'} onClick={async () => {
             const view = await act('confirm', { action: 'confirm', planId: plan.id, version: plan.version })
             if (view && night.late) await act('start', { action: 'start' })
           }}>
@@ -475,7 +545,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
           </button>
         ) : null}
         {night.stage === 'ready' && current && !night.startedAt ? (
-          <ConfirmButton small={false} question="现在就开始今晚的夜航？" confirmLabel="开始" busy={busy === 'start'} onConfirm={() => act('start', { action: 'start' })}>
+          <ConfirmButton small={false} question="现在就开始今晚的夜航？" confirmLabel="开始" busy={busy === 'start'} disabled={Boolean(blocked)} onConfirm={() => act('start', { action: 'start' })}>
             现在开始
           </ConfirmButton>
         ) : null}
@@ -484,7 +554,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         ) : null}
         {current && editable && data?.isRunner ? (
           <span className="nw-push">
-            <ConfirmButton small question="重新查 PR、新开一个会话生成？" confirmLabel="重新生成" busy={busy === 'prepare'} onConfirm={() => act('prepare', { action: 'prepare', machines: night.machines })}>
+            <ConfirmButton small question="重新查 PR、新开一个会话从头生成？" confirmLabel="重新生成" busy={busy === 'prepare'} onConfirm={() => act('prepare', { action: 'prepare', machines: night.adjust.machines ?? night.machines })}>
               重新生成
             </ConfirmButton>
           </span>

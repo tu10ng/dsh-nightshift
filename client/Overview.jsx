@@ -494,7 +494,11 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
                   return head(`g:${name}`, name, {
                     className: `nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`,
                     title: '表格目标：每个测试集最近一次验收的结果，没在最近一次里测的沿用更早的；点击按结果排序',
-                    extra: <button type="button" className="nw-link nw-jt-fold" onClick={() => set({ folded: isFolded ? folded.filter(item => item !== name) : [...folded, name] })}>{isFolded ? '展开' : '折叠'}</button>,
+                    extra: (
+                      <button type="button" className="nw-jt-fold" title={isFolded ? '展开这一列' : '折叠这一列'} aria-label={isFolded ? `展开「${name}」` : `折叠「${name}」`} onClick={() => set({ folded: isFolded ? folded.filter(item => item !== name) : [...folded, name] })}>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d={isFolded ? 'M6 4l4 4-4 4' : 'M10 4l-4 4 4 4'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      </button>
+                    ),
                   })
                 })}
                 {head('last', '最近执行')}

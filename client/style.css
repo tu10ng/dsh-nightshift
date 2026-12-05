@@ -402,6 +402,16 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-srvs { padding: 6px 10px; }
 .nw-srvs-head { display: flex; align-items: center; gap: 10px; font-size: 11.5px; }
 .nw-srvs-toggle { color: var(--nw-text); font-size: 12.5px; font-weight: 600; }
+.nw-srv-tag { padding: 0 6px; border: 1px solid var(--nw-line-2); border-radius: 4px; color: var(--nw-dim); font-size: 11px; }
+.nw-srv-approve, .nw-srv-settings { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; font-size: 12px; }
+.nw-srv-approve { padding: 8px 10px; border: 1px solid var(--nw-warn); border-radius: 8px; }
+.nw-srv-approve p { margin: 0; }
+.nw-srv-command { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--nw-layer-2); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
+.nw-srv-field { display: flex; flex-direction: column; gap: 3px; }
+.nw-srv-field > span { color: var(--nw-dim); font-size: 11px; font-weight: 600; }
+.nw-srv-timeout { width: 90px; }
+.nw-srv-local { margin: 0; color: var(--nw-warn); }
+.nw-srv-settings details summary { cursor: pointer; font-size: 11.5px; }
 .nw-srvs .nw-hint, .nw-srvs .nw-error-text { margin: 6px 0 2px; }
 .nw-srv-grid { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; }
 .nw-srv { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; }

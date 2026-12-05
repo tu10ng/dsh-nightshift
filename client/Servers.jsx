@@ -5,13 +5,16 @@ import { request } from './api.js'
 /**
  * The 作业 page's server strip: one compact line per server, its cards as
  * circles (solid green free, hollow grey busy). The servers and their cards
- * come from the command in servers.json; the page only hides servers
- * (「隐藏」 toggles a mode where each server can be hidden or shown). It
- * queries when the page opens and on 刷新, and on its own only at the
- * interval picked in the menu (off by default).
+ * come from one query command, the team's (「设置」, shared through the wiki)
+ * unless servers.json on this machine has its own; the page only hides
+ * servers (「隐藏」 toggles a mode where each server can be hidden or shown).
+ * It queries when the page opens and on 刷新, and on its own only at the
+ * interval picked in the menu (off by default). A team command that came
+ * from the wiki waits for 运行 here before it runs on this machine.
  */
 
 const FOLD_KEY = 'dsh-nightshift.serversOpen'
+const DISMISS_KEY = 'dsh-nightshift.serversDismissed'
 const INTERVALS = [[0, '不自动刷新'], [30, '每 30 秒'], [60, '每 1 分钟'], [300, '每 5 分钟'], [900, '每 15 分钟']]
 
 function useServers(paused) {
@@ -77,6 +80,76 @@ function ServerLine({ server, editing, onToggle }) {
   )
 }
 
+/** The team's command waiting for this machine's go-ahead; 先不用 folds it to a line until the command changes. */
+function Approval({ approval, onApprove }) {
+  const [dismissed, setDismissed] = React.useState(() => {
+    try {
+      return window.localStorage.getItem(DISMISS_KEY)
+    } catch {
+      return null
+    }
+  })
+  const [busy, setBusy] = React.useState(false)
+  const dismiss = value => {
+    setDismissed(value)
+    try {
+      if (value) window.localStorage.setItem(DISMISS_KEY, value)
+      else window.localStorage.removeItem(DISMISS_KEY)
+    } catch {
+      /* private mode */
+    }
+  }
+  if (dismissed === approval.command) {
+    return <p className="nw-hint">团队的查询命令还没确认，这台电脑没有运行它 · <button type="button" className="nw-link" onClick={() => dismiss(null)}>查看</button></p>
+  }
+  return (
+    <div className="nw-srv-approve">
+      <p><strong>{approval.first ? 'wiki 上有团队的服务器查询命令' : '团队的服务器查询命令改了'}</strong>。它会在这台电脑上运行，确认后才开始用：</p>
+      <pre className="nw-srv-command">{approval.command}</pre>
+      <div className="nw-row">
+        <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={busy} onClick={async () => { setBusy(true); await onApprove(approval.command); setBusy(false) }}>运行</button>
+        <button type="button" className="nw-btn nw-btn-sm" onClick={() => dismiss(approval.command)}>先不用</button>
+      </div>
+    </div>
+  )
+}
+
+/** The team's query settings: saved here for every machine, the wiki page following at the next sync. */
+function Settings({ data, onSave, onClose }) {
+  const [command, setCommand] = React.useState(data.shared?.command ?? '')
+  const [timeoutSeconds, setTimeoutSeconds] = React.useState(String(data.shared?.timeoutSeconds ?? 20))
+  const [saving, setSaving] = React.useState(false)
+  const submit = async event => {
+    event.preventDefault()
+    setSaving(true)
+    const saved = await onSave({ command, timeoutSeconds: Number(timeoutSeconds) })
+    setSaving(false)
+    if (saved) onClose()
+  }
+  return (
+    <form className="nw-srv-settings" onSubmit={submit} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
+      <p className="nw-hint">团队共用：每台电脑都用这条命令查服务器，保存后同步到 wiki 的「{data.page}」页面，在 wiki 上改也行。命令在各人自己的电脑上运行，改了以后别人要在这里确认一次才会运行。</p>
+      {data.source === 'local' ? <p className="nw-srv-local">这台电脑的 servers.json 里写了自己的命令，这里用的是它：<code>{data.command}</code>。要用团队的，删掉 servers.json 里的 command。</p> : null}
+      <label className="nw-srv-field">
+        <span>查询命令</span>
+        <textarea className="nw-input nw-mono" rows={2} autoFocus value={command} placeholder="python {knowledge}/scripts/ns_server_status.py" onChange={event => setCommand(event.target.value)} />
+      </label>
+      <label className="nw-srv-field">
+        <span>超时（秒）</span>
+        <input className="nw-input nw-srv-timeout" type="number" min={1} max={300} value={timeoutSeconds} onChange={event => setTimeoutSeconds(event.target.value)} />
+      </label>
+      <details>
+        <summary className="nw-dim">命令要输出什么（可以直接交给 AI 写查询脚本）</summary>
+        <pre className="nw-srv-command">{data.contract}</pre>
+      </details>
+      <div className="nw-row">
+        <button type="submit" className="nw-btn nw-btn-sm nw-btn-primary" disabled={saving}>保存</button>
+        <button type="button" className="nw-btn nw-btn-sm" onClick={onClose}>取消</button>
+      </div>
+    </form>
+  )
+}
+
 export function ServerStrip() {
   const [open, setOpen] = React.useState(() => {
     try {
@@ -86,6 +159,7 @@ export function ServerStrip() {
     }
   })
   const [editing, setEditing] = React.useState(false)
+  const [setting, setSetting] = React.useState(false)
   const [saveError, setSaveError] = React.useState(null)
   const { data, setData, error, busy, load } = useServers(!open)
   const toggle = () => {
@@ -101,17 +175,16 @@ export function ServerStrip() {
     setSaveError(null)
     try {
       setData(await request('/servers', { method: 'POST', body }))
+      return true
     } catch (cause) {
       setSaveError(cause.message)
+      return false
     }
   }
   const setHidden = server => save({ name: server.name, hidden: !server.hidden })
   const interval = data?.intervalSeconds ?? 0
   // An interval set by hand in servers.json that the menu doesn't offer still shows.
   const intervals = INTERVALS.some(([value]) => value === interval) ? INTERVALS : [...INTERVALS, [interval, `每 ${interval} 秒`]]
-  // Without a command in servers.json there is nothing to show.
-  if (data && !data.configured) return null
-
   const servers = data?.servers ?? []
   const visible = servers.filter(server => !server.hidden)
   const shown = editing ? servers : visible
@@ -124,23 +197,28 @@ export function ServerStrip() {
         <button type="button" className="nw-link nw-srvs-toggle" aria-expanded={open} onClick={toggle}>
           {open ? '▾' : '▸'} 服务器
         </button>
-        {data && !open ? <span className="nw-dim">空闲 {freeTotal} 张卡</span> : null}
+        {data?.configured && !data.approval && !open ? <span className="nw-dim">空闲 {freeTotal} 张卡</span> : null}
+        {open && data?.source === 'local' ? <span className="nw-srv-tag" title={`servers.json 里写的命令，只在这台电脑上用：${data.command}`}>本机命令</span> : null}
         <span className="nw-dim nw-push">
           {open && data?.at ? <Ago at={data.at} /> : null}
           {open && hidden > 0 && !editing ? ` · 已隐藏 ${hidden} 台` : ''}
         </span>
-        {open ? <button type="button" className="nw-link" disabled={busy || data?.pending} onClick={() => load(true)} title="立即重新查询">{busy || data?.pending ? '查询中…' : '刷新'}</button> : null}
-        {open && data ? (
+        {open && data?.configured && !data.approval ? <button type="button" className="nw-link" disabled={busy || data?.pending} onClick={() => load(true)} title="立即重新查询">{busy || data?.pending ? '查询中…' : '刷新'}</button> : null}
+        {open && data?.configured && !data.approval ? (
           <select className="nw-input nw-srv-interval" value={interval} onChange={event => save({ intervalSeconds: Number(event.target.value) })} aria-label="自动刷新间隔">
             {intervals.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         ) : null}
         {open && servers.length ? <button type="button" className="nw-link" onClick={() => setEditing(!editing)}>{editing ? '完成' : '隐藏'}</button> : null}
+        {open && data ? <button type="button" className="nw-link" onClick={() => setSetting(!setting)} title="团队共用的查询命令">设置</button> : null}
       </div>
+      {open && setting && data ? <Settings data={data} onSave={shared => save({ shared })} onClose={() => setSetting(false)} /> : null}
       {open && editing ? <p className="nw-hint">取消勾选的服务器不在这里显示。</p> : null}
       {error || saveError ? <p className="nw-error-text">{saveError ?? error}</p> : null}
       {open && data?.error ? <p className="nw-error-text" title={data.error}>查询命令失败：{data.error}</p> : null}
-      {open && data ? (
+      {open && data && !data.configured && !setting ? <p className="nw-hint">还没设查询命令 · <button type="button" className="nw-link" onClick={() => setSetting(true)}>设置</button></p> : null}
+      {open && data?.approval ? <Approval approval={data.approval} onApprove={command => save({ approve: command })} /> : null}
+      {open && data?.configured && !data.approval ? (
         shown.length
           ? <div className="nw-srv-grid">{shown.map(server => <ServerLine key={server.name} server={server} editing={editing} onToggle={setHidden} />)}</div>
           : <p className="nw-hint">{servers.length ? '服务器都隐藏了，点「隐藏」重新勾选。' : data.pending ? '正在查询…' : '查询命令没有返回服务器。'}</p>

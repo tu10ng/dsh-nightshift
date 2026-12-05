@@ -1,11 +1,13 @@
 import React from 'react'
 
-import { foldLatest, isTableGoal } from '../lib/table-goal.js'
+import { listedRows, scopeText } from '../lib/scope.js'
+import { foldLatest, isTableGoal, tableHead } from '../lib/table-goal.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
 import { KnowledgeBase, WikiSync } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
+import { ScopeLine, ScopePicker } from './Scope.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -93,7 +95,8 @@ function latestGoals(runs) {
 /**
  * A job's runs as history columns, one per commit, newest first. Runs without
  * a recorded commit each get their own column. A column's goal results are its
- * newest run's, falling back to older runs of the same commit.
+ * newest run's, falling back to older runs of the same commit; a table goal
+ * gathers its rows from all of them, the newest of each, since a run may test only some.
  */
 function historyColumns(runs) {
   const columns = new Map()
@@ -107,7 +110,14 @@ function historyColumns(runs) {
       columns.set(key, column)
     }
     column.runs.push(run)
-    for (const [name, result] of Object.entries(run.goals)) column.goals[name] ??= { ...result, runId: run.runId, endedAt: run.endedAt }
+    for (const [name, result] of Object.entries(run.goals)) {
+      const kept = column.goals[name]
+      if (!kept) column.goals[name] = { ...result, runId: run.runId, endedAt: run.endedAt }
+      else if (kept.rows && result.rows) {
+        const rows = { ...result.rows, ...kept.rows }
+        column.goals[name] = { ...kept, ...tableHead(rows), rows }
+      }
+    }
   }
   return [...columns.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
 }
@@ -216,7 +226,7 @@ function Sparkline({ points }) {
 function RerunButton({ job, rerun }) {
   const busy = rerun.pending === job.id
   return (
-    <button type="button" className="nw-btn" disabled={Boolean(rerun.pending)} onClick={() => rerun.ask([job])} title={`新开一个会话，让 Router 按这个作业出计划；你在那个会话里确认后才执行${job.inputs?.length ? '。先填这一次的输入' : ''}`}>
+    <button type="button" className="nw-btn" disabled={Boolean(rerun.pending)} onClick={() => rerun.ask([job])} title={`新开一个会话，让 Router 按这个作业出计划；你在那个会话里确认后才执行${job.inputs?.length ? '。先填这一次的输入' : ''}${pickable(job) ? '，可以只测其中几个目标或几行' : ''}`}>
       {busy ? <span className="nw-spin" aria-hidden="true" /> : null}
       重新执行
     </button>
@@ -224,20 +234,20 @@ function RerunButton({ job, rerun }) {
 }
 
 /**
- * 重新执行 / 执行选中: the Host opens a new Router Session for the jobs and
- * what the user gave for their inputs, the page switches to it. Jobs that
- * ask inputs go through the form first (`asking`). `pending` is the one
- * job's id, or 'selected'.
+ * 重新执行 / 执行选中: the Host opens a new Router Session for the jobs, what
+ * the user gave for their inputs and what each is to test (its scope), the
+ * page switches to it. Jobs that ask inputs, or have goals or rows to pick
+ * from, go through the form first (`asking`). `pending` is the one job's id, or 'selected'.
  */
 function useRerun(openSession) {
   const [pending, setPending] = React.useState(null)
   const [error, setError] = React.useState(null)
   const [asking, setAsking] = React.useState(null)
-  const start = React.useCallback(async (jobs, key = jobs.length === 1 ? jobs[0].id : 'selected', inputs = {}) => {
+  const start = React.useCallback(async (jobs, key = jobs.length === 1 ? jobs[0].id : 'selected', inputs = {}, scopes = {}) => {
     setPending(key)
     setError(null)
     try {
-      const { sessionId } = await request('/rerun', { method: 'POST', body: { jobs: jobs.map(job => job.id), inputs } })
+      const { sessionId } = await request('/rerun', { method: 'POST', body: { jobs: jobs.map(job => job.id), inputs, scopes } })
       openSession?.(sessionId)
       return true
     } catch (cause) {
@@ -249,12 +259,12 @@ function useRerun(openSession) {
   }, [openSession])
   /** Straight to a new Session, or the form first when a job asks inputs; `done` runs once it has started. */
   const ask = React.useCallback((jobs, key, done = null) => {
-    if (jobs.some(job => job.inputs?.length)) setAsking({ jobs, key, done })
+    if (jobs.some(job => job.inputs?.length || pickable(job))) setAsking({ jobs, key, done })
     else void start(jobs, key).then(ok => { if (ok) done?.() })
   }, [start])
-  const submit = React.useCallback(async inputs => {
+  const submit = React.useCallback(async (inputs, scopes) => {
     if (!asking) return
-    if (await start(asking.jobs, asking.key, inputs)) {
+    if (await start(asking.jobs, asking.key, inputs, scopes)) {
       asking.done?.()
       setAsking(null)
     }
@@ -262,18 +272,23 @@ function useRerun(openSession) {
   return { pending, error, start, ask, asking, submit, cancel: () => setAsking(null), clear: () => setError(null) }
 }
 
+/** Whether a job has anything to pick for one execution: more than one goal, or a table goal's rows. */
+const pickable = job => (job.goals?.length ?? 0) > 1 || (job.goals ?? []).some(goal => isTableGoal(goal) && listedRows(goal).length > 1)
+
 /**
  * What this execution is given for the inputs the jobs ask, before the new
  * Session opens; each field starts from the job's last execution. A field
- * left blank the Router asks in the conversation.
+ * left blank the Router asks in the conversation. Below each job, folded,
+ * what it tests this time: every goal unless the user picks some.
  */
 function RerunForm({ rerun }) {
   const { jobs } = rerun.asking
-  const asking = jobs.filter(job => job.inputs?.length)
-  const [values, setValues] = React.useState(() => Object.fromEntries(asking.map(job => {
+  const asking = jobs.filter(job => job.inputs?.length || pickable(job))
+  const [values, setValues] = React.useState(() => Object.fromEntries(asking.filter(job => job.inputs?.length).map(job => {
     const last = lastInputs(job)
     return [job.id, Object.fromEntries(job.inputs.map(item => [item.name, last[item.name] ?? '']))]
   })))
+  const [scopes, setScopes] = React.useState({})
   const set = (jobId, name, value) => setValues(current => ({ ...current, [jobId]: { ...current[jobId], [name]: value } }))
   return (
     <div className="nw-modal-back" onClick={rerun.cancel}>
@@ -283,10 +298,10 @@ function RerunForm({ rerun }) {
         aria-label="这一次的输入"
         onClick={event => event.stopPropagation()}
         onKeyDown={event => { if (event.key === 'Escape') rerun.cancel() }}
-        onSubmit={event => { event.preventDefault(); void rerun.submit(values) }}
+        onSubmit={event => { event.preventDefault(); void rerun.submit(values, scopes) }}
       >
         <div className="nw-card-head"><h3>{jobs.length === 1 ? `重新执行「${jobs[0].name}」` : `执行 ${jobs.length} 个作业`}</h3></div>
-        <p className="nw-hint">填这一次具体用什么，Router 照着出计划；留空的它会在对话里问你。默认是上一次用的。</p>
+        {asking.some(job => job.inputs?.length) ? <p className="nw-hint">填这一次具体用什么，Router 照着出计划；留空的它会在对话里问你。默认是上一次用的。</p> : null}
         {asking.map(job => (
           <fieldset key={job.id} className="nw-rerun-job">
             {jobs.length > 1 ? <legend>{job.name}{job.conditions.length ? <span className="nw-dim"> · {job.conditions.map(item => item.value).join(' · ')}</span> : null}</legend> : null}
@@ -297,9 +312,15 @@ function RerunForm({ rerun }) {
                 <span className="nw-dim">{item.input}</span>
               </label>
             ))}
+            {pickable(job) ? (
+              <details className="nw-rerun-scope" open={Boolean(scopes[job.id])}>
+                <summary>这次测哪些：<ScopeLine goals={job.goals} scope={scopes[job.id] ?? null} /></summary>
+                <ScopePicker goals={job.goals} value={scopes[job.id] ?? null} onChange={scope => setScopes(current => ({ ...current, [job.id]: scope }))} />
+              </details>
+            ) : null}
           </fieldset>
         ))}
-        {jobs.length > asking.length ? <p className="nw-hint">另外 {jobs.length - asking.length} 个作业不用填输入。</p> : null}
+        {jobs.length > asking.length ? <p className="nw-hint">另外 {jobs.length - asking.length} 个作业不用填输入，测全部目标。</p> : null}
         <div className="nw-row">
           <button type="submit" className="nw-btn nw-btn-primary" disabled={Boolean(rerun.pending)}>
             {rerun.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
@@ -811,6 +832,7 @@ function RunRows({ runs, onOpen, runBy, showSummary }) {
               <span className="nw-dim"><Time value={run.endedAt} /></span>
             </div>
             {showSummary ? <div className="nw-history-summary">{plainLine(run.summary)}</div> : null}
+            {run.scope ? <div className="nw-dim" title="这次执行只测了这些，其余沿用以前的结果">只测：{scopeText(run.scope)}</div> : null}
             {Object.keys(run.goals ?? {}).length ? (
               <div className="nw-history-goals">
                 {Object.entries(run.goals).map(([name, result]) => <span key={name} title={resultTitle(name, result)}><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>)}

@@ -1,5 +1,6 @@
 import React from 'react'
 
+import { inScope, listedRows, scopeEntry } from '../lib/scope.js'
 import { isTableGoal } from '../lib/table-goal.js'
 import { useSessionActivity } from './api.js'
 import { GOAL_LABEL, RESULT_LABEL, STEP_LABEL, goalTone, taskBadge } from './labels.js'
@@ -266,26 +267,32 @@ export function StepFlow({ steps, cancelled = false, now = Date.now(), previous 
 
 
 /**
- * The task's job as the plan saw it, and the job's goals, each with its
+ * The task's job as the plan saw it, and the goals this execution tests (its
+ * scope: all of them, or some, a table goal's rows counted), each with its
  * verdict once reported; below, what this execution was given for the
  * inputs its job asks (which machines and so on), set apart to be seen at once.
  */
-function JobLine({ job, inputs = {}, results = {} }) {
+function JobLine({ job, inputs = {}, results = {}, scope = null }) {
   const given = Object.entries(inputs ?? {})
+  const goals = job.goals ?? []
+  const outside = goals.filter(goal => !inScope(scope, goal.name))
   return (
     <>
       <div className="nw-goalline">
         <span className="nw-prompt-label">作业：</span>
         <strong title={job.service ? `${job.service} · 定义 v${job.version}` : `定义 v${job.version}`}>{job.name}</strong>
         {(job.conditions ?? []).map(item => <span key={item.name} className="nw-cond"><span className="nw-dim">{item.name}</span> {item.value}</span>)}
-        {(job.goals ?? []).map(goal => goal.name).map(name => {
-          const result = results?.[name]
+        {goals.filter(goal => inScope(scope, goal.name)).map(goal => {
+          const result = results?.[goal.name]
+          const rows = scope && isTableGoal(goal) ? scopeEntry(scope, goal.name).rows : null
           return (
-            <span key={name} className="nw-goalchip" title={result ? `${GOAL_LABEL[result.status]} · ${result.value}` : '还没有结果'}>
-              <i className={`nw-gdot nw-tone-${result ? goalTone(result.status) : 'muted'}`} />{name}
+            <span key={goal.name} className="nw-goalchip" title={[result ? `${GOAL_LABEL[result.status]} · ${result.value}` : '还没有结果', rows ? `这次只测：${rows.join('、')}` : ''].filter(Boolean).join('\n')}>
+              <i className={`nw-gdot nw-tone-${result ? goalTone(result.status) : 'muted'}`} />{goal.name}
+              {rows ? <span className="nw-dim">{listedRows(goal).length ? `${rows.length}/${listedRows(goal).length} 行` : `${rows.length} 行`}</span> : null}
             </span>
           )
         })}
+        {outside.length ? <span className="nw-dim" title={`这次不测：${outside.map(goal => goal.name).join('、')}（沿用以前的结果）`}>另 {outside.length} 个目标这次不测</span> : null}
       </div>
       {given.length ? (
         <div className="nw-goalline">
@@ -544,7 +551,7 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
         </div>
       ) : null}
       {task.dependsOn.length ? <div className="nw-dim nw-task-deps" title="这些任务成功后才执行；它们失败时这一项跳过">依赖「{task.dependsOn.map(id => titles.get(id) ?? id).join('」「')}」</div> : null}
-      {task.job ? <JobLine job={task.job} inputs={task.inputs} results={task.goalResults} /> : null}
+      {task.job ? <JobLine job={task.job} inputs={task.inputs} results={task.goalResults} scope={task.scope ?? null} /> : null}
       {task.originalPrompt ? (
         <div className="nw-prompt">
           <span className="nw-prompt-label">原始 prompt：</span>

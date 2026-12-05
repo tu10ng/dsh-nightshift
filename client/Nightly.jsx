@@ -1,7 +1,9 @@
 import React from 'react'
 
+import { sameScope, scopeText } from '../lib/scope.js'
 import { request } from './api.js'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
+import { ScopeLine, ScopePicker } from './Scope.jsx'
 import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
 
 /**
@@ -9,8 +11,9 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * nights before, and the team's settings.
  *
  * Tonight reads as four steps (生成 → 确认 → 开跑 → 看结果). The Router writes
- * the plan; the user adjusts it on the page (jobs out, jobs in, the machines
- * free tonight, picked from the server strip's free cards or typed), each
+ * the plan; the user adjusts it on the page (jobs out, jobs in, which goals
+ * and rows a job tests, the machines free tonight, picked from the server
+ * strip's free cards or typed), each
  * change only noted and undoable, then hands them all to the Router at once
  * and confirms the version it makes.
  * A timeline lays the jobs out on their machines by how long each usually
@@ -303,17 +306,55 @@ function GoalChips({ goals }) {
 function onTheWay(night) {
   const planned = new Set(night.plan.tasks.map(task => task.job?.id))
   const sent = list => (night.updating ? list.map(job => ({ ...job, sent: true })) : [])
+  const scopeNow = id => night.plan.tasks.find(task => task.job?.id === id)?.scope ?? null
   return {
     drop: [...night.adjust.drop, ...sent(night.user.out.filter(job => planned.has(job.id)))],
     add: [...night.adjust.add, ...sent(night.user.in.filter(job => !planned.has(job.id)))],
+    // Which goals and rows a job is to test, by job id.
+    scope: new Map([...sent(night.user.scope.filter(item => !sameScope(item.scope, scopeNow(item.id)))), ...night.adjust.scope].map(item => [item.id, item])),
   }
 }
 
-/** The jobs that run tonight: machines, why, about how long; once running, how each went. Before the start each can be noted to come out. */
-function RunList({ night, editable, adjust }) {
+/**
+ * What a job tests tonight, and, before the start, 选测哪些 to change it:
+ * the picker opens below the row, and 记下 only notes the change, as 不跑 does.
+ */
+function ScopeRow({ goals, scope, before, change, editable, adjust, jobId }) {
+  const [draft, setDraft] = React.useState(undefined)
+  if (!goals?.length) return null
+  const open = draft !== undefined
+  return (
+    <>
+      <div className="nw-night-scope">
+        <ScopeLine goals={goals} scope={scope} />
+        {change ? <Badge tone="brand">{change.sent ? '改了测哪些 · 已交给 Router' : '改了测哪些'}</Badge> : null}
+        {change ? <span className="nw-dim nw-night-was" title={scopeText(before)}>原来：{scopeText(before)}</span> : null}
+        {editable && !change?.sent && !open ? (
+          <button type="button" className="nw-link" disabled={adjust.busy} onClick={() => setDraft(scope)}>选测哪些</button>
+        ) : null}
+        {editable && change && !change.sent && !open ? (
+          <button type="button" className="nw-link" disabled={adjust.busy} onClick={() => adjust.scope(jobId, before)}>撤回</button>
+        ) : null}
+      </div>
+      {open ? (
+        <div className="nw-night-scopepick">
+          <ScopePicker goals={goals} value={draft} onChange={setDraft} disabled={adjust.busy} />
+          <div className="nw-row">
+            <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={adjust.busy || sameScope(draft, scope)} title="记下：今晚这样测（交给 Router 前都可以撤回）" onClick={async () => { await adjust.scope(jobId, draft); setDraft(undefined) }}>记下</button>
+            <button type="button" className="nw-btn nw-btn-sm" onClick={() => setDraft(undefined)}>取消</button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/** The jobs that run tonight: machines, why, what they test, about how long; once running, how each went. Before the start each can be noted to come out. */
+function RunList({ night, editable, adjust, jobs = [] }) {
   const { plan, run, machineFeature } = night
   const coming = onTheWay(night)
   const dropping = new Map(coming.drop.map(job => [job.id, job]))
+  const goalsOf = id => jobs.find(job => job.id === id)?.goals ?? []
   return (
     <ul className="nw-night-list">
       {plan.tasks.map(task => {
@@ -335,6 +376,17 @@ function RunList({ night, editable, adjust }) {
                 {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
               </div>
               {task.why ? <div className="nw-night-why">{task.why}</div> : null}
+              {task.job && !out ? (
+                <ScopeRow
+                  goals={task.job.goals}
+                  scope={coming.scope.get(task.job.id)?.scope ?? task.scope}
+                  before={task.scope}
+                  change={coming.scope.get(task.job.id) ?? null}
+                  editable={editable}
+                  adjust={adjust}
+                  jobId={task.job.id}
+                />
+              ) : null}
               {state?.summary ? <div className="nw-night-summary">{state.summary}</div> : null}
               <GoalChips goals={state?.goals} />
             </div>
@@ -353,6 +405,7 @@ function RunList({ night, editable, adjust }) {
           <div className="nw-night-main">
             <div className="nw-night-line"><strong>{job.name}</strong><Badge tone="brand">{job.sent ? '将加上 · 已交给 Router' : '将加上'}</Badge></div>
             <div className="nw-night-why">{job.sent ? 'Router 正在把它排进计划' : '交给 Router 后排进计划，机器由它分'}</div>
+            <ScopeRow goals={goalsOf(job.id)} scope={coming.scope.get(job.id)?.scope ?? null} before={null} change={null} editable={editable && !job.sent} adjust={adjust} jobId={job.id} />
           </div>
           {editable && !job.sent ? <button type="button" className="nw-btn nw-btn-sm" disabled={adjust.busy} onClick={() => adjust.job(job.id, 'undo')}>撤回</button> : null}
         </li>
@@ -414,20 +467,21 @@ function AddJob({ jobs, night, adjust }) {
 
 /** The changes noted on the page, in one line: 去掉 A；加上 B；机器去掉 194. Jobs carry their conditions, since names repeat. */
 function adjustText(night, jobs = []) {
-  const { drop, add, machines } = night.adjust
+  const { drop, add, scope, machines } = night.adjust
   const named = job => {
     const conditions = jobs.find(item => item.id === job.id)?.conditions ?? []
     return conditions.length ? `${job.name}（${conditionsLine(conditions)}）` : job.name
   }
   const parts = []
   if (drop.length) parts.push(`去掉 ${drop.map(named).join('、')}`)
-  if (add.length) parts.push(`加上 ${add.map(named).join('、')}`)
+  if (add.length) parts.push(`加上 ${add.map(named).join('、')}${scope.some(item => add.some(job => job.id === item.id)) ? `（${scope.filter(item => add.some(job => job.id === item.id)).map(item => `${item.name}只测 ${scopeText(item.scope)}`).join('；')}）` : ''}`)
+  for (const item of scope.filter(entry => !add.some(job => job.id === entry.id))) parts.push(`${named(item)}${item.scope ? `只测 ${scopeText(item.scope)}` : '改回测全部目标'}`)
   if (machines) {
     const gone = night.machines.filter(name => !machines.includes(name))
     const added = machines.filter(name => !night.machines.includes(name))
     parts.push(`机器${gone.length ? `去掉 ${gone.join('、')}` : ''}${gone.length && added.length ? '、' : ''}${added.length ? `加上 ${added.join('、')}` : ''}`)
   }
-  return { count: drop.length + add.length + (machines ? 1 : 0), text: parts.join('；') }
+  return { count: drop.length + add.length + scope.filter(item => !add.some(job => job.id === item.id)).length + (machines ? 1 : 0), text: parts.join('；') }
 }
 
 function PrList({ prs }) {
@@ -475,6 +529,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
   const adjust = {
     busy: Boolean(busy),
     job: (job, change) => act(`adjust:${job}`, { action: 'adjust', job, change }),
+    scope: (job, scope) => act(`adjust:${job}`, { action: 'adjust', job, change: 'scope', scope }),
   }
   return (
     <section className={`nw-card nw-night${current ? ' nw-night-current' : ''}`}>
@@ -510,7 +565,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
             <span className="nw-night-section-title">要跑 <span className="nw-dim">{plan.tasks.length}</span></span>
             {editable && data ? <AddJob jobs={data.jobs} night={night} adjust={adjust} /> : null}
           </div>
-          <RunList night={night} editable={editable} adjust={adjust} />
+          <RunList night={night} editable={editable} adjust={adjust} jobs={data?.jobs ?? []} />
           {notRunEntries(night).length ? <div className="nw-night-section"><span className="nw-night-section-title">不跑 <span className="nw-dim">{notRunEntries(night).length}</span></span></div> : null}
           <NotRunList night={night} editable={editable} adjust={adjust} />
         </>

@@ -47,7 +47,7 @@ TaskRun { status, amendment{kind: added|changed, reason, at, version} | null, wo
           extensions[{stepId,startedAt,minutes,reason,at,deadline}], alerted{key → at} }
 ```
 
-Task status: `pending → running → review → accepted`, plus `skipped` (Router) and `cancelled` (user stop). A follow-up moves `review → running`. The latest result's kind (`done | blocked | failed`) is kept apart from the status, so a failure stays visible after it is accepted.
+Task status: `pending → running → review → accepted`, plus `skipped` (Router) and `cancelled` (user stop). A follow-up moves `review → running`. A task is dispatchable once every task it `dependsOn` is accepted with a latest result of `done`; a dependency accepted as `failed`/`blocked`, or skipped, refuses its dispatch, and status, the closing hint and the stall reminder list it for the Router to skip. The latest result's kind (`done | blocked | failed`) is kept apart from the status, so a failure stays visible after it is accepted.
 
 Step status: `pending | running | done | blocked | failed | skipped`. It only records execution progress.
 

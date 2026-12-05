@@ -906,7 +906,35 @@ function RunDetail({ runId, openSession, sessionLabel, wiki }) {
   )
 }
 
-function Running({ items, jobName, openSession, sessionLabel }) {
+/** Stop a run from the shared page, as its panel's 停止 does: in-flight tasks are cancelled, its Worker and Router interrupted. */
+function StopRun({ item, onError }) {
+  const [stopping, setStopping] = React.useState(false)
+  const busy = item.counts.running + item.counts.review
+  return (
+    <ConfirmButton
+      small
+      tone="danger"
+      question={busy > 0 ? `取消 ${busy} 项进行中的任务？` : '停止这一轮？'}
+      confirmLabel="停止"
+      busy={stopping}
+      onConfirm={async () => {
+        setStopping(true)
+        onError(null)
+        try {
+          await request('/action', { method: 'POST', body: { action: 'stop', sessionId: item.sessionId } })
+        } catch (cause) {
+          onError(`停止失败：${cause.message}`)
+        } finally {
+          setStopping(false)
+        }
+      }}
+    >
+      停止
+    </ConfirmButton>
+  )
+}
+
+function Running({ items, jobName, openSession, sessionLabel, onError }) {
   if (items.length === 0) return null
   return (
     <section className="nw-card nw-ov-running">
@@ -920,6 +948,7 @@ function Running({ items, jobName, openSession, sessionLabel }) {
               <span className="nw-dim"> · 已验收 {item.counts.accepted}/{item.counts.total}{item.active.length ? ` · 执行中：${item.active.join('、')}` : ''} · 开始于 <Time value={item.startedAt} /></span>
             </span>
             {openSession ? <button type="button" className="nw-link" onClick={() => openSession(item.sessionId)}>{sessionLabel(item.sessionId)} ↗</button> : null}
+            <StopRun item={item} onError={onError} />
           </li>
         ))}
       </ul>
@@ -1064,7 +1093,7 @@ export function NightshiftOverview(props) {
         ) : null}
         {!place.jobId && !place.runId ? <ServerStrip /> : null}
         {!place.jobId && !place.runId ? <WikiSync /> : null}
-        {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} /> : null}
+        {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} onError={setJobError} /> : null}
         {main}
       </div>
       )}

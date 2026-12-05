@@ -6,8 +6,8 @@ import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
 import { KnowledgeBase, WikiSync } from './Knowledge.jsx'
-import { NightlyPage } from './Nightly.jsx'
-import { ScopeLine, ScopePicker } from './Scope.jsx'
+import { CreateNight, NightlyPage } from './Nightly.jsx'
+import { ScopeLine, ScopePicker, pickable } from './Scope.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -18,7 +18,7 @@ import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx
  *
  * - 作业表: every job in one table; columns are the service, the conditions
  *   and the goals, cells the latest accepted result of each goal. Filters and
- *   sorting are the user's; picked jobs run together in one new Session.
+ *   sorting are the user's; picked jobs become a 夜航 of their own (创建夜航).
  * - A job: its history laid out by commit (rows are goals, columns are the
  *   commits its runs ran on), its definition, and its runs.
  * - 其他: runs filed under no job.
@@ -26,9 +26,10 @@ import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx
  * The page shows what the ledger holds and judges nothing: a cell is marked
  * when its verdict differs from the commit before, and numbers show their
  * change, but whether that is a regression is the Router's call. Its actions
- * are 重新执行 / 执行选中, which hand jobs to a new Router Session (with
- * what the user filled in for the inputs they ask, when they ask any), and
- * deleting or restoring a job (its history stays).
+ * are 重新执行, which hands one job to a new Router Session (with what the
+ * user filled in for the inputs it asks and what it tests), 创建夜航, which
+ * makes the picked jobs a night on the 夜航 section, and deleting or
+ * restoring a job (its history stays).
  */
 
 const ROOT = '/api/nightshift'
@@ -234,10 +235,10 @@ function RerunButton({ job, rerun }) {
 }
 
 /**
- * 重新执行 / 执行选中: the Host opens a new Router Session for the jobs, what
+ * 重新执行: the Host opens a new Router Session for the job (the endpoint takes several), what
  * the user gave for their inputs and what each is to test (its scope), the
  * page switches to it. Jobs that ask inputs, or have goals or rows to pick
- * from, go through the form first (`asking`). `pending` is the one job's id, or 'selected'.
+ * from, go through the form first (`asking`). `pending` is the job's id.
  */
 function useRerun(openSession) {
   const [pending, setPending] = React.useState(null)
@@ -271,9 +272,6 @@ function useRerun(openSession) {
   }, [asking, start])
   return { pending, error, start, ask, asking, submit, cancel: () => setAsking(null), clear: () => setError(null) }
 }
-
-/** Whether a job has anything to pick for one execution: more than one goal, or a table goal's rows. */
-const pickable = job => (job.goals?.length ?? 0) > 1 || (job.goals ?? []).some(goal => isTableGoal(goal) && listedRows(goal).length > 1)
 
 /**
  * What this execution is given for the inputs the jobs ask, before the new
@@ -419,9 +417,9 @@ function PickFilter({ label, values, picked, onChange }) {
  * condition and every goal the shown jobs have, so jobs that share a goal
  * name line up for comparison. Filters narrow the rows and the columns follow:
  * a column no shown job has disappears. Headers sort; rows can be picked and
- * run together in one new Session.
+ * made a night of their own (创建夜航).
  */
-function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun }) {
+function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreateNight }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
@@ -486,12 +484,11 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun }) {
         <button
           type="button"
           className="nw-btn nw-btn-primary"
-          disabled={pickedJobs.length === 0 || Boolean(rerun.pending)}
-          title="新开一个会话，让 Router 为选中的作业出一个计划（每个作业一项任务）；你在那个会话里确认后才执行"
-          onClick={() => rerun.ask(pickedJobs, 'selected', () => setPicked([]))}
+          disabled={pickedJobs.length === 0}
+          title={pickedJobs.length ? '把选中的作业建成一次夜航：选机器和时间，Router 排好后在「夜航」里确认' : '先勾选要跑的作业'}
+          onClick={() => onCreateNight(pickedJobs, () => setPicked([]))}
         >
-          {rerun.pending === 'selected' ? <span className="nw-spin" aria-hidden="true" /> : null}
-          执行选中{pickedJobs.length ? `（${pickedJobs.length}）` : ''}
+          创建夜航{pickedJobs.length ? `（${pickedJobs.length}）` : ''}
         </button>
       </div>
       {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
@@ -1035,6 +1032,8 @@ export function NightshiftOverview(props) {
   const runBy = run => (ranHere(run.origin, data?.me) ? sessionLabel(run.sessionId) : `${run.origin.user}（${run.origin.host}）`)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
   const rerun = useRerun(openSession)
+  // 创建夜航: the picked jobs, and what to do once the night is made.
+  const [creating, setCreating] = React.useState(null)
   const [jobError, setJobError] = React.useState(null)
   const [restoring, setRestoring] = React.useState(null)
   const restore = {
@@ -1084,7 +1083,7 @@ export function NightshiftOverview(props) {
   } else if (jobs.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} />
+    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={(picked, done) => setCreating({ jobs: picked, done })} />
   }
 
   return (
@@ -1123,6 +1122,17 @@ export function NightshiftOverview(props) {
       ) : (
       <div className="nw-scroll">
         {rerun.asking ? <RerunForm rerun={rerun} /> : null}
+        {creating ? (
+          <CreateNight
+            jobs={creating.jobs}
+            onCancel={() => setCreating(null)}
+            onCreated={() => {
+              creating.done()
+              setCreating(null)
+              setSection('nightly')
+            }}
+          />
+        ) : null}
         {rerun.error ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{rerun.error}</span><button type="button" className="nw-x" onClick={rerun.clear} aria-label="关闭">×</button></div>
         ) : null}

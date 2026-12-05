@@ -480,6 +480,11 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-night-actions { margin-top: 0; }
 .nw-night-elsewhere { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .nw-night-setline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12px; }
+.nw-night-manual { border-left: 3px solid var(--nw-brand); }
+.nw-create-night { width: min(680px, 100%); }
+.nw-create-when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.nw-create-time { width: auto; }
+.nw-create-jobs { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .nw-warn-text { color: var(--nw-warn); }
 .nw-row.nw-center { justify-content: center; }
 

@@ -9,6 +9,9 @@ import { isTableGoal } from '../lib/table-goal.js'
  * chips, picked with a checkbox per goal and a toggle per listed row.
  */
 
+/** Whether a job has anything to pick for one execution: more than one goal, or a table goal's rows. */
+export const pickable = job => (job.goals?.length ?? 0) > 1 || (job.goals ?? []).some(goal => isTableGoal(goal) && listedRows(goal).length > 1)
+
 /** A table goal's rows in scope, as 2/12 or 全部 12 行. */
 function rowsLabel(goal, scope) {
   const listed = listedRows(goal)

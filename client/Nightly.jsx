@@ -16,10 +16,12 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * strip's free cards or typed), each
  * change only noted and undoable, then hands them all to the Router at once
  * and confirms the version it makes.
- * Nights made by hand start as drafts (创建夜航 on the job table, or 新建夜航
+ * Nights made by hand start as a draft (创建夜航 on the job table, or 新建夜航
  * here; `DraftCard`), edited in place (jobs, what each tests, machines, when)
- * until 让 Router 出计划; then they are cards of their own above tonight's, on
- * whichever machine made them, adjusted, confirmed and started the same way.
+ * until 让 Router 出计划; then it is a card of its own, on whichever machine
+ * made it, adjusted, confirmed and started the same way. One night is under
+ * way at a time (the draft, a night made by hand, or tonight's): 新建夜航 is
+ * there only when none is, and a night not started may be given up (放弃).
  * A timeline lays the jobs out on their machines by how long each usually
  * takes, so it shows whether the night fits. Once the night runs, each job's
  * row shows how it went and how its goals moved.
@@ -96,6 +98,7 @@ function useServerCards() {
 /** Where a night stands, as one label and tone. */
 function nightStatus(night, now) {
   const counts = night.run?.counts
+  if (night.dropped) return { label: '已放弃', tone: 'muted', step: 0 }
   if (night.stage === 'review' || night.stage === 'ready') {
     if (night.updating) return { label: 'Router 正在按调整更新', tone: 'brand', step: 1, spin: true }
     if (night.pending) return { label: '有调整还没交给 Router', tone: 'warn', step: 1 }
@@ -533,6 +536,7 @@ function NightCard({ night, data, act: send, busy: busyKey, now, openSession, se
   const status = nightStatus(night, now)
   const plan = night.plan
   const editable = current && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
+  const abandonable = current && ['discuss', 'review', 'ready'].includes(night.stage) && !night.startedAt
   const origin = night.run?.startedAt ?? night.startAt ?? now
   const done = night.stage === 'done'
   const changes = adjustText(night, data?.jobs)
@@ -568,9 +572,6 @@ function NightCard({ night, data, act: send, busy: busyKey, now, openSession, se
       />
       {night.problems.length && !night.updating ? (
         <div className="nw-alert nw-alert-warn" role="alert"><span>还不能确认：{night.problems.join('；')}。</span></div>
-      ) : null}
-      {night.overlap?.length ? (
-        <div className="nw-alert nw-alert-warn" role="status"><span>{night.overlap.map(item => `和${item.label}都用了 ${item.machines.join('、')}`).join('；')}，同时跑会抢机器：错开时间，或者换机器。</span></div>
       ) : null}
       {night.stage === 'discuss' ? (
         <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> {manual ? `Router 正在读你选的 ${night.list.length} 个作业、往机器上排…` : `Router 正在读名单上的作业、对照 ${night.prs?.list?.length ?? 0} 个 PR 判断今晚跑哪些…`}</p>
@@ -624,10 +625,15 @@ function NightCard({ night, data, act: send, busy: busyKey, now, openSession, se
         {openSession && night.stage !== 'gone' ? (
           <button type="button" className="nw-link" onClick={() => openSession(night.sessionId)} title="和这一晚的 Router 对话：改计划、问它为什么这样排">打开夜航会话：{sessionLabel(night.sessionId)} ↗</button>
         ) : null}
-        {current && editable && data?.isRunner && !manual ? (
-          <span className="nw-push">
-            <ConfirmButton small question="重新查 PR、新开一个会话从头生成？" confirmLabel="重新生成" busy={busy === 'prepare'} onConfirm={() => act('prepare', { action: 'prepare', machines: night.adjust.machines ?? night.machines })}>
-              重新生成
+        {abandonable ? (
+          <span className="nw-push nw-row">
+            {editable && data?.isRunner && !manual ? (
+              <ConfirmButton small question="重新查 PR、新开一个会话从头生成？" confirmLabel="重新生成" busy={busy === 'prepare'} onConfirm={() => act('prepare', { action: 'prepare', machines: night.adjust.machines ?? night.machines })}>
+                重新生成
+              </ConfirmButton>
+            ) : null}
+            <ConfirmButton small question={manual ? '放弃这次夜航？不会再跑，之后可以新建一次' : '放弃今晚的夜航？今晚不再跑'} confirmLabel="放弃" busy={busy === 'abandon'} onConfirm={() => act('abandon', { action: 'abandon' })}>
+              放弃
             </ConfirmButton>
           </span>
         ) : null}
@@ -642,6 +648,8 @@ function NotYet({ data, act, busy, now, servers }) {
   React.useEffect(() => setMachines(data.shared.machines), [data.shared.machines])
   const listed = data.shared.jobs.length
   const always = data.shared.jobs.filter(item => item.mode === 'always').length
+  // A night made by hand (or its draft) under way holds tonight's back.
+  const held = data.underWay === 'draft' ? '上面有一份手动夜航的草稿' : data.underWay === 'manual' ? '上面的手动夜航还没结束' : ''
   return (
     <section className="nw-card nw-night nw-night-current">
       <div className="nw-night-head">
@@ -657,8 +665,9 @@ function NotYet({ data, act, busy, now, servers }) {
       <StepStrip step={0} done={false} />
       <MachinePicker value={machines} servers={servers} onChange={setMachines} />
       <p className="nw-hint">名单上 {listed} 个作业（{always} 个每晚必跑）。生成时先查这些作业上次测过以后合入的 PR，再由 Router 判断今晚跑哪些、用哪几台机器，出好计划请你确认。</p>
+      {held ? <p className="nw-hint">{held}，同时只能有一次夜航：它结束或放弃以后才生成今晚的计划（到时间也不自动生成）。</p> : null}
       <div className="nw-row">
-        <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy) || data.preparing || machines.length === 0 || listed === 0} onClick={() => act('prepare', { action: 'prepare', machines })}>
+        <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy) || data.preparing || machines.length === 0 || listed === 0 || Boolean(held)} onClick={() => act('prepare', { action: 'prepare', machines })}>
           {busy === 'prepare' || data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}
           现在生成今晚的计划
         </button>
@@ -980,7 +989,6 @@ export function NightlyPage({ openSession, sessionLabel }) {
   const night = opened ? data.nights.find(item => item.sessionId === opened) : null
   const cardProps = { data, act, busy, now, openSession, sessionLabel, servers }
   const handMade = data.manual.map(item => <NightCard key={item.sessionId} night={item} {...cardProps} current />)
-  const drafts = data.drafts.map(draft => <DraftCard key={draft.id} draft={draft} data={data} act={act} busy={busy} servers={servers} />)
 
   return (
     <>
@@ -996,10 +1004,16 @@ export function NightlyPage({ openSession, sessionLabel }) {
       ) : (
         <>
           <div className="nw-row nw-night-top">
-            <span className="nw-dim">每晚按名单和 PR 自动生成；也可以自己挑作业建一次夜航。</span>
-            <button type="button" className="nw-btn nw-push" disabled={Boolean(busy)} title="开一份草稿：在卡片上加作业、选测哪些、选机器和时间，再交给 Router 出计划" onClick={() => act('draft-new', { action: 'draft-new', jobs: [] })}>+ 新建夜航</button>
+            {data.underWay ? (
+              <span className="nw-dim">同时只能有一次夜航：{data.underWay === 'draft' ? '在下面的草稿上改' : data.underWay === 'manual' ? '下面这次手动夜航结束或放弃以后才能新建' : '今晚的夜航结束或放弃以后才能新建'}；作业表的「创建夜航」会把作业加到它上面。</span>
+            ) : (
+              <>
+                <span className="nw-dim">每晚按名单和 PR 自动生成；也可以自己挑作业建一次夜航。</span>
+                <button type="button" className="nw-btn nw-push" disabled={Boolean(busy)} title="开一份草稿：在卡片上加作业、选测哪些、选机器和时间，再交给 Router 出计划" onClick={() => act('draft-new', { action: 'draft-new', jobs: [] })}>+ 新建夜航</button>
+              </>
+            )}
           </div>
-          {drafts}
+          {data.draft ? <DraftCard key={data.draft.id} draft={data.draft} data={data} act={act} busy={busy} servers={servers} /> : null}
           {handMade}
           {!ready && !editing ? (
             <Empty title="夜航：每晚挑受影响的作业自动跑">

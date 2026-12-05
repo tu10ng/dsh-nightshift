@@ -485,7 +485,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
           type="button"
           className="nw-btn nw-btn-primary"
           disabled={pickedJobs.length === 0 || creating}
-          title={pickedJobs.length ? '把选中的作业建成一次夜航：到「夜航」里的草稿上选测哪些、机器和时间，再交给 Router 出计划' : '先勾选要跑的作业'}
+          title={pickedJobs.length ? '把选中的作业建成一次夜航：到「夜航」里的草稿上选测哪些、机器和时间，再交给 Router 出计划；已经有一次没结束的夜航时，加到它上面' : '先勾选要跑的作业'}
           onClick={() => onCreateNight(pickedJobs, () => setPicked([]))}
         >
           {creating ? <span className="nw-spin" aria-hidden="true" /> : null}
@@ -1033,7 +1033,7 @@ export function NightshiftOverview(props) {
   const runBy = run => (ranHere(run.origin, data?.me) ? sessionLabel(run.sessionId) : `${run.origin.user}（${run.origin.host}）`)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
   const rerun = useRerun(openSession)
-  // 创建夜航: a draft with the picked jobs on the 夜航 section, which the page then opens.
+  // 创建夜航: the picked jobs to the one night under way (the draft, or a night not started), else a new draft; then the 夜航 section.
   const [creating, setCreating] = React.useState(false)
   const createNight = async (picked, done) => {
     setCreating(true)

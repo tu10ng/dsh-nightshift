@@ -271,6 +271,8 @@
 .nw-sort-mark { min-width: 8px; font-size: 9px; }
 .nw-jt-deleted { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .nw-jt .nw-jt-goals { border-left: 1px solid var(--nw-line-2); }
+/* A table goal column is a block of its own: the same line on both sides, so its fold chevron reads as its own. */
+.nw-jt .nw-jt-tg, .nw-jt .nw-jt-tg + :not(.nw-jt-tg) { border-left: 1px solid var(--nw-line-2); }
 .nw-jt-name { position: sticky; left: 0; z-index: 1; min-width: 180px; max-width: 280px; background: var(--nw-bg); }
 .nw-jt thead .nw-jt-name { background: var(--nw-layer); }
 .nw-jt tbody th.nw-jt-name { font-weight: 400; }

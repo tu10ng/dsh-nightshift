@@ -358,15 +358,22 @@ function NotRunList({ night, editable, act, busy }) {
   )
 }
 
-/** Any other job, added for tonight only. */
+/**
+ * Add any job that isn't running tonight: the listed ones the Router left out, and any other job for
+ * tonight only. Always there, so adding never depends on what the list happens to hold.
+ */
 function AddJob({ jobs, night, act, busy }) {
-  const taken = new Set([...night.plan.tasks.map(task => task.job?.id), ...night.plan.notRun.map(entry => entry.job.id), ...night.asks.map(ask => ask.jobId)])
-  const rest = jobs.filter(job => !taken.has(job.id))
-  if (rest.length === 0) return null
+  const running = new Set([...night.plan.tasks.map(task => task.job?.id), ...night.asks.map(ask => ask.jobId)])
+  const left = new Set(night.plan.notRun.map(entry => entry.job.id))
+  const label = job => `${job.name}${job.conditions.length ? `（${conditionsLine(job.conditions)}）` : ''}`
+  const skipped = jobs.filter(job => left.has(job.id) && !running.has(job.id))
+  const others = jobs.filter(job => !left.has(job.id) && !running.has(job.id))
+  const none = skipped.length + others.length === 0
   return (
-    <select className="nw-input nw-night-addjob" value="" disabled={Boolean(busy)} aria-label="今晚加一个作业" onChange={event => { if (event.target.value) void act(`add:${event.target.value}`, { action: 'add', job: event.target.value }) }}>
-      <option value="">+ 今晚加一个作业…</option>
-      {rest.map(job => <option key={job.id} value={job.id}>{job.name}{job.conditions.length ? `（${conditionsLine(job.conditions)}）` : ''}</option>)}
+    <select className="nw-input nw-night-addjob" value="" disabled={Boolean(busy) || none} title={none ? '所有作业今晚都已经在跑' : '请 Router 把它加进今晚的计划'} aria-label="今晚加一个作业" onChange={event => { if (event.target.value) void act(`add:${event.target.value}`, { action: 'add', job: event.target.value }) }}>
+      <option value="">{none ? '所有作业今晚都在跑' : '+ 加作业…'}</option>
+      {skipped.length ? <optgroup label="今晚不跑的">{skipped.map(job => <option key={job.id} value={job.id}>{label(job)}</option>)}</optgroup> : null}
+      {others.length ? <optgroup label="不在夜航名单上的（只加今晚）">{others.map(job => <option key={job.id} value={job.id}>{label(job)}</option>)}</optgroup> : null}
     </select>
   )
 }

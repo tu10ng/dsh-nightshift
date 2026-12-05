@@ -17,10 +17,13 @@ Session record
   plan   Plan | null        latest version; draft → confirmed (then immutable); a new version replaces it
   run    Run | null         latest run; may belong to an older plan version
   runCount, notice (undelivered Router notification)
+  night  { date, machines[], machineFeature, jobs[{id, name, mode}], startAt, asks[{jobId, at}] } | null
+                            set on a 夜航 Session: what its plans must keep to (see 夜航)
 
 Plan  { id, version, status, requirement, summary, knowledge[{entry,title}], tasks[],
+        notRun[{job{id,name}, reason, by: router|user}] (a 夜航 plan's listed jobs that don't run tonight),
         changes{from, added[], changed[], removed[{id,title}], reason, duringRun, at} | null (against the version before) }
-Task  { id, title, job|null, inputs{name → value}, originalPrompt (optional for a job's task), goal, deliverables[], dependsOn[],
+Task  { id, title, why (a 夜航 plan: why the job runs tonight), job|null, inputs{name → value}, originalPrompt (optional for a job's task), goal, deliverables[], dependsOn[],
         limitMinutes?, limitBasis?, steps[{id,title,detail,dependsOn,limitMinutes,limitBasis?}] }
       job is a snapshot of the job's definition when the plan was saved: { id, name, version, service, conditions[], goals[],
       inputs[{name, condition, input}] (what its features asked then) }; a job has at most one task in a plan
@@ -36,6 +39,11 @@ Ledger (shared by every Session)
   servers.json     this machine's part of the server strip: { intervalSeconds (0 = no timed refresh), hidden[], approved }, kept by the page;
                    `approved` is the team command this machine agreed to run; a `command` or `timeoutSeconds` written here by hand overrides the team's
   servers-shared.json  the team's part: { command, timeoutSeconds }, the copy of the wiki page `夜班设置/服务器` (see Shared job table)
+  nightly-shared.json  夜航's team settings: { runner (user@host), prepareAt, startAt (HH:MM, the runner's clock), machineFeature,
+                   machines[] (the default free machines), prCommand, prTimeoutSeconds, jobs[{id, name, mode: always|changed, inputs}] },
+                   the copy of the wiki page `夜班设置/夜航`
+  nightly.json     this machine's part: { approved (the PR command agreed to here), nights[{date, sessionId, at, by: auto|page,
+                   startAt, startedAt, replaced?, prs{since, list[], error, command}}] }, the nights prepared here
   runs/index.json  one row per ended run { runId, sessionId, planId, number, status, startedAt, endedAt, counts,
                    tasks[{id, title, jobId|null, jobVersion, inputs{name → value}, status, outcome, ms,
                           goals{name → {status,value,number,note,revision, rows?}} (accepted tasks only),
@@ -95,11 +103,23 @@ The job table is the team's, like the knowledge base: the same sync lines it up 
 - `执行记录/<runId>`: an ended run with a task filed under a job (one-off runs stay local), readable above and its ledger row and whole record (progress and long details trimmed past 300k characters) as JSON in the last code block. Rows carry `origin { user, host }`, who ran them (rows from before were run here). Append-only: a row let go here (each job keeps its newest 100) or a page tidied on the wiki is not a deletion either way. Rows are kept in the order the runs ended, so colleagues' runs count in a job's executions, baselines and latest results like one's own; the page shows who ran each, and only one's own runs open their Session.
 - `夜班设置/服务器`: the server strip's team settings (`servers.js`), the query command and its timeout as JSON in the last code block, above it what the command must print. Set from the page's 「设置」 or on the wiki. A command that arrives from the wiki, new or changed, does not run on a machine until someone there agrees on the page (`approved`); one set from the page is agreed to there. Before it was shared, a command lived in servers.json: on start, a machine with one and no team settings yet moves it into servers-shared.json, and the sync takes it to the wiki (a different one already there is a conflict). A page deleted on the wiki removes the team settings.
 
+- `夜班设置/夜航`: 夜航's team settings (`nightly.js`) as JSON in the last code block; above it a summary and the list drawn from it, and what the PR command must print. Set from the 夜航 section's 设置 or on the wiki. The PR command runs on the runner only, and only once agreed to there when it came from the wiki, as the server command does.
+
 A page is drawn from its item alone, so only a real change syncs. A local item written from a page is checked against what the sync read: one changed meanwhile is left for the next sync. Jobs of the same name and conditions made on two machines both arrive; `nightshift_jobs` lists them for the Router to settle with the user.
+
+## 夜航
+
+The team's jobs run at night on one machine (`runner`), picked by what changed since each was last tested (`nightly.js`).
+
+- Prepare: at `prepareAt` on the runner (once a day, before `startAt`), or 现在生成 on the page, the PR command is run with `{since}` the earliest point any listed job was last tested (its recorded commit's time, else its last execution; 14 days for one never tested, 30 at most). It prints the merged PRs (`PR_CONTRACT`; `gh pr list --json` works as is). A new Session (in the workspace where the listed jobs last ran) is made a Router and given the night: the machines free tonight, the list (each job's mode, conditions, last tested code, the inputs it asks, the ones fixed in the list), the PRs (or why there are none, in which case every listed job runs), and what to do. The night is kept in `nightly.json`; a second one for the same day replaces the first.
+- Plan: the Router plans as usual, a task per job that runs with `why`, every other listed job in `notRun` with a reason. In a 夜航 Session `nightshift_plan` / `nightshift_plan_edit` refuse a plan whose machine inputs (the `machineFeature` input, split on + , 、 and spaces) name a machine outside tonight's, that leaves a listed job neither planned nor in `notRun`, or that leaves out a job that runs every night (`checkNightPlan`). The Router picks the machines from tonight's list itself.
+- The page: the user takes a job out (the Host makes the next version without its task and lists the job in `notRun` `by: user`, keeping a confirmation; the Router is told), asks for a job (the Router is told and adds it; the page shows it as on its way for up to 15 minutes), or changes tonight's machines (the Router is told when its plan no longer fits). Confirming checks the plan again.
+- Start: at `startAt`, within two hours, the runner tells the Router of a confirmed night to begin, as 开始执行 does (`startNight`); 现在开始 does the same. A night not confirmed by then waits: the page offers 确认并现在开始.
+- Afterwards the night shows how each job went, its goals against their results from before that night, and the final report; earlier nights stay listed.
 
 ## Tools
 
-Router: `nightshift_status [task_id]`, `nightshift_plan … [knowledge] tasks[{… [job] [inputs]}] [reason]`, `nightshift_plan_edit [upsert[]] [remove[]] [requirement] [summary] [knowledge] reason`, jobs `nightshift_jobs [query]` (features first), `nightshift_job_read job [version]`, `nightshift_job_save [job] [name] [service] [conditions] [goals] [doc] note [attach_runs: runId | runId/taskId]`, `nightshift_job_delete job note`, `nightshift_feature_save name [note] [input] [delete] reason`, `nightshift_history [job] [run_id [task_id]] [limit]`, `nightshift_result_edit run_id [task_id] [goals] [revision]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept task_id [notes] [goals] [revision]`, `nightshift_skip`, `nightshift_finish`, plus the knowledge base `nightshift_knowledge [query]`, `nightshift_knowledge_read entry [version]`, `nightshift_knowledge_save [entry | path] [title] [description] [body] [file] note` (`file`: a script file to take in, under `scripts/<its name>`), `nightshift_knowledge_delete entry note`.
+Router: `nightshift_status [task_id]`, `nightshift_plan … [knowledge] tasks[{… [job] [inputs] [why]}] [notRun[{job, reason}]] [reason]`, `nightshift_plan_edit [upsert[]] [remove[]] [requirement] [summary] [knowledge] [notRun[]] reason`, jobs `nightshift_jobs [query]` (features first), `nightshift_job_read job [version]`, `nightshift_job_save [job] [name] [service] [conditions] [goals] [doc] note [attach_runs: runId | runId/taskId]`, `nightshift_job_delete job note`, `nightshift_feature_save name [note] [input] [delete] reason`, `nightshift_history [job] [run_id [task_id]] [limit]`, `nightshift_result_edit run_id [task_id] [goals] [revision]`, `nightshift_begin`, `nightshift_dispatch task_id [restart]`, `nightshift_followup`, `nightshift_extend task_id [step_id] minutes [reason]`, `nightshift_accept task_id [notes] [goals] [revision]`, `nightshift_skip`, `nightshift_finish`, plus the knowledge base `nightshift_knowledge [query]`, `nightshift_knowledge_read entry [version]`, `nightshift_knowledge_save [entry | path] [title] [description] [body] [file] note` (`file`: a script file to take in, under `scripts/<its name>`), `nightshift_knowledge_delete entry note`.
 
 Worker: `nightshift_report { kind: progress|done|blocked|failed, summary, details?, artifacts?, issues?, lessons?, steps?[{stepId,status,summary?}], goals?[{name,status,value,number?,note?} | {name, rows[{key{column → value} | case, status, values{metric → number}, note?}], note?}], revision?{branch?,commit,committedAt?} }`, plus `nightshift_knowledge` and `nightshift_knowledge_read`.
 
@@ -124,7 +144,8 @@ They are queued into the Router Session as ordinary messages that start with `�
 - task X's Worker ended without reporting;
 - a running step, or a task still without a result, passed its deadline (elapsed, limit, the Worker's latest progress);
 - the run has been waiting on the Router for a while (what it owes, for how long);
-- the Host restarted while tasks were running.
+- the Host restarted while tasks were running;
+- 夜航: tonight's brief (list, PRs, machines); the user took a job out, asked for one, or changed tonight's machines on the 夜航 page; it is time to start (or the user clicked 现在开始).
 
 If delivery fails, the text is stored in `notice`. The panel shows it, and the user can retry the delivery.
 
@@ -140,5 +161,7 @@ All routes are under `/api/nightshift`, and all go through the Host's connection
 - `POST /job { action: delete | restore, job }`: delete or restore a job from the shared page.
 - `GET /servers[?force=1]`: the server strip, `{ configured, source: local|shared|null, command, timeoutSeconds, shared{command, timeoutSeconds}|null, approval{command, first}|null, intervalSeconds, pending, error, at, servers[{name, hidden, cards[{free, label, note}]|null, error}], contract, file, page }`. servers.json and servers-shared.json are read again on every request. The command in effect is servers.json's own when it has one (`source: local`), else the team's (`shared`), which runs only once agreed to here; until then `approval` holds it (`first`: none was agreed to before) and nothing runs. `{knowledge}` in the command is replaced with the knowledge base directory (forward slashes). The command runs on the Host's machine only with `force` (the page asks when it opens, on 刷新, and every `intervalSeconds` when that is set) or when there is no result yet since DSH started, and prints a JSON array, one item per server in display order (`servers.js` `CONTRACT`); a request answers at once with the last result, `pending` while a query is out. A failed query keeps the last servers and sets `error`. Nothing here reaches Routers.
 - `POST /servers { name, hidden }` hides or shows one server; `POST /servers { intervalSeconds }` sets the page's timed refresh (0 = off). Only that field of servers.json changes. `POST /servers { shared: { command, timeoutSeconds } }` sets the team settings, agrees to the command here and asks for a sync; `POST /servers { approve: command }` agrees to the team command shown, refused when it changed since.
+- `GET /nightly`: the 夜航 section, `{ me, runner, isRunner, configured, shared, approval{command, first}|null, contract, page, modes, features[], jobs[{id, name, service, conditions, inputs, last}], next{prepareAt, startAt}, preparing, tonight|null, nights[] }`; a night is its `nightly.json` entry with its Session's view (`stage`, `machines`, `machineFeature`, `list`, `asks`, `plan{…, tasks[{…, why, limitMinutes, typicalMinutes}], notRun}`, `run{…, tasks{id → {status, outcome, summary, startedAt, endedAt, goals[{name, status, value, number, before}]}}}`, `problems[]`) and `late` / `missed` (its start time passed with nothing started).
+- `POST /nightly { shared }` sets the team settings (and agrees to the PR command here), `{ approve: command }` agrees to the team's PR command, `{ action: try, command }` runs a PR command over the last week without keeping anything; on tonight: `{ action: prepare, machines? }`, `{ action: machines, machines }`, `{ action: drop | add, job }`, `{ action: confirm, planId, version }`, `{ action: start }`.
 - `GET /knowledge`: `{ entries, sync }` (the sync's state, knowledge base and job table together: configured, url, last sync, pending, conflicts). `POST /knowledge { action: sync | configure{url, apiKey} | resolve{entry, side: wiki|local} }`. `GET /knowledge/entry?id`, `GET /knowledge/conflict?id`.
 - `POST /action { sessionId, action, … }`, where action is `enter | exit | confirm{planId,version} | start{planId,version} | stop | fresh | notify`.

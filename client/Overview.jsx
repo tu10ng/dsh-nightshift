@@ -5,6 +5,7 @@ import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
 import { KnowledgeBase, WikiSync } from './Knowledge.jsx'
+import { NightlyPage } from './Nightly.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -980,13 +981,14 @@ function useSessionLabel(sessions) {
 
 const SECTION_KEY = 'dsh-nightshift.section'
 // 回收站 sits apart at the bottom; it is not kept as the section to come back to.
-const SECTIONS = [['jobs', '作业表'], ['knowledge', '知识库'], ['bin', '回收站']]
+const SECTIONS = [['jobs', '作业表'], ['nightly', '夜航'], ['knowledge', '知识库'], ['bin', '回收站']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
   const [section, setSection] = React.useState(() => {
     try {
-      return window.localStorage.getItem(SECTION_KEY) === 'knowledge' ? 'knowledge' : 'jobs'
+      const kept = window.localStorage.getItem(SECTION_KEY)
+      return kept === 'knowledge' || kept === 'nightly' ? kept : 'jobs'
     } catch {
       return 'jobs'
     }
@@ -1033,7 +1035,7 @@ export function NightshiftOverview(props) {
   const jobName = id => jobs.find(item => item.id === id)?.name ?? id
   const go = next => setPlace(current => ({ ...current, runId: null, ...next }))
 
-  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : section === 'bin' ? [{ label: '回收站', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
+  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : section === 'bin' ? [{ label: '回收站', onClick: null }] : section === 'nightly' ? [{ label: '夜航', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
@@ -1087,7 +1089,9 @@ export function NightshiftOverview(props) {
           }}>{label}{id === 'bin' && data?.deleted.length ? <span className="nw-dim"> {data.deleted.length}</span> : null}</button>
         ))}
       </nav>
-      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full /></div> : section === 'bin' ? (
+      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full /></div> : section === 'nightly' ? (
+        <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
+      ) : section === 'bin' ? (
         <div className="nw-scroll">
           {jobError ? (
             <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>

@@ -399,10 +399,9 @@ function PickFilter({ label, values, picked, onChange }) {
  * a column no shown job has disappears. Headers sort; rows can be picked and
  * run together in one new Session.
  */
-function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun, restore }) {
+function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
-  const [showDeleted, setShowDeleted] = React.useState(false)
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
   const set = patch => setFilters(current => ({ ...current, ...patch }))
 
@@ -558,27 +557,28 @@ function JobTable({ jobs, deleted, running, other, onOpenJob, onOpenOther, rerun
           <span className="nw-dim">{other.length} 轮执行里有没归入作业的任务（临时的零散工作，或作业出现之前的旧记录）›</span>
         </button>
       ) : null}
-      {deleted.length ? (
-        <section className="nw-jt-deleted">
-          <button type="button" className="nw-link" aria-expanded={showDeleted} onClick={() => setShowDeleted(!showDeleted)}>
-            {showDeleted ? '▾' : '▸'} 已删除的作业（{deleted.length}）
-          </button>
-          {showDeleted ? (
-            <ul className="nw-ov-list">
-              {deleted.map(job => (
-                <li key={job.id}>
-                  <span className="nw-ov-grow">
-                    <strong>{job.name}</strong>
-                    <span className="nw-dim"> · {job.conditions.map(item => `${item.name} ${item.value}`).join(' · ') || '无条件'} · 执行过 {job.runCount} 次 · 删除于 <Time value={job.deletedAt} /></span>
-                  </span>
-                  <button type="button" className="nw-btn nw-btn-sm" disabled={restore.pending === job.id} onClick={() => restore.run(job.id)}>恢复</button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
-      ) : null}
     </>
+  )
+}
+
+/** Deleted jobs, each kept whole (definition and history) until restored. */
+function RecycleBin({ deleted, restore }) {
+  if (!deleted.length) return <Empty title="回收站是空的">删除的作业放在这里，定义和历史都保留，可以恢复。</Empty>
+  return (
+    <section className="nw-bin">
+      <p className="nw-hint">删除的作业不在作业表里，也不能再归入任务；定义和历史都保留，恢复后照旧。</p>
+      <ul className="nw-ov-list">
+        {deleted.map(job => (
+          <li key={job.id}>
+            <span className="nw-ov-grow">
+              <strong>{job.name}</strong>
+              <span className="nw-dim"> · {[job.service, ...job.conditions.map(item => `${item.name} ${item.value}`)].filter(Boolean).join(' · ') || '无条件'} · 执行过 {job.runCount} 次 · 删除于 <Time value={job.deletedAt} /></span>
+            </span>
+            <button type="button" className="nw-btn nw-btn-sm" disabled={restore.pending === job.id} onClick={() => restore.run(job.id)}>恢复</button>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -841,7 +841,7 @@ function JobPage({ job, tab, setTab, onOpenRun, runBy, wiki, rerun, busy, onDele
             <ConfirmButton
               small
               tone="danger"
-              question="删除这个作业？历史保留，可以恢复"
+              question="删除这个作业？定义和历史保留，可以在回收站恢复"
               confirmLabel="删除"
               busy={deleting}
               disabled={busy || deleting}
@@ -979,7 +979,8 @@ function useSessionLabel(sessions) {
 }
 
 const SECTION_KEY = 'dsh-nightshift.section'
-const SECTIONS = [['jobs', '作业表'], ['knowledge', '知识库']]
+// 回收站 sits apart at the bottom; it is not kept as the section to come back to.
+const SECTIONS = [['jobs', '作业表'], ['knowledge', '知识库'], ['bin', '回收站']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
@@ -1032,7 +1033,7 @@ export function NightshiftOverview(props) {
   const jobName = id => jobs.find(item => item.id === id)?.name ?? id
   const go = next => setPlace(current => ({ ...current, runId: null, ...next }))
 
-  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
+  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : section === 'bin' ? [{ label: '回收站', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
@@ -1056,10 +1057,10 @@ export function NightshiftOverview(props) {
     }
     const busy = data.running.some(item => item.jobIds.includes(job.id))
     main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} wiki={data.wiki} rerun={rerun} busy={busy} onDelete={remove} />
-  } else if (jobs.length === 0 && data.other.length === 0 && data.deleted.length === 0) {
+  } else if (jobs.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} deleted={data.deleted} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} restore={restore} />
+    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} />
   }
 
   return (
@@ -1079,14 +1080,21 @@ export function NightshiftOverview(props) {
       <div className="nw-ov-body">
       <nav className="nw-ov-side" aria-label="夜班">
         {SECTIONS.map(([id, label]) => (
-          <button key={id} type="button" className={section === id ? 'nw-on' : ''} aria-current={section === id ? 'page' : undefined} onClick={() => {
+          <button key={id} type="button" className={`${section === id ? 'nw-on' : ''}${id === 'bin' ? ' nw-ov-bin' : ''}`} aria-current={section === id ? 'page' : undefined} onClick={() => {
             // Clicking 作业表 while on it goes back to the table.
             if (id === 'jobs' && section === 'jobs') go({ jobId: null })
             setSection(id)
-          }}>{label}</button>
+          }}>{label}{id === 'bin' && data?.deleted.length ? <span className="nw-dim"> {data.deleted.length}</span> : null}</button>
         ))}
       </nav>
-      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full /></div> : (
+      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full /></div> : section === 'bin' ? (
+        <div className="nw-scroll">
+          {jobError ? (
+            <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
+          ) : null}
+          {data ? <RecycleBin deleted={data.deleted} restore={restore} /> : error ? <p className="nw-error-text">{error}</p> : <p className="nw-hint">正在读取…</p>}
+        </div>
+      ) : (
       <div className="nw-scroll">
         {rerun.asking ? <RerunForm rerun={rerun} /> : null}
         {rerun.error ? (

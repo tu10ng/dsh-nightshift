@@ -269,7 +269,6 @@
 .nw-sort { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; font: inherit; white-space: nowrap; }
 .nw-sort:hover { color: var(--nw-text); }
 .nw-sort-mark { min-width: 8px; font-size: 9px; }
-.nw-jt-deleted { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .nw-jt .nw-jt-goals { border-left: 1px solid var(--nw-line-2); }
 /* A table goal column is a block of its own: the same line on both sides, so its fold chevron reads as its own. */
 .nw-jt .nw-jt-tg, .nw-jt .nw-jt-tg + :not(.nw-jt-tg) { border-left: 1px solid var(--nw-line-2); }
@@ -423,6 +422,8 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-ov-side button { padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--nw-dim); cursor: pointer; font-size: 12.5px; text-align: left; }
 .nw-ov-side button:hover { background: var(--nw-layer-2); color: var(--nw-text); }
 .nw-ov-side button.nw-on { background: color-mix(in srgb, var(--nw-brand) 12%, transparent); color: var(--nw-text); font-weight: 600; }
+.nw-ov-side button.nw-ov-bin { margin-top: auto; }
+.nw-bin { display: flex; flex-direction: column; gap: 10px; }
 
 /* 知识库 */
 .nw-knowledge-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }

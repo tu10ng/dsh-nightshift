@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
-import { foldLatest, isTableGoal, tableHead } from '../lib/table-goal.js'
+import { foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
@@ -801,6 +801,11 @@ function Definition({ job }) {
                 <strong>{goal.name}</strong>{goal.note ? <span className="nw-dim">：{goal.note}</span> : null}
                 {old.has(goal.name) ? <> <Badge tone="warn">旧目标</Badge><span className="nw-dim"> 迁移前作业自带的，团队目标里还没有</span></> : null}
                 {goal.when?.length ? <span className="nw-dim"> · 只用于 {goal.when.map(rule => `${rule.name} 为 ${rule.values.join(' 或 ')}`).join('，并且 ')}</span> : null}
+                {isTableGoal(goal) ? (
+                  <div className="nw-dim nw-goal-rows">
+                    {listedRows(goal).length ? `这个作业测的行（${tableKeys(goal).map(column => column.name).join(' · ')}）：${listedRows(goal).join('、')}${goal.open ? '；也接受没列的行' : ''}` : '这个作业没列行，测了什么就记什么'}
+                  </div>
+                ) : null}
                 {goal.doc ? (
                   <details className="nw-goal-how">
                     <summary>怎么测</summary>

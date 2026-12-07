@@ -13,8 +13,8 @@ import { isTableGoal, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
 export const pickable = job => (job.goals?.length ?? 0) > 1 || (job.goals ?? []).some(goal => isTableGoal(goal) && listedRows(goal).length > 1)
 
 /** A checkbox; `some` shows it half on (a table with only some rows picked). */
-function Check({ checked, some = false, disabled, label, onChange }) {
-  return <input type="checkbox" checked={checked} disabled={disabled} aria-label={label} ref={element => { if (element) element.indeterminate = some }} onChange={onChange} />
+function Check({ checked, some = false, disabled, label, title, onChange }) {
+  return <input type="checkbox" checked={checked} disabled={disabled} aria-label={label} title={title} ref={element => { if (element) element.indeterminate = some }} onChange={onChange} />
 }
 
 /** Whether a row's key value in column `index` repeats the row above's, along with every column before it (as the job table leaves it out). */
@@ -39,7 +39,7 @@ function RowPicks({ goals, goal, value, onChange, off, lastGoal }) {
           <tr>
             {keys.map((column, index) => (
               <th key={column.name} className="nw-tg-key">
-                {index === 0 ? <Check checked={whole} some={Boolean(entry) && !whole} disabled={off || (whole && lastGoal)} label={whole ? `${goal.name}：这次不测` : `${goal.name}：每行都测`} onChange={() => onChange(pickGoal(goals, value, goal.name, !whole))} /> : null}
+                {index === 0 ? <Check checked={whole} some={Boolean(entry) && !whole} disabled={off || (whole && lastGoal)} title={whole && lastGoal && !off ? '至少要测一个目标' : undefined} label={whole ? `${goal.name}：这次不测` : `${goal.name}：每行都测`} onChange={() => onChange(pickGoal(goals, value, goal.name, !whole))} /> : null}
                 {column.name}
               </th>
             ))}
@@ -53,7 +53,7 @@ function RowPicks({ goals, goal, value, onChange, off, lastGoal }) {
               <tr key={line.id} className={`${on ? '' : 'nw-sg-off'}${locked ? '' : ' nw-sg-click'}`} title={on ? `测 ${line.id}` : `不测 ${line.id}`} onClick={event => { if (!locked && event.target.tagName !== 'INPUT') toggle(line.id) }}>
                 {keys.map((column, index) => (
                   <td key={column.name} className="nw-tg-key">
-                    {index === 0 ? <Check checked={on} disabled={locked} label={`${goal.name}的 ${line.id}`} onChange={() => toggle(line.id)} /> : null}
+                    {index === 0 ? <Check checked={on} disabled={locked} title={on && last && !off ? '至少要测一个目标' : undefined} label={`${goal.name}的 ${line.id}`} onChange={() => toggle(line.id)} /> : null}
                     {repeats(lines, at, keys, index) && index < keys.length - 1 ? '' : line.key[column.name]}
                   </td>
                 ))}
@@ -99,7 +99,7 @@ export function ScopeGrid({ goals = [], value: saved, onChange: save = null, dis
                 }
                 return (
                   <td key={goal.name} className={on ? '' : 'nw-sg-off'}>
-                    <Check checked={on} disabled={off || (on && lastGoal)} label={on ? `${goal.name}：这次不测` : `${goal.name}：这次测`} onChange={() => onChange(pickGoal(goals, value, goal.name, !on))} />
+                    <Check checked={on} disabled={off || (on && lastGoal)} title={on && lastGoal && !off ? '至少要测一个目标' : undefined} label={on ? `${goal.name}：这次不测` : `${goal.name}：这次测`} onChange={() => onChange(pickGoal(goals, value, goal.name, !on))} />
                     {isTableGoal(goal) ? <span className="nw-dim"> 行由 Router 定</span> : null}
                   </td>
                 )

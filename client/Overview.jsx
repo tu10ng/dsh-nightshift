@@ -310,7 +310,7 @@ function RerunForm({ rerun }) {
                 <span className="nw-dim">{item.input}</span>
               </label>
             ))}
-            {pickable(job) ? (
+            {job.goals?.length ? (
               <div className="nw-rerun-scope">
                 <span><strong>这次测哪些</strong> <span className="nw-dim">· 默认全部</span></span>
                 <ScopeGrid goals={job.goals} value={scopes[job.id] ?? null} onChange={scope => setScopes(current => ({ ...current, [job.id]: scope }))} />

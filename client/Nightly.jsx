@@ -3,7 +3,7 @@ import React from 'react'
 import { sameScope, scopeText } from '../lib/scope.js'
 import { request } from './api.js'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
-import { ScopeGrid, pickable } from './Scope.jsx'
+import { ScopeGrid } from './Scope.jsx'
 import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
 
 /**
@@ -326,11 +326,13 @@ function onTheWay(night) {
 /**
  * What a job tests tonight, a checkbox under each goal as on the job table;
  * before the start each click notes the change at once, as 不跑 does (撤回
- * takes it back). Once it can't change, shown only when it tests part of the job.
+ * takes it back); a job with one goal shows it, staying on. Once it can't
+ * change, shown only when it tests part of the job.
  */
 function ScopeRow({ goals, scope, before, change, editable, adjust, jobId }) {
   const open = editable && !change?.sent
-  if (!goals?.length || !pickable({ goals }) || (!open && !scope && !change)) return null
+  if (!open && !scope && !change) return null
+  if (!goals?.length) return <div className="nw-night-scope nw-dim">没有适用的团队目标</div>
   return (
     <div className="nw-night-scope">
       {change ? (
@@ -708,11 +710,11 @@ function NextNight({ data, act, busy, now, servers }) {
                       ))}
                     </div>
                   ) : null}
-                  {pickable(job) ? (
+                  {job.goals?.length ? (
                     <div className="nw-night-scope">
                       <ScopeGrid goals={job.goals} value={scope} disabled={working} onChange={next => setJob(id, { scope: next })} />
                     </div>
-                  ) : null}
+                  ) : <div className="nw-night-scope nw-dim">没有适用的团队目标</div>}
                 </div>
                 <button type="button" className="nw-btn nw-btn-sm" disabled={working} title="不加它了" onClick={() => setJobs(jobs.filter(item => item.id !== id))}>去掉</button>
               </li>

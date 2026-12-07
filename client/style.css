@@ -466,6 +466,10 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-knowledge-settings label { display: inline-flex; align-items: center; gap: 6px; }
 .nw-knowledge-settings .nw-input { width: 240px; }
 .nw-knowledge-settings .nw-hint { flex-basis: 100%; margin: 0; }
+.nw-personal-table { border-collapse: collapse; font-size: 12px; }
+.nw-personal-table th { padding: 3px 10px 3px 0; text-align: left; font-weight: 600; white-space: nowrap; }
+.nw-personal-table td { padding: 3px 10px 3px 0; }
+.nw-personal-table .nw-input { width: 260px; }
 /* 夜航 */
 .nw-night { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
 .nw-night-current { border-color: color-mix(in srgb, var(--nw-brand) 35%, var(--nw-line)); }

@@ -8,8 +8,8 @@ import { Button, Disclosure, Empty, Markdown, formatTime } from './ui.jsx'
  * (scripts/ among them, each with its runnable file on this machine), and
  * how they line up with the shared wiki. Entries are read here; editing,
  * history and going back happen on the wiki (each entry links to its page).
- * `full` is the 夜班 page's section, with the wiki settings and conflicts; the
- * right panel shows the list only.
+ * `full` is the 夜班 page's section, with the wiki settings, conflicts and
+ * this machine's personal settings; the right panel shows the list only.
  */
 
 const wikiPage = (sync, id, suffix = '') => (sync?.url ? `${sync.url}/${suffix}${encodeURIComponent(sync.locale || 'zh')}/${id.split('/').map(encodeURIComponent).join('/')}` : null)
@@ -18,6 +18,8 @@ function useKnowledge() {
   const [data, setData] = React.useState(null)
   const [error, setError] = React.useState(null)
   const load = React.useCallback(() => request('/knowledge').then(value => { setData(value); setError(null) }, cause => setError(cause.message)), [])
+  // A sync or a resolve answers without the personal settings: keep the ones shown, and look again after a sync (it may bring new marks).
+  const set = React.useCallback(value => setData(before => ({ ...value, personal: value.personal ?? before?.personal })), [])
   React.useEffect(() => { void load() }, [load])
   // While a sync goes, look again shortly.
   React.useEffect(() => {
@@ -25,7 +27,7 @@ function useKnowledge() {
     const timer = window.setTimeout(() => void load(), 1_500)
     return () => window.clearTimeout(timer)
   }, [data, load])
-  return { data, setData, error, load }
+  return { data, setData: set, error, load }
 }
 
 function EntryItem({ item, sync }) {
@@ -150,6 +152,53 @@ function Conflicts({ sync, onResolved }) {
   )
 }
 
+/**
+ * The values this person gives the knowledge base's 【个人:名称】 marks, one
+ * field each, with the entries that mark it; kept on this machine only.
+ */
+function Personal({ personal, onSaved }) {
+  const [draft, setDraft] = React.useState(() => Object.fromEntries(personal.items.map(item => [item.name, item.value])))
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState(null)
+  const changed = personal.items.some(item => (draft[item.name] ?? '') !== item.value)
+  const missing = personal.items.filter(item => item.entries.length && !item.value).length
+  const save = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      onSaved(await request('/knowledge/personal', { method: 'POST', body: { values: draft } }))
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="nw-card nw-personal">
+      <div className="nw-card-head">
+        <h3>个人配置</h3>
+        {missing ? <span className="nw-error-text">{missing} 项没填</span> : null}
+      </div>
+      <p className="nw-hint">知识库里写成 <code>{'【个人:名称】'}</code> 的地方，每个人填自己的值（如各人的账号、密码）。只存在本机 <code>{personal.file}</code>，不同步给别人；Router 和 Worker 读条目时换成这里的值，脚本文件里也换好。</p>
+      {personal.items.length === 0 ? <p className="nw-hint">知识库里还没有用到个人配置。</p> : (
+        <table className="nw-personal-table">
+          <tbody>
+            {personal.items.map(item => (
+              <tr key={item.name}>
+                <th>{item.name}</th>
+                <td><input className="nw-input" value={draft[item.name] ?? ''} placeholder="没填" onChange={event => setDraft({ ...draft, [item.name]: event.target.value })} /></td>
+                <td className="nw-dim">{item.entries.length ? `用在 ${item.entries.map(entry => entry.title).join('、')}` : '知识库里已经不用了，清空就删掉'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {personal.items.length ? <div className="nw-row"><Button small tone="primary" busy={busy} disabled={!changed} onClick={save}>保存</Button></div> : null}
+      {error ? <p className="nw-error-text">{error}</p> : null}
+    </section>
+  )
+}
+
 /** The sync's state and its 同步 button for the 作业表: the job table goes to the wiki with the knowledge base. */
 export function WikiSync() {
   const { data, setData } = useKnowledge()
@@ -211,6 +260,7 @@ export function KnowledgeBase({ full = false }) {
       {syncError ? <p className="nw-error-text">{syncError}</p> : null}
       {full && (settings || !data.sync.configured) ? <Settings sync={data.sync} onSaved={value => { setData(value); setSettings(false); window.setTimeout(() => void load(), 1_500) }} /> : null}
       {full && data.sync.conflicts.length ? <Conflicts sync={data.sync} onResolved={setData} /> : null}
+      {full && data.personal ? <Personal key={JSON.stringify(data.personal.items.map(item => [item.name, item.value]))} personal={data.personal} onSaved={personal => setData({ ...data, personal })} /> : null}
       {!full ? <p className="nw-hint">知识库是 Router 积累的经验，一类工作一个条目；「常驻」下的是通用规定，每一轮都放进 Router 和 Worker 的上下文；「脚本」是可复用的脚本，本机知识库里各有一份能直接运行的文件。Router 每轮结束后提出改动，你同意后才写入。在 wiki 上编辑、看历史、改回旧版本。</p> : null}
       {data.entries.length === 0 ? <Empty title="知识库还是空的">Router 会在每轮结束后提出要记下的经验，你同意后写进来；也可以直接在 wiki 上新建页面。</Empty> : (
         <>

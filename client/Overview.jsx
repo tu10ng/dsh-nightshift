@@ -365,25 +365,24 @@ const conditionOf = (job, name) => job.conditions.find(item => item.name === nam
 
 /**
  * The job table's own order: the condition names as the oldest jobs write
- * them (服务, 机器, 分支); each name's values the most used first (the main
- * line on top, the exceptions under it), then as jobs first took them. Jobs
- * of one service sit together and read left to right.
+ * them (服务, 机器, 分支); each name's values by name, numbers by size (2
+ * before 10), so alike values sit together. Jobs of one service sit together
+ * and read left to right.
  */
 function tableOrder(jobs) {
   const names = []
-  const counts = new Map()
+  const values = new Map()
   for (const job of [...jobs].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))) {
     for (const item of job.conditions) {
-      if (!counts.has(item.name)) {
+      if (!values.has(item.name)) {
         names.push(item.name)
-        counts.set(item.name, new Map())
+        values.set(item.name, new Set())
       }
-      const values = counts.get(item.name)
-      values.set(item.value, (values.get(item.value) ?? 0) + 1)
+      values.get(item.name).add(item.value)
     }
   }
-  // A Map keeps the order values first came in; a stable sort keeps it among equals.
-  const ranks = new Map([...counts].map(([name, values]) => [name, new Map([...values].sort((a, b) => b[1] - a[1]).map(([value], index) => [value, index]))]))
+  const byName = (a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })
+  const ranks = new Map([...values].map(([name, set]) => [name, new Map([...set].sort(byName).map((value, index) => [value, index]))]))
   return {
     names,
     rank: (name, value) => ranks.get(name)?.get(value) ?? null,
@@ -525,7 +524,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
           {GOAL_FILTERS.map(([value, label]) => <option key={value} value={value}>{value === 'all' ? '目标：全部' : label}</option>)}
         </select>
         {filtered ? <button type="button" className="nw-link" onClick={() => set({ query: '', conditions: {}, goal: 'all' })}>清除筛选</button> : null}
-        {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title="按条件一列一列排：同一个服务的作业挨在一起，每列用得多的值在前" onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
+        {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title="按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排" onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
         <span className="nw-dim nw-push">显示 {visible.length}/{jobs.length} 个作业</span>
         <button
           type="button"

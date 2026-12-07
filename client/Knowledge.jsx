@@ -153,7 +153,7 @@ function Conflicts({ sync, onResolved }) {
 }
 
 /**
- * The values this person gives the knowledge base's 【个人:名称】 marks, one
+ * The values this person gives the knowledge base's {个人:名称} marks, one
  * field each, with the entries that mark it; kept on this machine only.
  */
 function Personal({ personal, onSaved }) {
@@ -179,7 +179,7 @@ function Personal({ personal, onSaved }) {
         <h3>个人配置</h3>
         {missing ? <span className="nw-error-text">{missing} 项没填</span> : null}
       </div>
-      <p className="nw-hint">知识库里写成 <code>{'【个人:名称】'}</code> 的地方，每个人填自己的值（如各人的账号、密码）。只存在本机 <code>{personal.file}</code>，不同步给别人；Router 和 Worker 读条目时换成这里的值，脚本文件里也换好。</p>
+      <p className="nw-hint">知识库里写成 <code>{'{个人:名称}'}</code> 的地方，每个人填自己的值（如各人的账号、密码）。只存在本机 <code>{personal.file}</code>，不同步给别人；Router 和 Worker 读条目时换成这里的值，脚本文件里也换好。</p>
       {personal.items.length === 0 ? <p className="nw-hint">知识库里还没有用到个人配置。</p> : (
         <table className="nw-personal-table">
           <tbody>

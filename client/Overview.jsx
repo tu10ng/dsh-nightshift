@@ -334,13 +334,18 @@ function RerunForm({ rerun }) {
 // ------------------------------------------------------------ 作业表
 
 const FILTERS_KEY = 'dsh-nightshift.jobTable'
-const NO_FILTERS = { query: '', conditions: {}, goal: 'all', sort: { key: 'last', dir: -1 }, folded: [] }
+/** Sorted the table's own way: by the conditions, column by column (`tableOrder`). */
+const DEFAULT_SORT = { key: 'default', dir: 1 }
+const SORT_VERSION = 2
+const NO_FILTERS = { query: '', conditions: {}, goal: 'all', sort: DEFAULT_SORT, sortVersion: SORT_VERSION, folded: [] }
 
-/** The table's filters and sort, kept in this browser across visits. */
+/** The table's filters and sort, kept in this browser across visits; a sort kept from before the default order starts from it. */
 function useFilters() {
   const [filters, setFilters] = React.useState(() => {
     try {
-      return { ...NO_FILTERS, ...JSON.parse(window.localStorage.getItem(FILTERS_KEY) ?? '{}') }
+      const saved = JSON.parse(window.localStorage.getItem(FILTERS_KEY) ?? '{}')
+      if (saved.sortVersion !== SORT_VERSION) delete saved.sort
+      return { ...NO_FILTERS, ...saved, sortVersion: SORT_VERSION }
     } catch {
       return NO_FILTERS
     }
@@ -357,6 +362,34 @@ function useFilters() {
 
 const uniq = values => [...new Set(values)]
 const conditionOf = (job, name) => job.conditions.find(item => item.name === name)?.value
+
+/**
+ * The job table's own order: the condition names as the oldest jobs write
+ * them (服务, 机器, 分支); each name's values the most used first (the main
+ * line on top, the exceptions under it), then as jobs first took them. Jobs
+ * of one service sit together and read left to right.
+ */
+function tableOrder(jobs) {
+  const names = []
+  const counts = new Map()
+  for (const job of [...jobs].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))) {
+    for (const item of job.conditions) {
+      if (!counts.has(item.name)) {
+        names.push(item.name)
+        counts.set(item.name, new Map())
+      }
+      const values = counts.get(item.name)
+      values.set(item.value, (values.get(item.value) ?? 0) + 1)
+    }
+  }
+  // A Map keeps the order values first came in; a stable sort keeps it among equals.
+  const ranks = new Map([...counts].map(([name, values]) => [name, new Map([...values].sort((a, b) => b[1] - a[1]).map(([value], index) => [value, index]))]))
+  return {
+    names,
+    rank: (name, value) => ranks.get(name)?.get(value) ?? null,
+    values: name => [...(ranks.get(name)?.keys() ?? [])],
+  }
+}
 
 const GOAL_FILTERS = [
   ['all', '全部'],
@@ -387,7 +420,15 @@ function sortValue(row, key) {
   return typeof result.number === 'number' ? result.number : STATUS_RANK[result.status] ?? null
 }
 
-function compareRows(a, b, { key, dir }) {
+function compareRows(a, b, { key, dir }, order) {
+  if (key === 'default') {
+    for (const name of order.names) {
+      const x = order.rank(name, conditionOf(a.job, name))
+      const y = order.rank(name, conditionOf(b.job, name))
+      if (x !== y) return x === null ? 1 : y === null ? -1 : x - y
+    }
+    return (a.job.createdAt ?? 0) - (b.job.createdAt ?? 0)
+  }
   const x = sortValue(a, key)
   const y = sortValue(b, key)
   if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
@@ -424,14 +465,15 @@ function ConditionUsed({ job, name }) {
   return used ? <div><InputChips inputs={{ [name]: used }} title="上一次执行用的" bare /></div> : null
 }
 
-function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating }) {
+function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, fill }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
   const set = patch => setFilters(current => ({ ...current, ...patch }))
 
   const rows = jobs.map(job => ({ job, latest: latestGoals(job.runs), last: job.runs[0] ?? null }))
-  const conditionNames = uniq(jobs.flatMap(job => job.conditions.map(item => item.name)))
+  const order = tableOrder(jobs)
+  const conditionNames = order.names
   const needle = filters.query.trim().toLowerCase()
   const visible = rows.filter(({ job, latest }) => {
     if (needle && ![job.old?.name ?? '', ...job.conditions.flatMap(item => [item.name, item.value]), ...job.goals.map(goal => goal.name)].some(value => String(value).toLowerCase().includes(needle))) return false
@@ -439,7 +481,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
       if (values.length && !values.includes(conditionOf(job, name))) return false
     }
     return goalMatch(filters.goal, job, latest)
-  }).sort((a, b) => compareRows(a, b, filters.sort))
+  }).sort((a, b) => compareRows(a, b, filters.sort, order))
   // A job is its conditions: their columns come first, the first one holding the pick and the way to the job.
   const conditionCols = conditionNames.filter(name => visible.some(({ job }) => conditionOf(job, name) !== undefined))
   const [firstCol, ...restCols] = conditionCols
@@ -474,7 +516,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
           <PickFilter
             key={name}
             label={name}
-            values={uniq(jobs.map(job => conditionOf(job, name)).filter(value => value !== undefined)).sort()}
+            values={order.values(name)}
             picked={filters.conditions[name] ?? []}
             onChange={value => set({ conditions: { ...filters.conditions, [name]: value } })}
           />
@@ -483,7 +525,18 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
           {GOAL_FILTERS.map(([value, label]) => <option key={value} value={value}>{value === 'all' ? '目标：全部' : label}</option>)}
         </select>
         {filtered ? <button type="button" className="nw-link" onClick={() => set({ query: '', conditions: {}, goal: 'all' })}>清除筛选</button> : null}
+        {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title="按条件一列一列排：同一个服务的作业挨在一起，每列用得多的值在前" onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
         <span className="nw-dim nw-push">显示 {visible.length}/{jobs.length} 个作业</span>
+        <button
+          type="button"
+          className="nw-btn"
+          disabled={!gaps || fill.pending}
+          title={gaps ? `按特性的取值排列组合，还有 ${gaps} 个组合没有作业：新开一个会话，让 Router 按知识库判断哪些该补、哪些不要，一次列给你确认` : '特性的取值排列组合都有作业了，或是团队不要的组合'}
+          onClick={fill.run}
+        >
+          {fill.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
+          补充作业{gaps ? `（${gaps}）` : ''}
+        </button>
         <button
           type="button"
           className="nw-btn nw-btn-primary"
@@ -579,6 +632,27 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
         </button>
       ) : null}
     </>
+  )
+}
+
+/** The combinations the team doesn't want as jobs, under the table, each taken back with a click. */
+function DeclinedList({ declined, undo }) {
+  if (!declined.length) return null
+  return (
+    <details className="nw-declined">
+      <summary>不要的组合 {declined.length}<span className="nw-dim"> · 补充作业时不再建议，也建不成作业</span></summary>
+      <ul className="nw-ov-list">
+        {declined.map(item => (
+          <li key={item.id}>
+            <span className="nw-ov-grow">
+              <strong>{item.conditions.map(condition => `${condition.name} = ${condition.value}`).join('，')}</strong>
+              <span className="nw-dim"> · {item.reason}</span>
+            </span>
+            <button type="button" className="nw-btn nw-btn-sm" disabled={undo.pending === item.id} onClick={() => undo.run(item.id)} title="撤销：这个组合又会在补充作业时列出来">撤销</button>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -1068,6 +1142,38 @@ export function NightshiftOverview(props) {
     }
   }
   const [jobError, setJobError] = React.useState(null)
+  // 补充作业: a new Router Session goes through the combinations without a job; the page opens it.
+  const [filling, setFilling] = React.useState(false)
+  const fill = {
+    pending: filling,
+    run: async () => {
+      setFilling(true)
+      setJobError(null)
+      try {
+        const { sessionId } = await request('/fill-jobs', { method: 'POST', body: {} })
+        openSession?.(sessionId)
+      } catch (cause) {
+        setJobError(`补充作业失败：${cause.message}`)
+      } finally {
+        setFilling(false)
+      }
+    },
+  }
+  const [undoing, setUndoing] = React.useState(null)
+  const undo = {
+    pending: undoing,
+    run: async id => {
+      setUndoing(id)
+      setJobError(null)
+      try {
+        await request('/declined', { method: 'POST', body: { id } })
+      } catch (cause) {
+        setJobError(`撤销失败：${cause.message}`)
+      } finally {
+        setUndoing(null)
+      }
+    },
+  }
   const [restoring, setRestoring] = React.useState(null)
   const restore = {
     pending: restoring,
@@ -1116,7 +1222,7 @@ export function NightshiftOverview(props) {
   } else if (jobs.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} />
+    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} fill={fill} />
   }
 
   return (
@@ -1165,6 +1271,7 @@ export function NightshiftOverview(props) {
         {!place.jobId && !place.runId ? <WikiSync /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} onError={setJobError} /> : null}
         {main}
+        {data && !place.jobId && !place.runId ? <DeclinedList declined={data.declined ?? []} undo={undo} /> : null}
       </div>
       )}
       </div>

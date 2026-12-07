@@ -28,7 +28,7 @@ import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx
  * change, but whether that is a regression is the Router's call. Its actions
  * are 重新执行, which hands one job to a new Router Session (with what the
  * user filled in for the inputs it asks and what it tests), 创建夜航, which
- * makes the picked jobs a night on the 夜航 section, and deleting or
+ * adds the picked jobs to the night on the 夜航 section, and deleting or
  * restoring a job (its history stays).
  */
 
@@ -417,7 +417,7 @@ function PickFilter({ label, values, picked, onChange }) {
  * condition and every goal the shown jobs have, so jobs that share a goal
  * name line up for comparison. Filters narrow the rows and the columns follow:
  * a column no shown job has disappears. Headers sort; rows can be picked and
- * made a night of their own (创建夜航).
+ * added to the night (创建夜航).
  */
 function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating }) {
   const [filters, setFilters] = useFilters()
@@ -485,7 +485,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
           type="button"
           className="nw-btn nw-btn-primary"
           disabled={pickedJobs.length === 0 || creating}
-          title={pickedJobs.length ? '把选中的作业建成一次夜航：到「夜航」里的草稿上选测哪些、机器和时间，再交给 Router 出计划；已经有一次没结束的夜航时，加到它上面' : '先勾选要跑的作业'}
+          title={pickedJobs.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里选测哪些、机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
           onClick={() => onCreateNight(pickedJobs, () => setPicked([]))}
         >
           {creating ? <span className="nw-spin" aria-hidden="true" /> : null}
@@ -1033,13 +1033,13 @@ export function NightshiftOverview(props) {
   const runBy = run => (ranHere(run.origin, data?.me) ? sessionLabel(run.sessionId) : `${run.origin.user}（${run.origin.host}）`)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
   const rerun = useRerun(openSession)
-  // 创建夜航: the picked jobs to the one night under way (the draft, or a night not started), else a new draft; then the 夜航 section.
+  // 创建夜航: the picked jobs go to the night (the one under way, else the next); then the 夜航 section.
   const [creating, setCreating] = React.useState(false)
   const createNight = async (picked, done) => {
     setCreating(true)
     setJobError(null)
     try {
-      await request('/nightly', { method: 'POST', body: { action: 'draft-new', jobs: picked.map(item => item.id) } })
+      await request('/nightly', { method: 'POST', body: { action: 'add', jobs: picked.map(item => item.id) } })
       done()
       setSection('nightly')
     } catch (cause) {

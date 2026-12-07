@@ -36,6 +36,10 @@ const machineTokens = value => String(value ?? '').split(/[\s+,，、;；/]+/).m
 const minutesText = value => (value >= 60 ? `${Math.floor(value / 60)} 小时${value % 60 ? ` ${Math.round(value % 60)} 分` : ''}` : `${Math.max(1, Math.round(value))} 分钟`)
 const until = (at, now) => minutesText(Math.max(0, (at - now) / 60_000))
 const conditionsLine = conditions => (conditions ?? []).map(item => item.value).join(' · ')
+/** A job's conditions beside its name, only when the name isn't them already (a record from before jobs were their conditions). */
+const besideName = job => (job.conditions?.length && job.name !== conditionsLine(job.conditions) ? conditionsLine(job.conditions) : '')
+/** A job in words: its name, and its conditions when they say more. */
+const jobText = job => (besideName(job) ? `${job.name}（${besideName(job)}）` : job.name)
 
 /** The page's data, polled: briskly while the Router works or the night runs, slowly otherwise. */
 function useNightly() {
@@ -366,7 +370,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
             <div className="nw-night-main">
               <div className="nw-night-line">
                 <strong>{task.job?.name ?? task.title}</strong>
-                {task.job ? <span className="nw-dim">{conditionsLine(task.job.conditions)}</span> : null}
+                {task.job && besideName(task.job) ? <span className="nw-dim">{besideName(task.job)}</span> : null}
                 {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm">{name}</span>)}</span> : null}
                 {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
                 {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
@@ -449,7 +453,7 @@ function NotRunList({ night, addable, adjust }) {
 function AddJob({ jobs, night, adjust }) {
   const running = new Set([...night.plan.tasks.map(task => task.job?.id), ...onTheWay(night).add.map(job => job.id)])
   const left = new Set(notRunEntries(night).map(entry => entry.job.id))
-  const label = job => `${job.name}${job.conditions.length ? `（${conditionsLine(job.conditions)}）` : ''}`
+  const label = jobText
   const skipped = jobs.filter(job => left.has(job.id) && !running.has(job.id))
   const others = jobs.filter(job => !left.has(job.id) && !running.has(job.id))
   const none = skipped.length + others.length === 0
@@ -465,10 +469,7 @@ function AddJob({ jobs, night, adjust }) {
 /** The changes noted on the page, in one line: 去掉 A；加上 B；机器去掉 194. Jobs carry their conditions, since names repeat. */
 function adjustText(night, jobs = []) {
   const { drop, add, scope, machines } = night.adjust
-  const named = job => {
-    const conditions = jobs.find(item => item.id === job.id)?.conditions ?? []
-    return conditions.length ? `${job.name}（${conditionsLine(conditions)}）` : job.name
-  }
+  const named = job => jobText({ ...job, conditions: jobs.find(item => item.id === job.id)?.conditions ?? [] })
   const parts = []
   if (drop.length) parts.push(`去掉 ${drop.map(named).join('、')}`)
   if (add.length) parts.push(`加上 ${add.map(named).join('、')}${scope.some(item => add.some(job => job.id === item.id)) ? `（${scope.filter(item => add.some(job => job.id === item.id)).map(item => `${item.name}只测 ${scopeText(item.scope)}`).join('；')}）` : ''}`)
@@ -642,8 +643,10 @@ function NextNight({ data, act, busy, now, servers }) {
   const feature = data.shared.machineFeature
   const working = Boolean(busy) || data.preparing
   const others = data.jobs.filter(job => !pending.jobs.some(item => item.id === job.id))
-  const listed = data.isRunner ? data.shared.jobs.length : 0
-  const always = data.isRunner ? data.shared.jobs.filter(item => item.mode === 'always').length : 0
+  // The list's jobs still there: a deleted or merged one drops out of the night.
+  const live = data.isRunner ? data.shared.jobs.filter(item => data.jobs.some(job => job.id === item.id)) : []
+  const listed = live.length
+  const always = live.filter(item => item.mode === 'always').length
   const empty = listed + jobs.length === 0
   return (
     <section className="nw-card nw-night nw-night-current">
@@ -676,7 +679,7 @@ function NextNight({ data, act, busy, now, servers }) {
         <span className="nw-night-section-title">加的作业 <span className="nw-dim">{jobs.length}</span></span>
         <select className="nw-input nw-night-addjob" value="" disabled={working || others.length === 0} aria-label="加一个作业" onChange={event => { if (event.target.value) setJobs([...jobs, { id: event.target.value, inputs: null, scope: null }]) }}>
           <option value="">{others.length ? '+ 加作业…' : '所有作业都加上了'}</option>
-          {others.map(job => <option key={job.id} value={job.id}>{job.name}{job.conditions.length ? `（${conditionsLine(job.conditions)}）` : ''}</option>)}
+          {others.map(job => <option key={job.id} value={job.id}>{jobText(job)}</option>)}
         </select>
       </div>
       {jobs.length === 0 ? <p className="nw-hint">{listed ? '没加作业：只跑名单上受影响的。' : '还没有作业：'}用右边的「+ 加作业」加，或者在作业表勾选后点「创建夜航」。</p> : (
@@ -689,7 +692,7 @@ function NextNight({ data, act, busy, now, servers }) {
                 <div className="nw-night-main">
                   <div className="nw-night-line">
                     <strong>{job.name}</strong>
-                    <span className="nw-dim">{conditionsLine(job.conditions)}</span>
+                    {besideName(job) ? <span className="nw-dim">{besideName(job)}</span> : null}
                     {job.inputs?.some(item => item.name === feature) ? <span className="nw-dim">· {feature}由 Router 从上面的机器里分</span> : null}
                   </div>
                   {asked.length ? (
@@ -787,7 +790,7 @@ function Settings({ data, act, busy, servers, onClose }) {
   })
   const setInput = (job, name, value) => set({ jobs: form.jobs.map(item => (item.id === job.id ? { ...item, inputs: { ...item.inputs, [name]: value } } : item)) })
   const needle = query.trim().toLowerCase()
-  const shown = data.jobs.filter(job => !needle || [job.name, job.service, ...job.conditions.map(item => item.value)].some(value => String(value).toLowerCase().includes(needle)))
+  const shown = data.jobs.filter(job => !needle || [job.name, ...job.conditions.map(item => item.value)].some(value => String(value).toLowerCase().includes(needle)))
   const inputFeatures = data.features.filter(feature => feature.input)
   const save = async event => {
     event.preventDefault()
@@ -849,7 +852,7 @@ function Settings({ data, act, busy, servers, onClose }) {
                 <li key={job.id} className={item ? 'nw-on' : ''}>
                   <div className="nw-set-job">
                     <strong>{job.name}</strong>
-                    <span className="nw-dim">{conditionsLine(job.conditions)}</span>
+                    {besideName(job) ? <span className="nw-dim">{besideName(job)}</span> : null}
                     <span className="nw-seg nw-push" role="radiogroup" aria-label={`「${job.name}」夜航`}>
                       {MODE_OPTIONS.map(([mode, label]) => (
                         <button key={mode} type="button" role="radio" aria-checked={(item?.mode ?? '') === mode} className={(item?.mode ?? '') === mode ? 'nw-on' : ''} onClick={() => setMode(job, mode)}>{label}</button>

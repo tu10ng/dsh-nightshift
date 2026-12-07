@@ -280,8 +280,9 @@ function JobLine({ job, inputs = {}, results = {}, scope = null }) {
     <>
       <div className="nw-goalline">
         <span className="nw-prompt-label">作业：</span>
-        <strong title={job.service ? `${job.service} · 定义 v${job.version}` : `定义 v${job.version}`}>{job.name}</strong>
-        {(job.conditions ?? []).map(item => <span key={item.name} className="nw-cond"><span className="nw-dim">{item.name}</span> {item.value}</span>)}
+        {/* A job is called by its conditions; a record from before has a name of its own. */}
+        {job.name !== (job.conditions ?? []).map(item => item.value).join(' · ') ? <strong title={`定义 v${job.version}`}>{job.name}</strong> : null}
+        {(job.conditions ?? []).map(item => <span key={item.name} className="nw-cond" title={`定义 v${job.version}`}><span className="nw-dim">{item.name}</span> {item.value}</span>)}
         {goals.filter(goal => inScope(scope, goal.name)).map(goal => {
           const result = results?.[goal.name]
           const rows = scope && isTableGoal(goal) ? scopeEntry(scope, goal.name).rows : null

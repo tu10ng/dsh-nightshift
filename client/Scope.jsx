@@ -1,85 +1,114 @@
 import React from 'react'
 
-import { inScope, listedRows, scopeEntry, scopedGoals, toggleGoal, toggleRow } from '../lib/scope.js'
-import { isTableGoal } from '../lib/table-goal.js'
+import { inScope, listedRows, pickGoal, scopeEntry, scopedGoals, toggleRow } from '../lib/scope.js'
+import { isTableGoal, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
 
 /**
  * What one execution of a job tests (`lib/scope.js`): every goal by default,
- * or some of them, and of a table goal some of its rows. Shown as a line of
- * chips, picked with a checkbox per goal and a toggle per listed row.
+ * or some of them, and of a table goal some of its rows. Picked the way the
+ * job table lays goals out: a column per goal with a checkbox under it.
  */
 
 /** Whether a job has anything to pick for one execution: more than one goal, or a table goal's rows. */
 export const pickable = job => (job.goals?.length ?? 0) > 1 || (job.goals ?? []).some(goal => isTableGoal(goal) && listedRows(goal).length > 1)
 
-/** A table goal's rows in scope, as 2/12 or 全部 12 行. */
-function rowsLabel(goal, scope) {
-  const listed = listedRows(goal)
-  const rows = scopeEntry(scope, goal.name)?.rows
-  if (rows) return listed.length ? `${rows.length}/${listed.length} 行` : `${rows.length} 行`
-  return listed.length ? `全部 ${listed.length} 行` : '全部行'
+/** A checkbox; `some` shows it half on (a table with only some rows picked). */
+function Check({ checked, some = false, disabled, label, onChange }) {
+  return <input type="checkbox" checked={checked} disabled={disabled} aria-label={label} ref={element => { if (element) element.indeterminate = some }} onChange={onChange} />
 }
 
-/** The scope in a line: 测 a · 性能 2/12 行 · 另 1 个目标不测, or 测全部 N 个目标. */
-export function ScopeLine({ goals = [], scope, className = '' }) {
-  if (goals.length === 0) return null
-  if (!scope) return <span className={`nw-scope-line nw-dim ${className}`}>测全部 {goals.length} 个目标</span>
-  const picked = scopedGoals(goals, scope)
-  const outside = goals.filter(goal => !inScope(scope, goal.name))
+/** Whether a row's key value in column `index` repeats the row above's, along with every column before it (as the job table leaves it out). */
+const repeats = (lines, at, keys, index) => at > 0 && keys.slice(0, index + 1).every(column => lines[at].key[column.name] === lines[at - 1].key[column.name])
+
+/**
+ * A table goal's listed rows by their key columns, a checkbox on each; the one
+ * in the head picks every row, or takes the table out.
+ */
+function RowPicks({ goals, goal, value, onChange, off, lastGoal }) {
+  const keys = tableKeys(goal)
+  const lines = tableCases(goal).map(key => ({ id: rowId(goal, key), key }))
+  const entry = scopeEntry(value, goal.name)
+  const whole = Boolean(entry) && entry.rows === null
+  const toggle = id => onChange(toggleRow(goals, value, goal.name, id))
+  // The last row of the only goal picked can't go.
+  const last = lastGoal && (entry?.rows?.length ?? lines.length) === 1
   return (
-    <span className={`nw-scope-line ${className}`}>
-      <span className="nw-dim">只测</span>
-      {picked.map(goal => {
-        const rows = scopeEntry(scope, goal.name).rows
-        return (
-          <span key={goal.name} className="nw-scope-chip" title={rows ? `${goal.name}：${rows.join('、')}` : goal.name}>
-            {goal.name}{isTableGoal(goal) ? <span className="nw-dim"> {rowsLabel(goal, scope)}</span> : null}
-          </span>
-        )
-      })}
-      {outside.length ? <span className="nw-dim" title={outside.map(goal => goal.name).join('、')}>另 {outside.length} 个目标这次不测</span> : null}
-    </span>
+    <div className="nw-sg-rows">
+      <table className="nw-tg nw-sg-tg">
+        <thead>
+          <tr>
+            {keys.map((column, index) => (
+              <th key={column.name} className="nw-tg-key">
+                {index === 0 ? <Check checked={whole} some={Boolean(entry) && !whole} disabled={off || (whole && lastGoal)} label={whole ? `${goal.name}：这次不测` : `${goal.name}：每行都测`} onChange={() => onChange(pickGoal(goals, value, goal.name, !whole))} /> : null}
+                {column.name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line, at) => {
+            const on = inScope(value, goal.name, line.id)
+            const locked = off || (on && last)
+            return (
+              <tr key={line.id} className={`${on ? '' : 'nw-sg-off'}${locked ? '' : ' nw-sg-click'}`} title={on ? `测 ${line.id}` : `不测 ${line.id}`} onClick={event => { if (!locked && event.target.tagName !== 'INPUT') toggle(line.id) }}>
+                {keys.map((column, index) => (
+                  <td key={column.name} className="nw-tg-key">
+                    {index === 0 ? <Check checked={on} disabled={locked} label={`${goal.name}的 ${line.id}`} onChange={() => toggle(line.id)} /> : null}
+                    {repeats(lines, at, keys, index) && index < keys.length - 1 ? '' : line.key[column.name]}
+                  </td>
+                ))}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
 /**
- * Pick what to test: a checkbox per goal, and under a table goal its listed
- * rows to toggle one by one. At least one goal stays picked. `value` null is everything.
+ * Pick what to test: the job's goals as columns, as on the job table; a goal's
+ * checkbox under its name, a table goal's rows listed by their key columns,
+ * each with its own. At least one goal stays picked. `value` null is
+ * everything; without `onChange` it only shows what is tested. A click shows
+ * at once and holds while `disabled` (the page saving it); then `value` again.
  */
-export function ScopePicker({ goals = [], value, onChange, disabled = false }) {
+export function ScopeGrid({ goals = [], value: saved, onChange: save = null, disabled = false }) {
+  const [value, setValue] = React.useState(saved)
+  const settled = JSON.stringify(saved ?? null)
+  React.useEffect(() => { if (!disabled) setValue(saved) }, [settled, disabled])
+  const onChange = save && (next => { setValue(next); save(next) })
+  const off = disabled || !onChange
   const picked = scopedGoals(goals, value)
   return (
-    <div className="nw-scope">
-      <div className="nw-scope-head">
-        <span className="nw-dim">勾选这次要测的目标；表格目标可以只测其中几行</span>
-        <button type="button" className="nw-link" disabled={disabled || !value} onClick={() => onChange(null)}>全部都测</button>
+    <div className="nw-sg">
+      <div className="nw-sg-wrap">
+        <table className="nw-sg-table">
+          <thead>
+            <tr>
+              {goals.map(goal => <th key={goal.name} className={inScope(value, goal.name) ? '' : 'nw-sg-off'} title={goal.note ? `${goal.name}：${goal.note}` : goal.name}>{goal.name}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              {goals.map(goal => {
+                const on = inScope(value, goal.name)
+                const lastGoal = picked.length === 1 && picked[0].name === goal.name
+                if (isTableGoal(goal) && listedRows(goal).length) {
+                  return <td key={goal.name} className="nw-sg-rowcell"><RowPicks goals={goals} goal={goal} value={value} onChange={onChange} off={off} lastGoal={lastGoal} /></td>
+                }
+                return (
+                  <td key={goal.name} className={on ? '' : 'nw-sg-off'}>
+                    <Check checked={on} disabled={off || (on && lastGoal)} label={on ? `${goal.name}：这次不测` : `${goal.name}：这次测`} onChange={() => onChange(pickGoal(goals, value, goal.name, !on))} />
+                    {isTableGoal(goal) ? <span className="nw-dim"> 行由 Router 定</span> : null}
+                  </td>
+                )
+              })}
+            </tr>
+          </tbody>
+        </table>
       </div>
-      {goals.map(goal => {
-        const on = inScope(value, goal.name)
-        const listed = isTableGoal(goal) ? listedRows(goal) : []
-        return (
-          <div key={goal.name} className={`nw-scope-goal${on ? '' : ' nw-scope-off'}`}>
-            <label className="nw-scope-check">
-              <input type="checkbox" checked={on} disabled={disabled || (on && picked.length === 1)} onChange={() => onChange(toggleGoal(goals, value, goal.name))} />
-              <strong>{goal.name}</strong>
-              {isTableGoal(goal) ? <span className="nw-dim">表格 · {on ? rowsLabel(goal, value) : `${listed.length || '不定'} 行`}</span> : null}
-              {goal.note ? <span className="nw-dim nw-scope-note" title={goal.note}>{goal.note}</span> : null}
-            </label>
-            {listed.length ? (
-              <div className="nw-scope-rows" role="group" aria-label={`${goal.name}的行`}>
-                {listed.map(id => {
-                  const row = on && inScope(value, goal.name, id)
-                  return (
-                    <button key={id} type="button" className={`nw-scope-row${row ? ' nw-scope-row-on' : ''}`} aria-pressed={row} disabled={disabled} title={row ? '这次测这一行；点一下不测' : '点一下这次测这一行'} onClick={() => onChange(toggleRow(goals, value, goal.name, id))}>
-                      {id}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : null}
-          </div>
-        )
-      })}
+      {value && !off ? <button type="button" className="nw-link" onClick={() => onChange(null)}>全部都测</button> : null}
     </div>
   )
 }

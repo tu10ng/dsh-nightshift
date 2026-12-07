@@ -7,7 +7,7 @@ import { request } from './api.js'
 import { RunView } from './Current.jsx'
 import { KnowledgeBase, WikiSync } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
-import { ScopeLine, ScopePicker, pickable } from './Scope.jsx'
+import { ScopeGrid, pickable } from './Scope.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -311,10 +311,10 @@ function RerunForm({ rerun }) {
               </label>
             ))}
             {pickable(job) ? (
-              <details className="nw-rerun-scope" open={Boolean(scopes[job.id])}>
-                <summary>这次测哪些：<ScopeLine goals={job.goals} scope={scopes[job.id] ?? null} /></summary>
-                <ScopePicker goals={job.goals} value={scopes[job.id] ?? null} onChange={scope => setScopes(current => ({ ...current, [job.id]: scope }))} />
-              </details>
+              <div className="nw-rerun-scope">
+                <span><strong>这次测哪些</strong> <span className="nw-dim">· 默认全部</span></span>
+                <ScopeGrid goals={job.goals} value={scopes[job.id] ?? null} onChange={scope => setScopes(current => ({ ...current, [job.id]: scope }))} />
+              </div>
             ) : null}
           </fieldset>
         ))}
@@ -485,7 +485,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
           type="button"
           className="nw-btn nw-btn-primary"
           disabled={pickedJobs.length === 0 || creating}
-          title={pickedJobs.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里选测哪些、机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
+          title={pickedJobs.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里勾选测哪些、选机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
           onClick={() => onCreateNight(pickedJobs, () => setPicked([]))}
         >
           {creating ? <span className="nw-spin" aria-hidden="true" /> : null}

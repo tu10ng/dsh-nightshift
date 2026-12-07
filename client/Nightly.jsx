@@ -3,7 +3,7 @@ import React from 'react'
 import { sameScope, scopeText } from '../lib/scope.js'
 import { request } from './api.js'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
-import { ScopeLine, ScopePicker, pickable } from './Scope.jsx'
+import { ScopeGrid, pickable } from './Scope.jsx'
 import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
 
 /**
@@ -320,36 +320,24 @@ function onTheWay(night) {
 }
 
 /**
- * What a job tests tonight, and, before the start, 选测哪些 to change it:
- * the picker opens below the row, and 记下 only notes the change, as 不跑 does.
+ * What a job tests tonight, a checkbox under each goal as on the job table;
+ * before the start each click notes the change at once, as 不跑 does (撤回
+ * takes it back). Once it can't change, shown only when it tests part of the job.
  */
 function ScopeRow({ goals, scope, before, change, editable, adjust, jobId }) {
-  const [draft, setDraft] = React.useState(undefined)
-  if (!goals?.length) return null
-  const open = draft !== undefined
+  const open = editable && !change?.sent
+  if (!goals?.length || !pickable({ goals }) || (!open && !scope && !change)) return null
   return (
-    <>
-      <div className="nw-night-scope">
-        <ScopeLine goals={goals} scope={scope} />
-        {change ? <Badge tone="brand">{change.sent ? '改了测哪些 · 已交给 Router' : '改了测哪些'}</Badge> : null}
-        {change ? <span className="nw-dim nw-night-was" title={scopeText(before)}>原来：{scopeText(before)}</span> : null}
-        {editable && !change?.sent && !open ? (
-          <button type="button" className="nw-link" disabled={adjust.busy} onClick={() => setDraft(scope)}>选测哪些</button>
-        ) : null}
-        {editable && change && !change.sent && !open ? (
-          <button type="button" className="nw-link" disabled={adjust.busy} onClick={() => adjust.scope(jobId, before)}>撤回</button>
-        ) : null}
-      </div>
-      {open ? (
-        <div className="nw-night-scopepick">
-          <ScopePicker goals={goals} value={draft} onChange={setDraft} disabled={adjust.busy} />
-          <div className="nw-row">
-            <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={adjust.busy || sameScope(draft, scope)} title="记下：今晚这样测（交给 Router 前都可以撤回）" onClick={async () => { await adjust.scope(jobId, draft); setDraft(undefined) }}>记下</button>
-            <button type="button" className="nw-btn nw-btn-sm" onClick={() => setDraft(undefined)}>取消</button>
-          </div>
+    <div className="nw-night-scope">
+      {change ? (
+        <div className="nw-night-scopenote">
+          <Badge tone="brand">{change.sent ? '改了测哪些 · 已交给 Router' : '改了测哪些'}</Badge>
+          <span className="nw-dim nw-night-was" title={scopeText(before)}>原来：{scopeText(before)}</span>
+          {open ? <button type="button" className="nw-link" disabled={adjust.busy} onClick={() => adjust.scope(jobId, before)}>撤回</button> : null}
         </div>
       ) : null}
-    </>
+      <ScopeGrid goals={goals} value={scope} onChange={open ? next => adjust.scope(jobId, next) : null} disabled={adjust.busy} />
+    </div>
   )
 }
 
@@ -639,7 +627,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
 /**
  * The next night, not made yet, edited in place: the machines, when it runs,
  * and the jobs the user added, each with its other inputs and what it tests
- * (选测哪些 opens the picker under it); on the runner the list joins them
+ * (a checkbox under each goal); on the runner the list joins them
  * when it is made. Every change is saved at once; 现在生成 makes it.
  */
 function NextNight({ data, act, busy, now, servers }) {
@@ -648,8 +636,6 @@ function NextNight({ data, act, busy, now, servers }) {
   const jobs = pending.jobs.map(item => ({ ...item, job: data.jobs.find(job => job.id === item.id) })).filter(item => item.job)
   const setJobs = next => save({ jobs: next.map(({ id, inputs, scope }) => ({ id, inputs, scope })) })
   const setJob = (id, patch) => setJobs(jobs.map(item => (item.id === id ? { ...item, ...patch } : item)))
-  // The job whose scope is being picked, and the pick so far; saved on 完成.
-  const [picking, setPicking] = React.useState(null)
   const [time, setTime] = React.useState(pending.startAt || data.shared.startAt || '22:00')
   React.useEffect(() => { if (pending.startAt) setTime(pending.startAt) }, [pending.startAt])
   const timed = Boolean(pending.startAt)
@@ -719,19 +705,9 @@ function NextNight({ data, act, busy, now, servers }) {
                       ))}
                     </div>
                   ) : null}
-                  {job.goals?.length ? (
+                  {pickable(job) ? (
                     <div className="nw-night-scope">
-                      <ScopeLine goals={job.goals} scope={scope} />
-                      {pickable(job) && picking?.id !== id ? <button type="button" className="nw-link" disabled={working} onClick={() => setPicking({ id, scope })}>选测哪些</button> : null}
-                    </div>
-                  ) : null}
-                  {picking?.id === id ? (
-                    <div className="nw-night-scopepick">
-                      <ScopePicker goals={job.goals} value={picking.scope} disabled={working} onChange={next => setPicking({ id, scope: next })} />
-                      <div className="nw-row">
-                        <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={working} onClick={async () => { await setJob(id, { scope: picking.scope }); setPicking(null) }}>完成</button>
-                        <button type="button" className="nw-btn nw-btn-sm" onClick={() => setPicking(null)}>取消</button>
-                      </div>
+                      <ScopeGrid goals={job.goals} value={scope} disabled={working} onChange={next => setJob(id, { scope: next })} />
                     </div>
                   ) : null}
                 </div>

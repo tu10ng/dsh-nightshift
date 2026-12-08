@@ -337,9 +337,9 @@ const FILTERS_KEY = 'dsh-nightshift.jobTable'
 /** Sorted the table's own way: by the conditions, column by column (`tableOrder`). */
 const DEFAULT_SORT = { key: 'default', dir: 1 }
 const SORT_VERSION = 2
-const NO_FILTERS = { query: '', conditions: {}, goal: 'all', sort: DEFAULT_SORT, sortVersion: SORT_VERSION, folded: [] }
+const NO_FILTERS = { query: '', conditions: {}, goal: 'all', sort: DEFAULT_SORT, sortVersion: SORT_VERSION, folded: [], foldedGroups: [] }
 
-/** The table's filters and sort, kept in this browser across visits; a sort kept from before the default order starts from it. */
+/** The table's filters, sort and folds, kept in this browser across visits; a sort kept from before the default order starts from it. */
 function useFilters() {
   const [filters, setFilters] = React.useState(() => {
     try {
@@ -367,9 +367,10 @@ const conditionOf = (job, name) => job.conditions.find(item => item.name === nam
  * The job table's own order: the condition names as the oldest jobs write
  * them (服务, 机器, 分支), the columns; each name's values by name, numbers by
  * size (2 before 10), so alike values sit together. Rows sort by the columns
- * left to right, but a feature marked 相邻对比 (形态) last, so jobs differing
- * only in it sit together. A job without a condition comes before those with
- * one (no 特性a, then 特性a).
+ * left to right, but the features marked 组内对比 (形态, 通信方式) last. Jobs
+ * alike in every other condition are one group (`groupOf`, a missing
+ * condition counting as a value), so a group sits together. A job without a
+ * condition comes before those with one (no 特性a, then 特性a).
  */
 function tableOrder(jobs, features) {
   const names = []
@@ -385,11 +386,14 @@ function tableOrder(jobs, features) {
   }
   const byName = (a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })
   const ranks = new Map([...values].map(([name, set]) => [name, new Map([...set].sort(byName).map((value, index) => [value, index]))]))
-  const adjacent = new Set(features.filter(feature => feature.adjacent).map(feature => feature.name))
+  const inGroup = new Set(features.filter(feature => feature.inGroup).map(feature => feature.name))
+  const fixed = names.filter(name => !inGroup.has(name))
   return {
     names,
-    sortNames: [...names.filter(name => !adjacent.has(name)), ...names.filter(name => adjacent.has(name))],
-    adjacent: names.filter(name => adjacent.has(name)),
+    sortNames: [...fixed, ...names.filter(name => inGroup.has(name))],
+    inGroup: names.filter(name => inGroup.has(name)),
+    /** A job's group: its other conditions, as a key and in words; none while no feature is marked. */
+    groupOf: job => (inGroup.size ? { key: JSON.stringify(fixed.map(name => conditionOf(job, name) ?? null)), label: fixed.map(name => conditionOf(job, name)).filter(Boolean).join(' · ') } : null),
     rank: (name, value) => ranks.get(name)?.get(value) ?? null,
     values: name => [...(ranks.get(name)?.keys() ?? [])],
   }
@@ -439,6 +443,21 @@ function compareRows(a, b, { key, dir }, order) {
   return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'zh-CN', { numeric: true })) * dir
 }
 
+/**
+ * The sorted rows in their groups, in order: a group where its first row
+ * sorts, its rows in the sort's order. Without groups each row is its own.
+ */
+function groupRows(rows, order) {
+  const groups = new Map()
+  for (const row of rows) {
+    const group = order.groupOf(row.job)
+    const key = group?.key ?? `job:${row.job.id}`
+    if (!groups.has(key)) groups.set(key, { key, label: group?.label ?? '', rows: [] })
+    groups.get(key).rows.push(row)
+  }
+  return [...groups.values()]
+}
+
 /** A multi-pick filter over one column's values; nothing picked means all. */
 function PickFilter({ label, values, picked, onChange }) {
   if (values.length === 0) return null
@@ -461,7 +480,8 @@ function PickFilter({ label, values, picked, onChange }) {
  * condition and every goal the shown jobs have, so jobs that share a goal
  * name line up for comparison. Filters narrow the rows and the columns follow:
  * a column no shown job has disappears. Headers sort; rows can be picked and
- * added to the night (创建夜航).
+ * added to the night (创建夜航). Jobs differing only in features marked 组内对比
+ * are a group with a bracket on the left, folded to its first row with a click.
  */
 function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, fill }) {
   const [filters, setFilters] = useFilters()
@@ -480,6 +500,19 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
     }
     return goalMatch(filters.goal, job, latest)
   }).sort((a, b) => compareRows(a, b, filters.sort, order))
+  // Folded groups show their first row; a fold is kept while some job has that group.
+  const groups = groupRows(visible, order).filter(group => group.rows.length > 1)
+  const foldedGroups = filters.foldedGroups ?? []
+  const isGroupFolded = group => foldedGroups.includes(group.key)
+  const liveKeys = new Set(jobs.map(job => order.groupOf(job)?.key).filter(Boolean))
+  const setFolds = keys => set({ foldedGroups: uniq(keys).filter(key => liveKeys.has(key)) })
+  const toggleGroup = group => setFolds(isGroupFolded(group) ? foldedGroups.filter(key => key !== group.key) : [...foldedGroups, group.key])
+  const allFolded = groups.length > 0 && groups.every(isGroupFolded)
+  const shown = groupRows(visible, order).flatMap(group => {
+    const many = group.rows.length > 1 ? group : null
+    const rows = many && isGroupFolded(many) ? group.rows.slice(0, 1) : group.rows
+    return rows.map((row, at) => ({ ...row, group: many, at }))
+  })
   // A job is its conditions: their columns come first, the first one holding the pick and the way to the job.
   const conditionCols = conditionNames.filter(name => visible.some(({ job }) => conditionOf(job, name) !== undefined))
   const [firstCol, ...restCols] = conditionCols
@@ -488,7 +521,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
   const folded = filters.folded ?? []
   const filtered = needle || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
 
-  const visibleIds = visible.map(({ job }) => job.id)
+  const visibleIds = shown.map(({ job }) => job.id)
   const pickedJobs = jobs.filter(job => picked.includes(job.id))
   const allPicked = visibleIds.length > 0 && visibleIds.every(id => picked.includes(id))
   const togglePick = id => setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]))
@@ -523,7 +556,8 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
           {GOAL_FILTERS.map(([value, label]) => <option key={value} value={value}>{value === 'all' ? '目标：全部' : label}</option>)}
         </select>
         {filtered ? <button type="button" className="nw-link" onClick={() => set({ query: '', conditions: {}, goal: 'all' })}>清除筛选</button> : null}
-        {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title={`按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排${order.adjacent.length ? `；${order.adjacent.join('、')}最后排，只差它的作业挨在一起` : ''}`} onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
+        {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title={`按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排${order.inGroup.length ? `；${order.inGroup.join('、')}最后排` : ''}`} onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
+        {groups.length ? <button type="button" className="nw-link" title={`别的条件都相同、只差${order.inGroup.join('、')}的作业是一组`} onClick={() => setFolds(allFolded ? foldedGroups.filter(key => !groups.some(group => group.key === key)) : [...foldedGroups, ...groups.map(group => group.key)])}>{allFolded ? '全部展开' : '全部折叠'}</button> : null}
         <span className="nw-dim nw-push">显示 {visible.length}/{jobs.length} 个作业</span>
         <button
           type="button"
@@ -548,9 +582,10 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
       </div>
       {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
         <div className="nw-table-wrap">
-          <table className="nw-jt">
+          <table className={`nw-jt${groups.length ? ' nw-jt-grouped' : ''}`}>
             <thead>
               <tr>
+                {groups.length ? <th className="nw-jt-grp" aria-label="分组" /> : null}
                 <th className="nw-jt-name">
                   <span className="nw-jt-name-in">
                     <input type="checkbox" aria-label="全选显示的作业" checked={allPicked} onChange={() => setPicked(current => (allPicked ? current.filter(id => !visibleIds.includes(id)) : uniq([...current, ...visibleIds])))} />
@@ -580,13 +615,15 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
               </tr>
             </thead>
             <tbody>
-              {visible.map(({ job, latest, last }) => (
-                <tr key={job.id} className={picked.includes(job.id) ? 'nw-jt-picked' : ''}>
+              {shown.map(({ job, latest, last, group, at }) => (
+                <tr key={job.id} className={`${picked.includes(job.id) ? 'nw-jt-picked' : ''}${group && at < group.rows.length - 1 && !isGroupFolded(group) ? ' nw-jt-in-group' : ''}`}>
+                  {groups.length ? <GroupCell group={group} at={at} folded={group ? isGroupFolded(group) : false} onToggle={() => toggleGroup(group)} /> : null}
                   <th scope="row" className="nw-jt-name">
                     <div className="nw-jt-name-in">
                       <input type="checkbox" aria-label={`选中「${job.name}」`} checked={picked.includes(job.id)} onChange={() => togglePick(job.id)} />
                       <button type="button" className="nw-link nw-jt-open" onClick={() => onOpenJob(job.id)} title={`${job.name}：查看历史、定义和执行记录`}>{firstCol ? conditionOf(job, firstCol) ?? '—' : job.name}</button>
                       {runningJobs.has(job.id) ? <Badge tone="brand">执行中</Badge> : null}
+                      {group && isGroupFolded(group) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleGroup(group)} title="展开这一组">另 {group.rows.length - 1} 个</button> : null}
                     </div>
                     {job.old ? <div className="nw-dim nw-jt-old" title="迁移到团队目标以前的名称；迁移完就不再显示">原名 {job.old.name}</div> : null}
                   </th>
@@ -628,6 +665,25 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
         </button>
       ) : null}
     </>
+  )
+}
+
+/**
+ * A row's place in its group, left of the name: an open group's first row
+ * holds a bracket spanning the group with ⊟ on it; a folded one ⊞; a job
+ * alone nothing.
+ */
+function GroupCell({ group, at, folded, onToggle }) {
+  if (!group) return <td className="nw-jt-grp" />
+  if (!folded && at > 0) return null
+  const what = `${group.label ? `「${group.label}」` : ''}这一组 ${group.rows.length} 个作业`
+  return (
+    <td className={`nw-jt-grp${folded ? '' : ' nw-jt-grp-open'}`} rowSpan={folded ? 1 : group.rows.length}>
+      {folded ? null : <span className="nw-jt-bracket" aria-hidden="true" />}
+      <button type="button" className="nw-jt-grp-btn" onClick={onToggle} title={folded ? `展开${what}` : `折叠${what}，只显示第一行`} aria-label={folded ? `展开${what}` : `折叠${what}`} aria-expanded={!folded}>
+        <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="0.75" y="0.75" width="10.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d={folded ? 'M3.5 6h5M6 3.5v5' : 'M3.5 6h5'} stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>
+      </button>
+    </td>
   )
 }
 

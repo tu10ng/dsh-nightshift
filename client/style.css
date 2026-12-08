@@ -280,6 +280,16 @@
 .nw-goal-how .nw-md { margin: 4px 0 6px; font-size: 12.5px; }
 .nw-goal-rows { margin-top: 2px; font-size: 12px; }
 .nw-jt-name-in { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* 组内对比 groups: a bracket left of the name spanning the group, ⊟ / ⊞ on it. */
+.nw-jt-grp { position: sticky; left: 0; z-index: 1; width: 28px; min-width: 28px; max-width: 28px; padding: 0 !important; background: var(--nw-bg); }
+.nw-jt thead .nw-jt-grp { background: var(--nw-layer); }
+.nw-jt-grouped .nw-jt-name { left: 28px; }
+.nw-jt-in-group > th, .nw-jt-in-group > td { border-bottom-style: dashed; }
+.nw-jt-bracket { position: absolute; top: 10px; bottom: 10px; left: 13px; width: 7px; border: 1.5px solid var(--nw-dim); border-right: 0; border-radius: 4px 0 0 4px; opacity: .7; }
+.nw-jt-grp-btn { position: absolute; top: 50%; left: 7px; display: inline-flex; padding: 0; border: 0; background: var(--nw-bg); color: var(--nw-dim); cursor: pointer; transform: translateY(-50%); }
+.nw-jt-grp-btn:hover { color: var(--nw-brand); }
+.nw-jt-grp-btn svg { width: 12px; height: 12px; }
+.nw-jt-more { flex: none; font-size: 11.5px; white-space: nowrap; }
 .nw-jt-open { overflow: hidden; font-size: 12.5px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .nw-jt-cond { color: var(--nw-text); white-space: nowrap; }
 .nw-jt-na { background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--nw-line) 60%, transparent) 5px 6px); }

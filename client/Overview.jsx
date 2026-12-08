@@ -185,12 +185,12 @@ const ranWith = (job, runId) => {
 const lastInputs = job => job.runs.find(run => Object.keys(run.inputs ?? {}).length)?.inputs ?? {}
 
 /** What one execution was given for its job's inputs (which machines and so on). */
-function InputChips({ inputs, title = '这次执行的输入', bare = false }) {
+function InputChips({ inputs, title = '这次执行的输入' }) {
   const given = Object.entries(inputs ?? {})
   if (given.length === 0) return null
   return (
     <span className="nw-inputs">
-      {given.map(([name, value]) => <span key={name} className="nw-inputchip" title={`${title}：${name} ${value}`}>{bare ? null : <><span className="nw-dim">{name}</span> </>}<strong>{value}</strong></span>)}
+      {given.map(([name, value]) => <span key={name} className="nw-inputchip" title={`${title}：${name} ${value}`}><span className="nw-dim">{name}</span> <strong>{value}</strong></span>)}
     </span>
   )
 }
@@ -463,12 +463,6 @@ function PickFilter({ label, values, picked, onChange }) {
  * a column no shown job has disappears. Headers sort; rows can be picked and
  * added to the night (创建夜航).
  */
-/** A condition its feature asks an input for shows what the latest execution was given under it. */
-function ConditionUsed({ job, name }) {
-  const used = job.inputs?.some(item => item.name === name) ? lastInputs(job)[name] : null
-  return used ? <div><InputChips inputs={{ [name]: used }} title="上一次执行用的" bare /></div> : null
-}
-
 function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, fill }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
@@ -594,13 +588,11 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
                       <button type="button" className="nw-link nw-jt-open" onClick={() => onOpenJob(job.id)} title={`${job.name}：查看历史、定义和执行记录`}>{firstCol ? conditionOf(job, firstCol) ?? '—' : job.name}</button>
                       {runningJobs.has(job.id) ? <Badge tone="brand">执行中</Badge> : null}
                     </div>
-                    {firstCol ? <ConditionUsed job={job} name={firstCol} /> : null}
                     {job.old ? <div className="nw-dim nw-jt-old" title="迁移到团队目标以前的名称；迁移完就不再显示">原名 {job.old.name}</div> : null}
                   </th>
                   {restCols.map(name => (
                     <td key={`c-${name}`} className="nw-jt-cond">
                       {conditionOf(job, name) ?? ''}
-                      <ConditionUsed job={job} name={name} />
                     </td>
                   ))}
                   {goalCols.map((name, index) => {

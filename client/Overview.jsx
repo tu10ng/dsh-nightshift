@@ -483,7 +483,7 @@ function PickFilter({ label, values, picked, onChange }) {
  * added to the night (创建夜航). Jobs differing only in features marked 组内对比
  * are a group with a bracket on the left, folded to its first row with a click.
  */
-function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, fill }) {
+function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, broken, fill }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
@@ -562,12 +562,12 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
         <button
           type="button"
           className="nw-btn"
-          disabled={!gaps || fill.pending}
-          title={gaps ? `按特性的取值排列组合，还有 ${gaps} 个组合没有作业：新开一个会话，Router 按服务汇总给你看；你说要排除的规则（如某种机器只有某个服务用），剩下的它一次补上` : '特性的取值排列组合都有作业了，或是团队不要的组合'}
+          disabled={(!gaps && !broken) || fill.pending}
+          title={broken ? `有 ${broken} 个作业的条件没写全（多半是加某个特性以前建的）：新开一个会话，Router 先和你把它们补齐，再按服务汇总还缺的组合` : gaps ? `按特性的取值排列组合，还有 ${gaps} 个组合没有作业：新开一个会话，Router 按服务汇总给你看；你说要排除的规则（如某种机器只有某个服务用），剩下的它一次补上` : '特性的取值排列组合都有作业了，或是规则排除了'}
           onClick={fill.run}
         >
           {fill.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
-          补充作业{gaps ? `（${gaps}）` : ''}
+          补充作业{broken ? '（先补齐条件）' : gaps ? `（${gaps}）` : ''}
         </button>
         <button
           type="button"
@@ -1287,7 +1287,7 @@ export function NightshiftOverview(props) {
   } else if (jobs.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} fill={fill} />
+    main = <JobTable jobs={jobs} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} />
   }
 
   return (

@@ -1,11 +1,10 @@
 import React from 'react'
 
 import CSS from './style.css'
-import { request, useNightshift, useSessionActivity } from './api.js'
-import { CurrentTab, HistoryTab } from './Current.jsx'
+import { useNightshift, useSessionActivity } from './api.js'
+import { CurrentTab } from './Current.jsx'
 import { STAGES, STAGE_INDEX } from './labels.js'
 import { KnowledgeBase } from './Knowledge.jsx'
-import { SettingsTab } from './Secondary.jsx'
 import { Button, ConfirmButton, Empty, Time } from './ui.jsx'
 
 function StageBar({ stage }) {
@@ -23,39 +22,48 @@ function StageBar({ stage }) {
 
 /** The one thing to do next, in the same place for every stage. */
 function NextAction({ view, pending, act }) {
-  const { stage, plan, run, can } = view
+  const { stage, plan, can } = view
   const [notified, setNotified] = React.useState(null)
-  const startKey = plan ? `${plan.id}:${plan.version}:${view.runCount}:${stage}` : null
 
   if (stage === 'discuss') return <div className="nw-next"><span>在左侧对话中和 Router 讨论需求</span></div>
+  if (stage === 'writing') {
+    return (
+      <div className="nw-next">
+        <span><span className="nw-spin" aria-hidden="true" /> Router 正在写计划（已写 {plan.tasks.length} 项），写完后请你确认</span>
+        <Button tone="primary" disabled title="Router 说写完了才能确认">确认计划</Button>
+      </div>
+    )
+  }
   if (stage === 'review') {
     return (
       <div className="nw-next">
-        <span>计划 v{plan.version} · {plan.tasks.length} 项任务，请检查后确认</span>
-        <Button tone="primary" busy={pending === 'confirm'} disabled={!can.confirm || Boolean(pending)} onClick={() => act('confirm', { planId: plan.id, version: plan.version })}>确认计划</Button>
+        <span>计划已写好 · {plan.tasks.length} 项任务，请检查后确认</span>
+        <Button tone="primary" busy={pending === 'confirm'} disabled={!can.confirm || Boolean(pending)} onClick={() => act('confirm', { planId: plan.id })}>确认计划</Button>
       </div>
     )
   }
-  if (stage === 'ready' || stage === 'done') {
-    const sent = notified === startKey
-    const label = stage === 'done' || run?.status === 'stopped' ? '再次执行' : '开始执行'
+  if (stage === 'ready') {
+    const sent = notified === plan.id
     const start = async () => {
-      if (await act('start', { planId: plan.id, version: plan.version })) setNotified(startKey)
+      if (await act('start', { planId: plan.id })) setNotified(plan.id)
     }
     return (
       <div className="nw-next">
-        <span>{sent ? '已通知 Router，它会开始新一轮' : stage === 'done' ? `第 ${run.number} 轮已完成` : run?.status === 'stopped' ? `第 ${run.number} 轮已停止` : `计划 v${plan.version} 已确认`}</span>
-        <Button tone="primary" busy={pending === 'start'} disabled={!can.start || sent || Boolean(pending)} onClick={start}>{sent ? '已通知' : label}</Button>
+        <span>{sent ? '已通知 Router，它会开始执行' : '计划已确认'}</span>
+        <Button tone="primary" busy={pending === 'start'} disabled={!can.start || sent || Boolean(pending)} onClick={start}>{sent ? '已通知' : '开始执行'}</Button>
       </div>
     )
   }
-  const { counts } = run
+  if (stage === 'done' || stage === 'stopped') {
+    return <div className="nw-next"><span>{stage === 'done' ? '已完成' : '已停止'}。要再跑或换个需求，在左侧对话里告诉 Router</span></div>
+  }
+  const { counts } = plan
   return (
     <div className="nw-next">
       <span>{stage === 'running' ? `执行中 · 已验收 ${counts.accepted}/${counts.total}` : '等待 Router 验收与汇总'}</span>
       <ConfirmButton
         tone="danger"
-        question={counts.running + counts.review > 0 ? `取消 ${counts.running + counts.review} 项进行中的任务？` : '停止本轮？'}
+        question={counts.running + counts.review > 0 ? `取消 ${counts.running + counts.review} 项进行中的任务？` : '停止执行？'}
         confirmLabel="停止"
         busy={pending === 'stop'}
         disabled={!can.stop || (Boolean(pending) && pending !== 'stop')}
@@ -80,12 +88,8 @@ function Intro({ pending, act }) {
 
 const TABS = [
   { id: 'current', label: '当前' },
-  { id: 'history', label: '历史' },
   { id: 'knowledge', label: '知识库' },
-  { id: 'settings', label: '设置' },
 ]
-
-const loadRun = runId => request(`/run?runId=${encodeURIComponent(runId)}`)
 
 export function NightshiftPanel(props) {
   const info = typeof props.useTabInfo === 'function' ? props.useTabInfo() : null
@@ -106,7 +110,7 @@ export function NightshiftPanel(props) {
   }
 
   const showMain = view && !body
-  const hasData = showMain && (view.entered || view.plan || view.history.length > 0)
+  const hasData = showMain && (view.entered || view.plan)
 
   return (
     <div className="nw" data-stage={view?.stage}>
@@ -121,7 +125,7 @@ export function NightshiftPanel(props) {
               small
               busy={pending === 'exit'}
               disabled={!view.can.exit || Boolean(pending)}
-              title={view.can.exit ? '回到普通模式，计划和历史都保留（等同 /nightshift off）' : '本轮执行中，先停止才能退出'}
+              title={view.can.exit ? '回到普通模式，计划和执行记录都保留（等同 /nightshift off）' : '正在执行，先停止才能退出'}
               onClick={() => act('exit')}
             >
               退出夜班
@@ -154,7 +158,7 @@ export function NightshiftPanel(props) {
         <nav className="nw-tabs" role="tablist">
           {TABS.map(item => (
             <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'nw-on' : ''} onClick={() => setTab(item.id)}>
-              {item.label}{item.id === 'history' && view.history.length ? ` ${view.history.length}` : ''}
+              {item.label}
             </button>
           ))}
         </nav>
@@ -165,9 +169,7 @@ export function NightshiftPanel(props) {
         {showMain && !view.entered ? <Intro pending={pending} act={act} /> : null}
         {showMain && hasData ? (
           tab === 'current' ? (view.entered || view.plan ? <CurrentTab view={view} services={services} /> : null)
-            : tab === 'history' ? <HistoryTab view={view} services={services} load={loadRun} />
-              : tab === 'knowledge' ? <KnowledgeBase />
-                : <SettingsTab view={view} pending={pending} act={act} />
+            : <KnowledgeBase />
         ) : null}
       </div>
     </div>

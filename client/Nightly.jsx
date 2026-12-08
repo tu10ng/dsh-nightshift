@@ -10,10 +10,11 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * The 作业 page's 夜航 section: the night, the nights before, and the team's settings.
  *
  * A night reads as four steps (生成 → 确认 → 开跑 → 看结果). The Router writes
- * the plan; the user adjusts it on the page (jobs out, jobs in, which goals
+ * the plan task by task, each shown as it is saved, and says when it is
+ * written; the user adjusts it on the page (jobs out, jobs in, which goals
  * and rows a job tests, the machines, picked from the server strip's free
  * cards or typed), each change only noted and undoable, then hands them all
- * to the Router at once and confirms the version it makes.
+ * to the Router at once and confirms what it writes.
  * There is one night at a time. Before it is made (`NextNight`) the user adds
  * jobs to it (创建夜航 on the job table, or here), each with what it tests,
  * and sets its machines and when it runs; 现在生成 (or the runner's clock)
@@ -49,7 +50,7 @@ function useNightly() {
   const [actionError, setActionError] = React.useState(null)
   const load = React.useCallback(() => request('/nightly').then(next => { setData(next); setError(null) }, cause => setError(cause.message)), [])
   const night = data?.night
-  const lively = Boolean(data?.preparing || (night && (night.updating || (night.stage === 'ready' && night.startedAt) || ['discuss', 'running', 'accepting'].includes(night.stage))))
+  const lively = Boolean(data?.preparing || (night && (night.updating || (night.stage === 'ready' && night.startedAt) || ['discuss', 'writing', 'running', 'accepting'].includes(night.stage))))
   React.useEffect(() => {
     void load()
   }, [load])
@@ -101,12 +102,15 @@ function nightStatus(night, now) {
   const counts = night.run?.counts
   if (night.dropped) return { label: '已放弃', tone: 'muted', step: 0 }
   if (night.stage === 'review' || night.stage === 'ready') {
-    if (night.updating) return { label: 'Router 正在按调整更新', tone: 'brand', step: 1, spin: true }
     if (night.pending) return { label: '有调整还没交给 Router', tone: 'warn', step: 1 }
   }
   switch (night.stage) {
     case 'gone': return { label: '会话已不在', tone: 'muted', step: 0 }
     case 'discuss': return { label: 'Router 正在分析', tone: 'brand', step: 0, spin: true }
+    case 'writing':
+      return night.updating
+        ? { label: 'Router 正在按调整更新', tone: 'brand', step: 1, spin: true }
+        : { label: `Router 正在写计划 · 已写 ${night.plan.tasks.length} 项`, tone: 'brand', step: 0, spin: true }
     case 'review':
       return night.late ? { label: '到点了还没确认', tone: 'warn', step: 1 } : { label: '等你确认', tone: 'warn', step: 1 }
     case 'ready':
@@ -115,9 +119,10 @@ function nightStatus(night, now) {
       return { label: night.startAt ? `已确认 · ${hhmm(night.startAt)} 开跑${night.startAt > now ? `（还有 ${until(night.startAt, now)}）` : ''}` : '已确认 · 等你点开始', tone: 'success', step: 2 }
     case 'running':
     case 'accepting': return { label: `执行中 ${counts.accepted + counts.skipped}/${counts.total}`, tone: 'brand', step: 2, spin: true }
+    case 'stopped': return { label: '已停止', tone: 'muted', step: 3 }
     case 'done': {
       const bad = counts.failed + counts.blocked
-      return night.run?.status === 'stopped' ? { label: '已停止', tone: 'muted', step: 3 } : { label: bad ? `已完成 · ${bad} 个失败` : '已完成', tone: bad ? 'error' : 'success', step: 3 }
+      return { label: bad ? `已完成 · ${bad} 个失败` : '已完成', tone: bad ? 'error' : 'success', step: 3 }
     }
     default: return { label: night.stage, tone: 'muted', step: 0 }
   }
@@ -406,7 +411,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
           <i className="nw-night-mark nw-night-mark-add" aria-hidden="true" />
           <div className="nw-night-main">
             <div className="nw-night-line"><strong>{job.name}</strong><Badge tone="brand">{job.sent ? '将加上 · 已交给 Router' : '将加上'}</Badge></div>
-            <div className="nw-night-why">{job.sent ? `Router 正在把它${night.run?.status === 'running' ? '加进本轮' : '排进计划'}` : `交给 Router 后${night.run?.status === 'running' ? '加进本轮' : '排进计划'}，机器由它分`}</div>
+            <div className="nw-night-why">{job.sent ? `Router 正在把它${night.run?.status === 'running' ? '加进这次执行' : '排进计划'}` : `交给 Router 后${night.run?.status === 'running' ? '加进这次执行' : '排进计划'}，机器由它分`}</div>
             <ScopeRow goals={goalsOf(job.id)} scope={coming.scope.get(job.id)?.scope ?? null} before={null} change={null} editable={addable && !job.sent} adjust={adjust} jobId={job.id} />
           </div>
           {addable && !job.sent ? <button type="button" className="nw-btn nw-btn-sm" disabled={adjust.busy} onClick={() => adjust.job(job.id, 'undo')}>撤回</button> : null}
@@ -515,8 +520,8 @@ function PrList({ prs }) {
  * One night, from its Session: the plan the Router wrote and the user's
  * changes to it, or, once it ran, how it went. Changes are only noted (jobs
  * out, jobs in, what each tests, the machines) until 「让 Router 按调整更新计划」
- * hands them to the Router at once; the Router's new version is then
- * confirmed. `current` for the night of now (going, or just done), which is
+ * hands them to the Router at once; the plan is being written until the
+ * Router has made them, then confirmed. `current` for the night of now (going, or just done), which is
  * `editable` before it starts and `addable` (jobs only) while it runs too.
  */
 function NightCard({ night, data, act, busy, now, openSession, sessionLabel, servers, current }) {
@@ -525,10 +530,10 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
   const running = night.run?.status === 'running'
   const editable = current && !night.dropped && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
   const addable = editable || (current && !night.dropped && running)
-  const abandonable = current && !night.dropped && ['discuss', 'review', 'ready'].includes(night.stage) && !night.startedAt
+  const abandonable = current && !night.dropped && ['discuss', 'writing', 'review', 'ready'].includes(night.stage) && !night.startedAt
   const added = night.list.filter(item => item.mode === 'picked').length
   const origin = night.run?.startedAt ?? night.startAt ?? now
-  const done = night.stage === 'done'
+  const done = night.stage === 'done' || night.stage === 'stopped'
   const changes = adjustText(night, data?.jobs)
   const blocked = night.pending ? '先把调整交给 Router，或者撤销调整' : night.updating ? 'Router 还在按你的调整改计划' : night.problems.length ? '先解决上面的问题' : ''
   // A night without a time starts once confirmed; one past its time is offered the same.
@@ -546,7 +551,6 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
           <span className="nw-dim">
             {night.by === 'auto' ? `${hhmm(night.at)} 自动生成` : `${hhmm(night.at)} 手动生成`}
             {night.startAt ? ` · ${hhmm(night.startAt)} 开跑` : ' · 确认后马上跑'}
-            {plan ? ` · 计划 v${plan.version}` : ''}
           </span>
         </div>
         <span className={`nw-night-status nw-tone-${status.tone}`}>{status.spin ? <span className="nw-spin" aria-hidden="true" /> : null}{status.label}</span>
@@ -563,7 +567,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       {night.problems.length && !night.updating ? (
         <div className="nw-alert nw-alert-warn" role="alert"><span>{running ? '计划还没照你的调整改好' : '还不能确认'}：{night.problems.join('；')}。</span></div>
       ) : null}
-      {night.stage === 'discuss' ? (
+      {night.stage === 'discuss' || (night.stage === 'writing' && plan.tasks.length === 0 && !night.updating) ? (
         <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> Router 正在出计划：{[night.prs ? `对照 ${night.prs.list?.length ?? 0} 个 PR 判断名单上的作业跑哪些` : '', added ? `排上你加的 ${added} 个作业` : ''].filter(Boolean).join('，')}…</p>
       ) : null}
       {plan ? (
@@ -588,19 +592,21 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       {current && night.pending ? (
         <div className="nw-adjust">
           <span><strong>已调整 {changes.count} 处</strong>：{changes.text}</span>
-          <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy)} title={running ? '一次交给 Router，它在本轮里追加，不用再确认' : '一次交给 Router，它改好计划后你再确认'} onClick={() => act('submit', { action: 'submit' })}>
-            {busy === 'submit' ? <span className="nw-spin" aria-hidden="true" /> : null}{running ? '交给 Router 加进本轮' : '让 Router 按调整更新计划'}
+          <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy)} title={running ? '一次交给 Router，它追加进这次执行，不用再确认' : '一次交给 Router，它改好计划后你再确认'} onClick={() => act('submit', { action: 'submit' })}>
+            {busy === 'submit' ? <span className="nw-spin" aria-hidden="true" /> : null}{running ? '交给 Router 加进这次执行' : '让 Router 按调整更新计划'}
           </button>
           <button type="button" className="nw-btn" disabled={Boolean(busy)} onClick={() => act('discard', { action: 'discard' })}>撤销调整</button>
         </div>
       ) : null}
       {current && night.updating && !night.pending ? (
-        <div className="nw-adjust nw-adjust-busy"><span className="nw-spin" aria-hidden="true" /><span>{running ? '已交给 Router，正在把你加的作业追加到本轮…' : '已交给 Router，正在按你的调整更新计划…'}</span></div>
+        <div className="nw-adjust nw-adjust-busy"><span className="nw-spin" aria-hidden="true" /><span>{running ? '已交给 Router，正在把你加的作业追加到这次执行…' : '已交给 Router，正在按你的调整更新计划，改完再请你确认…'}</span></div>
+      ) : night.stage === 'writing' && current && plan.tasks.length ? (
+        <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> Router 还在写，写完后才能确认</p>
       ) : null}
       <div className="nw-row nw-night-actions">
         {night.stage === 'review' && current ? (
           <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(blocked) || Boolean(busy)} title={blocked || (startsNow ? '确认后马上开始' : '确认后到点自动开跑')} onClick={async () => {
-            const view = await act('confirm', { action: 'confirm', planId: plan.id, version: plan.version })
+            const view = await act('confirm', { action: 'confirm', planId: plan.id })
             if (view && startsNow) await act('start', { action: 'start' })
           }}>
             {busy === 'confirm' || busy === 'start' ? <span className="nw-spin" aria-hidden="true" /> : null}

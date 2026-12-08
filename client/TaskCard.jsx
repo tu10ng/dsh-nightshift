@@ -496,19 +496,14 @@ function pastLabel(item, isTask) {
   return item.ms != null ? `${status} · ${short(item.ms)}` : status
 }
 
-/**
- * How the task came to differ from the version before: in a draft, against
- * the previous version; in a run, appended or changed while it was going.
- */
-function changeMark(task, changes) {
-  if (task.amendment) return { label: task.amendment.kind === 'added' ? '运行中追加' : '运行中修改', reason: task.amendment.reason, version: task.amendment.version }
-  if (changes?.added.includes(task.id)) return { label: '新增', reason: '' }
-  if (changes?.changed.includes(task.id)) return { label: '修改', reason: '' }
-  return null
+/** A task appended or changed while the plan was running, when and why. */
+function changeMark(task) {
+  if (!task.amendment) return null
+  return { label: task.amendment.kind === 'added' ? '执行中追加' : '执行中修改', reason: task.amendment.reason, at: task.amendment.at }
 }
 
-export function TaskCard({ task, titles, services, parentSessionId, baseline = null, earlier = null, changes = null }) {
-  const mark = changeMark(task, changes)
+export function TaskCard({ task, titles, services, parentSessionId, baseline = null, earlier = null }) {
+  const mark = changeMark(task)
   const previous = baseline?.task ?? null
   const plan = task.status === null
   const badge = taskBadge(task)
@@ -545,7 +540,7 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
         ) : null}
       </div>
       <Timing task={task} now={now} late={late} />
-      {mark?.reason ? <div className="nw-dim nw-task-deps">{mark.label}（计划 v{mark.version}）：{mark.reason}</div> : null}
+      {mark?.reason ? <div className="nw-dim nw-task-deps"><Time value={mark.at} /> {mark.label}：{mark.reason}</div> : null}
       {previous ? (
         <div className="nw-dim nw-task-deps" title={`对照：${baseline.ordinal ? `作业第 ${baseline.ordinal} 次执行` : '同一计划上一次完成的执行'}`}>
           上一次：{pastLabel(previous, true)}（<Time value={baseline.endedAt} />）
@@ -575,11 +570,11 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
   )
 }
 
-export function TaskList({ tasks, services, parentSessionId, baselines = null, earlier = null, changes = null }) {
+export function TaskList({ tasks, services, parentSessionId, baselines = null, earlier = null }) {
   const titles = new Map(tasks.map(task => [task.id, task.title]))
   return (
     <ul className="nw-tasks">
-      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baselines?.[task.id] ?? null} earlier={earlier?.[task.id] ?? null} changes={changes} />)}
+      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baselines?.[task.id] ?? null} earlier={earlier?.[task.id] ?? null} />)}
     </ul>
   )
 }

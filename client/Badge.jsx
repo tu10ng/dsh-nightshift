@@ -20,9 +20,10 @@ function Glyphs() {
 }
 
 function progressText(view) {
-  const counts = view.run?.counts
+  const counts = view.plan?.counts
   if (view.stage === 'running' && counts) return `执行中 · 已验收 ${counts.accepted}/${counts.total}`
   if (view.stage === 'accepting') return '等待 Router 验收与汇总'
+  if (view.stage === 'writing') return 'Router 正在写计划'
   if (view.stage === 'review') return '计划待确认'
   return null
 }
@@ -66,7 +67,7 @@ export function NightshiftBadge({ sessionId, openPanel }) {
           type="button"
           className="nw-chip-exit"
           aria-label="退出夜班"
-          title={view.can.exit ? '退出夜班（等同 /nightshift off），计划和历史都保留' : '本轮执行中，先在面板里停止才能退出'}
+          title={view.can.exit ? '退出夜班（等同 /nightshift off），计划和执行记录都保留' : '正在执行，先在面板里停止才能退出'}
           disabled={!view.can.exit || Boolean(pending)}
           onClick={() => void act('exit')}
         >

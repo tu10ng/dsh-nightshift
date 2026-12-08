@@ -6,8 +6,8 @@ export const STAGES = [
   { id: 'done', label: '完成' },
 ]
 
-/** Where each stage sits on the five-step bar (`ready` waits before 执行). */
-export const STAGE_INDEX = { discuss: 0, review: 1, ready: 2, running: 2, accepting: 3, done: 4 }
+/** Where each stage sits on the five-step bar (the plan being written is still 讨论; `ready` waits before 执行). */
+export const STAGE_INDEX = { discuss: 0, writing: 0, review: 1, ready: 2, running: 2, accepting: 3, done: 4, stopped: 4 }
 
 export const RESULT_LABEL = { done: '完成', blocked: '阻塞', failed: '失败' }
 

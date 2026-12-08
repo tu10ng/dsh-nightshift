@@ -632,7 +632,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
       {other.length ? (
         <button type="button" className="nw-ov-other" onClick={onOpenOther}>
           <strong>其他</strong>
-          <span className="nw-dim">{other.length} 轮执行里有没归入作业的任务（临时的零散工作，或作业出现之前的旧记录）›</span>
+          <span className="nw-dim">{other.length} 次执行里有没归入作业的任务（临时的零散工作，或作业出现之前的旧记录）›</span>
         </button>
       ) : null}
     </>
@@ -920,7 +920,7 @@ function RunRows({ runs, onOpen, runBy, showSummary }) {
         <li key={run.runId}>
           <button type="button" onClick={() => onOpen(run.runId)}>
             <div className="nw-history-head">
-              <strong>{run.ordinal ? `第 ${run.ordinal} 次` : `第 ${run.number} 轮`}</strong>
+              {run.ordinal ? <strong>第 {run.ordinal} 次</strong> : null}
               <Badge tone={run.status === 'finished' ? 'success' : 'muted'}>{RUN_LABEL[run.status]}</Badge>
               {run.revision?.commit ? <span className="nw-mono nw-commit">{run.revision.branch ? `${run.revision.branch}@` : ''}{shortHash(run.revision.commit)}</span> : null}
               <InputChips inputs={run.inputs} />
@@ -1010,7 +1010,7 @@ function RunDetail({ runId, openSession, sessionLabel, wiki }) {
         <>
           <section className="nw-card">
             <div className="nw-card-head">
-              <h3>计划 v{detail.plan.version}</h3>
+              <h3>计划</h3>
               <span className="nw-push nw-row">
                 {detail.mine === false && detail.origin ? <span className="nw-dim">{detail.origin.user}（{detail.origin.host}）跑的</span> : null}
                 {detail.mine !== false && detail.sessionId && openSession ? (
@@ -1019,7 +1019,7 @@ function RunDetail({ runId, openSession, sessionLabel, wiki }) {
                 {wikiPage(wiki, `执行记录/${runId}`) && detail.tasks.some(task => task.job) ? <a className="nw-link" href={wikiPage(wiki, `执行记录/${runId}`)} target="_blank" rel="noreferrer">wiki 上的记录 ↗</a> : null}
               </span>
             </div>
-            <Markdown text={detail.plan.summary} />
+            <Markdown text={detail.summary} />
           </section>
           <RunView run={detail} services={null} parentSessionId={detail.mine === false ? null : detail.sessionId} />
         </>
@@ -1036,7 +1036,7 @@ function StopRun({ item, onError }) {
     <ConfirmButton
       small
       tone="danger"
-      question={busy > 0 ? `取消 ${busy} 项进行中的任务？` : '停止这一轮？'}
+      question={busy > 0 ? `取消 ${busy} 项进行中的任务？` : '停止这次执行？'}
       confirmLabel="停止"
       busy={stopping}
       onConfirm={async () => {

@@ -563,7 +563,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
           type="button"
           className="nw-btn"
           disabled={!gaps || fill.pending}
-          title={gaps ? `按特性的取值排列组合，还有 ${gaps} 个组合没有作业：新开一个会话，让 Router 按知识库判断哪些该补、哪些不要，一次列给你确认` : '特性的取值排列组合都有作业了，或是团队不要的组合'}
+          title={gaps ? `按特性的取值排列组合，还有 ${gaps} 个组合没有作业：新开一个会话，Router 按服务汇总给你看；你说要排除的规则（如某种机器只有某个服务用），剩下的它一次补上` : '特性的取值排列组合都有作业了，或是团队不要的组合'}
           onClick={fill.run}
         >
           {fill.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
@@ -687,17 +687,30 @@ function GroupCell({ group, at, folded, onToggle }) {
   )
 }
 
-/** The combinations the team doesn't want as jobs, under the table, each taken back with a click. */
-function DeclinedList({ declined, undo }) {
-  if (!declined.length) return null
+/**
+ * 补充作业's rules, under the table: values that go only with some conditions
+ * (changed through the Router or the feature's wiki page), and the
+ * combinations the team doesn't want, each taken back with a click.
+ */
+function DeclinedList({ declined, features, undo }) {
+  const values = features.flatMap(feature => (feature.valueWhen ?? []).map(item => ({ feature: feature.name, ...item })))
+  if (!declined.length && !values.length) return null
   return (
     <details className="nw-declined">
-      <summary>不要的组合 {declined.length}<span className="nw-dim"> · 补充作业时不再建议，也建不成作业</span></summary>
+      <summary>补充作业的规则 {values.length + declined.length}<span className="nw-dim"> · 排除的组合补充作业时不再列出，也建不成作业</span></summary>
       <ul className="nw-ov-list">
+        {values.map(item => (
+          <li key={`${item.feature}=${item.value}`}>
+            <span className="nw-ov-grow">
+              <strong>{item.feature} = {item.value}</strong> 只用于 <strong>{item.when.map(rule => `${rule.name} = ${rule.values.join(' 或 ')}`).join('，')}</strong>
+              <span className="nw-dim"> · 取值的适用条件，在对话里让 Router 改，或改 wiki 上的特性页</span>
+            </span>
+          </li>
+        ))}
         {declined.map(item => (
           <li key={item.id}>
             <span className="nw-ov-grow">
-              <strong>{item.conditions.map(condition => `${condition.name} = ${condition.value}`).join('，')}</strong>
+              <strong>{item.conditions.map(condition => `${condition.name} = ${condition.value}`).join('，')}</strong> 不要
               <span className="nw-dim"> · {item.reason}</span>
             </span>
             <button type="button" className="nw-btn nw-btn-sm" disabled={undo.pending === item.id} onClick={() => undo.run(item.id)} title="撤销：这个组合又会在补充作业时列出来">撤销</button>
@@ -1323,7 +1336,7 @@ export function NightshiftOverview(props) {
         {!place.jobId && !place.runId ? <WikiSync /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} onError={setJobError} /> : null}
         {main}
-        {data && !place.jobId && !place.runId ? <DeclinedList declined={data.declined ?? []} undo={undo} /> : null}
+        {data && !place.jobId && !place.runId ? <DeclinedList declined={data.declined ?? []} features={data.features ?? []} undo={undo} /> : null}
       </div>
       )}
       </div>

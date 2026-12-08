@@ -2,6 +2,7 @@ import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
 import { foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
+import { orderValues } from '../lib/value-order.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
@@ -365,12 +366,13 @@ const conditionOf = (job, name) => job.conditions.find(item => item.name === nam
 
 /**
  * The job table's own order: the condition names as the oldest jobs write
- * them (服务, 机器, 分支), the columns; each name's values by name, numbers by
- * size (2 before 10), so alike values sit together. Rows sort by the columns
+ * them (服务, 机器, 分支), the columns; each name's values in its feature's
+ * order (`orderValues`: those its 取值顺序 lists first, as listed, then by
+ * name, numbers by size, 2 before 10, so alike values sit together; a job
+ * without the condition where its default stands). Rows sort by the columns
  * left to right, but the features marked 组内对比 (形态, 通信方式) last. Jobs
  * alike in every other condition are one group (`groupOf`, a missing
- * condition counting as a value), so a group sits together. A job without a
- * condition comes before those with one (no 特性a, then 特性a).
+ * condition counting as a value), so a group sits together.
  */
 function tableOrder(jobs, features) {
   const names = []
@@ -384,8 +386,7 @@ function tableOrder(jobs, features) {
       values.get(item.name).add(item.value)
     }
   }
-  const byName = (a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })
-  const ranks = new Map([...values].map(([name, set]) => [name, new Map([...set].sort(byName).map((value, index) => [value, index]))]))
+  const ranks = new Map([...values].map(([name, set]) => [name, new Map(orderValues([...set, null], features.find(feature => feature.name === name)).map((value, index) => [value, index]))]))
   const inGroup = new Set(features.filter(feature => feature.inGroup).map(feature => feature.name))
   const fixed = names.filter(name => !inGroup.has(name))
   return {
@@ -394,8 +395,8 @@ function tableOrder(jobs, features) {
     inGroup: names.filter(name => inGroup.has(name)),
     /** A job's group: its other conditions, as a key and in words; none while no feature is marked. */
     groupOf: job => (inGroup.size ? { key: JSON.stringify(fixed.map(name => conditionOf(job, name) ?? null)), label: fixed.map(name => conditionOf(job, name)).filter(Boolean).join(' · ') } : null),
-    rank: (name, value) => ranks.get(name)?.get(value) ?? null,
-    values: name => [...(ranks.get(name)?.keys() ?? [])],
+    rank: (name, value) => ranks.get(name)?.get(value ?? null) ?? null,
+    values: name => [...(ranks.get(name)?.keys() ?? [])].filter(value => value !== null),
   }
 }
 

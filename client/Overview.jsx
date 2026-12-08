@@ -627,11 +627,14 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
                     </div>
                     {job.old ? <div className="nw-dim nw-jt-old" title="迁移到团队目标以前的名称；迁移完就不再显示">原名 {job.old.name}</div> : null}
                   </th>
-                  {restCols.map(name => (
-                    <td key={`c-${name}`} className="nw-jt-cond">
-                      {conditionOf(job, name) ?? ''}
-                    </td>
-                  ))}
+                  {restCols.map(name => {
+                    const blank = conditionOf(job, name) === undefined ? features.find(feature => feature.name === name)?.blank : ''
+                    return (
+                      <td key={`c-${name}`} className="nw-jt-cond" title={blank ? `没写，就是「${blank}」` : undefined}>
+                        {conditionOf(job, name) ?? ''}
+                      </td>
+                    )
+                  })}
                   {goalCols.map((name, index) => {
                     const goal = job.goals.find(item => item.name === name)
                     const own = Boolean(goal)

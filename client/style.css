@@ -284,6 +284,11 @@
 .nw-jt-grp { position: sticky; left: 0; z-index: 1; width: 28px; min-width: 28px; max-width: 28px; padding: 0 !important; background: var(--nw-bg); }
 .nw-jt thead .nw-jt-grp { background: var(--nw-layer); }
 .nw-jt-grouped .nw-jt-name { left: 28px; }
+/* The service's bracket is the far left one; the groups' and the name move over. Its ⊟ sits at the top: a service can be tall. */
+.nw-jt-by-service .nw-jt-grp:not(.nw-jt-grp-svc), .nw-jt-by-service .nw-jt-name { left: 28px; }
+.nw-jt-by-service.nw-jt-grouped .nw-jt-name { left: 56px; }
+.nw-jt-grp-svc.nw-jt-grp-open .nw-jt-grp-btn { top: 14px; transform: none; }
+.nw-jt-grp-svc .nw-jt-bracket { top: 18px; }
 .nw-jt-in-group > th, .nw-jt-in-group > td { border-bottom-style: dashed; }
 .nw-jt-bracket { position: absolute; top: 10px; bottom: 10px; left: 13px; width: 7px; border: 1.5px solid var(--nw-dim); border-right: 0; border-radius: 4px 0 0 4px; opacity: .7; }
 .nw-jt-grp-btn { position: absolute; top: 50%; left: 7px; display: inline-flex; padding: 0; border: 0; background: var(--nw-bg); color: var(--nw-dim); cursor: pointer; transform: translateY(-50%); }

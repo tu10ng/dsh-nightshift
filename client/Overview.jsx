@@ -2,7 +2,7 @@ import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
 import { foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
-import { orderValues } from '../lib/value-order.js'
+import { SERVICE, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
@@ -338,7 +338,7 @@ const FILTERS_KEY = 'dsh-nightshift.jobTable'
 /** Sorted the table's own way: by the conditions, column by column (`tableOrder`). */
 const DEFAULT_SORT = { key: 'default', dir: 1 }
 const SORT_VERSION = 2
-const NO_FILTERS = { query: '', conditions: {}, goal: 'all', sort: DEFAULT_SORT, sortVersion: SORT_VERSION, folded: [], foldedGroups: [] }
+const NO_FILTERS = { query: '', conditions: {}, goal: 'all', sort: DEFAULT_SORT, sortVersion: SORT_VERSION, folded: [], foldedGroups: [], foldedServices: [] }
 
 /** The table's filters, sort and folds, kept in this browser across visits; a sort kept from before the default order starts from it. */
 function useFilters() {
@@ -459,6 +459,22 @@ function groupRows(rows, order) {
   return [...groups.values()]
 }
 
+/**
+ * The sorted rows by service, the way `groupRows` makes groups: a service
+ * where its first row sorts, its rows in their groups, so a service and each
+ * group in it sit together under any sort. Its key is the value (null: none).
+ */
+function serviceRows(rows, order) {
+  const services = new Map()
+  for (const row of rows) {
+    const value = conditionOf(row.job, SERVICE) ?? null
+    const key = JSON.stringify(value)
+    if (!services.has(key)) services.set(key, { key, label: value ?? `没有${SERVICE}`, rows: [] })
+    services.get(key).rows.push(row)
+  }
+  return [...services.values()].map(service => ({ ...service, groups: groupRows(service.rows, order) }))
+}
+
 /** A multi-pick filter over one column's values; nothing picked means all. */
 function PickFilter({ label, values, picked, onChange }) {
   if (values.length === 0) return null
@@ -481,8 +497,9 @@ function PickFilter({ label, values, picked, onChange }) {
  * condition and every goal the shown jobs have, so jobs that share a goal
  * name line up for comparison. Filters narrow the rows and the columns follow:
  * a column no shown job has disappears. Headers sort; rows can be picked and
- * added to the night (创建夜航). Jobs differing only in features marked 组内对比
- * are a group with a bracket on the left, folded to its first row with a click.
+ * added to the night (创建夜航). The jobs of a service have a bracket on the
+ * far left, and inside it jobs differing only in features marked 组内对比 are
+ * a group with a bracket of its own; either folds to its first row with a click.
  */
 function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, broken, fill }) {
   const [filters, setFilters] = useFilters()
@@ -501,18 +518,32 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
     }
     return goalMatch(filters.goal, job, latest)
   }).sort((a, b) => compareRows(a, b, filters.sort, order))
-  // Folded groups show their first row; a fold is kept while some job has that group.
-  const groups = groupRows(visible, order).filter(group => group.rows.length > 1)
+  // Folded services and groups show their first row; a fold is kept while some job has that service or group.
+  const services = serviceRows(visible, order)
+  const groups = services.flatMap(service => service.groups).filter(group => group.rows.length > 1)
   const foldedGroups = filters.foldedGroups ?? []
   const isGroupFolded = group => foldedGroups.includes(group.key)
   const liveKeys = new Set(jobs.map(job => order.groupOf(job)?.key).filter(Boolean))
   const setFolds = keys => set({ foldedGroups: uniq(keys).filter(key => liveKeys.has(key)) })
   const toggleGroup = group => setFolds(isGroupFolded(group) ? foldedGroups.filter(key => key !== group.key) : [...foldedGroups, group.key])
   const allFolded = groups.length > 0 && groups.every(isGroupFolded)
-  const shown = groupRows(visible, order).flatMap(group => {
-    const many = group.rows.length > 1 ? group : null
-    const rows = many && isGroupFolded(many) ? group.rows.slice(0, 1) : group.rows
-    return rows.map((row, at) => ({ ...row, group: many, at }))
+  const manyServices = services.filter(service => service.rows.length > 1)
+  const foldedServices = filters.foldedServices ?? []
+  const isServiceFolded = service => foldedServices.includes(service.key)
+  const liveServices = new Set(jobs.map(job => JSON.stringify(conditionOf(job, SERVICE) ?? null)))
+  const setServiceFolds = keys => set({ foldedServices: uniq(keys).filter(key => liveServices.has(key)) })
+  const toggleService = service => setServiceFolds(isServiceFolded(service) ? foldedServices.filter(key => key !== service.key) : [...foldedServices, service.key])
+  const allServicesFolded = manyServices.length > 0 && manyServices.every(isServiceFolded)
+  // A folded service is its first row alone, its groups' brackets hidden; open, its groups fold as they were.
+  const shown = services.flatMap(service => {
+    const many = service.rows.length > 1 ? service : null
+    if (many && isServiceFolded(many)) return [{ ...service.rows[0], group: null, at: 0, service: many, serviceAt: 0, serviceSpan: 1 }]
+    const rows = service.groups.flatMap(group => {
+      const inner = group.rows.length > 1 ? group : null
+      const list = inner && isGroupFolded(inner) ? group.rows.slice(0, 1) : group.rows
+      return list.map((row, at) => ({ ...row, group: inner, at }))
+    })
+    return rows.map((row, serviceAt) => ({ ...row, service: many, serviceAt, serviceSpan: rows.length }))
   })
   // A job is its conditions: their columns come first, the first one holding the pick and the way to the job.
   const conditionCols = conditionNames.filter(name => visible.some(({ job }) => conditionOf(job, name) !== undefined))
@@ -558,6 +589,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
         </select>
         {filtered ? <button type="button" className="nw-link" onClick={() => set({ query: '', conditions: {}, goal: 'all' })}>清除筛选</button> : null}
         {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title={`按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排${order.inGroup.length ? `；${order.inGroup.join('、')}最后排` : ''}`} onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
+        {manyServices.length ? <button type="button" className="nw-link" title={`同一个${SERVICE}的作业是一组`} onClick={() => setServiceFolds(allServicesFolded ? foldedServices.filter(key => !manyServices.some(service => service.key === key)) : [...foldedServices, ...manyServices.map(service => service.key)])}>{allServicesFolded ? `${SERVICE}全部展开` : `${SERVICE}全部折叠`}</button> : null}
         {groups.length ? <button type="button" className="nw-link" title={`别的条件都相同、只差${order.inGroup.join('、')}的作业是一组`} onClick={() => setFolds(allFolded ? foldedGroups.filter(key => !groups.some(group => group.key === key)) : [...foldedGroups, ...groups.map(group => group.key)])}>{allFolded ? '全部展开' : '全部折叠'}</button> : null}
         <span className="nw-dim nw-push">显示 {visible.length}/{jobs.length} 个作业</span>
         <button
@@ -583,9 +615,10 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
       </div>
       {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
         <div className="nw-table-wrap">
-          <table className={`nw-jt${groups.length ? ' nw-jt-grouped' : ''}`}>
+          <table className={`nw-jt${groups.length ? ' nw-jt-grouped' : ''}${manyServices.length ? ' nw-jt-by-service' : ''}`}>
             <thead>
               <tr>
+                {manyServices.length ? <th className="nw-jt-grp nw-jt-grp-svc" aria-label={`按${SERVICE}分组`} /> : null}
                 {groups.length ? <th className="nw-jt-grp" aria-label="分组" /> : null}
                 <th className="nw-jt-name">
                   <span className="nw-jt-name-in">
@@ -616,15 +649,16 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
               </tr>
             </thead>
             <tbody>
-              {shown.map(({ job, latest, last, group, at }) => (
+              {shown.map(({ job, latest, last, group, at, service, serviceAt, serviceSpan }) => (
                 <tr key={job.id} className={`${picked.includes(job.id) ? 'nw-jt-picked' : ''}${group && at < group.rows.length - 1 && !isGroupFolded(group) ? ' nw-jt-in-group' : ''}`}>
-                  {groups.length ? <GroupCell group={group} at={at} folded={group ? isGroupFolded(group) : false} onToggle={() => toggleGroup(group)} /> : null}
+                  {manyServices.length ? <GroupCell group={service} at={serviceAt} span={serviceSpan} folded={service ? isServiceFolded(service) : false} onToggle={() => toggleService(service)} what={service ? `${SERVICE}「${service.label}」的 ${service.rows.length} 个作业` : ''} className="nw-jt-grp-svc" /> : null}
+                  {groups.length ? <GroupCell group={group} at={at} span={group?.rows.length} folded={group ? isGroupFolded(group) : false} onToggle={() => toggleGroup(group)} what={group ? `${group.label ? `「${group.label}」` : ''}这一组 ${group.rows.length} 个作业` : ''} /> : null}
                   <th scope="row" className="nw-jt-name">
                     <div className="nw-jt-name-in">
                       <input type="checkbox" aria-label={`选中「${job.name}」`} checked={picked.includes(job.id)} onChange={() => togglePick(job.id)} />
                       <button type="button" className="nw-link nw-jt-open" onClick={() => onOpenJob(job.id)} title={`${job.name}：查看历史、定义和执行记录`}>{firstCol ? conditionOf(job, firstCol) ?? '—' : job.name}</button>
                       {runningJobs.has(job.id) ? <Badge tone="brand">执行中</Badge> : null}
-                      {group && isGroupFolded(group) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleGroup(group)} title="展开这一组">另 {group.rows.length - 1} 个</button> : null}
+                      {service && isServiceFolded(service) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleService(service)} title={`展开这个${SERVICE}`}>另 {service.rows.length - 1} 个</button> : group && isGroupFolded(group) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleGroup(group)} title="展开这一组">另 {group.rows.length - 1} 个</button> : null}
                     </div>
                     {job.old ? <div className="nw-dim nw-jt-old" title="迁移到团队目标以前的名称；迁移完就不再显示">原名 {job.old.name}</div> : null}
                   </th>
@@ -673,16 +707,15 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
 }
 
 /**
- * A row's place in its group, left of the name: an open group's first row
- * holds a bracket spanning the group with ⊟ on it; a folded one ⊞; a job
- * alone nothing.
+ * A row's place in its group (or service), left of the name: an open group's
+ * first row holds a bracket spanning its `span` rows shown with ⊟ on it; a
+ * folded one ⊞; a job alone nothing.
  */
-function GroupCell({ group, at, folded, onToggle }) {
-  if (!group) return <td className="nw-jt-grp" />
+function GroupCell({ group, at, span, folded, onToggle, what, className = '' }) {
+  if (!group) return <td className={`nw-jt-grp ${className}`} />
   if (!folded && at > 0) return null
-  const what = `${group.label ? `「${group.label}」` : ''}这一组 ${group.rows.length} 个作业`
   return (
-    <td className={`nw-jt-grp${folded ? '' : ' nw-jt-grp-open'}`} rowSpan={folded ? 1 : group.rows.length}>
+    <td className={`nw-jt-grp ${className}${folded ? '' : ' nw-jt-grp-open'}`} rowSpan={folded ? 1 : span}>
       {folded ? null : <span className="nw-jt-bracket" aria-hidden="true" />}
       <button type="button" className="nw-jt-grp-btn" onClick={onToggle} title={folded ? `展开${what}` : `折叠${what}，只显示第一行`} aria-label={folded ? `展开${what}` : `折叠${what}`} aria-expanded={!folded}>
         <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="0.75" y="0.75" width="10.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d={folded ? 'M3.5 6h5M6 3.5v5' : 'M3.5 6h5'} stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>

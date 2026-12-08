@@ -365,11 +365,13 @@ const conditionOf = (job, name) => job.conditions.find(item => item.name === nam
 
 /**
  * The job table's own order: the condition names as the oldest jobs write
- * them (服务, 机器, 分支); each name's values by name, numbers by size (2
- * before 10), so alike values sit together. Jobs of one service sit together
- * and read left to right.
+ * them (服务, 机器, 分支), the columns; each name's values by name, numbers by
+ * size (2 before 10), so alike values sit together. Rows sort by the columns
+ * left to right, but a feature marked 相邻对比 (形态) last, so jobs differing
+ * only in it sit together. A job without a condition comes before those with
+ * one (no 特性a, then 特性a).
  */
-function tableOrder(jobs) {
+function tableOrder(jobs, features) {
   const names = []
   const values = new Map()
   for (const job of [...jobs].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))) {
@@ -383,8 +385,11 @@ function tableOrder(jobs) {
   }
   const byName = (a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })
   const ranks = new Map([...values].map(([name, set]) => [name, new Map([...set].sort(byName).map((value, index) => [value, index]))]))
+  const adjacent = new Set(features.filter(feature => feature.adjacent).map(feature => feature.name))
   return {
     names,
+    sortNames: [...names.filter(name => !adjacent.has(name)), ...names.filter(name => adjacent.has(name))],
+    adjacent: names.filter(name => adjacent.has(name)),
     rank: (name, value) => ranks.get(name)?.get(value) ?? null,
     values: name => [...(ranks.get(name)?.keys() ?? [])],
   }
@@ -421,10 +426,10 @@ function sortValue(row, key) {
 
 function compareRows(a, b, { key, dir }, order) {
   if (key === 'default') {
-    for (const name of order.names) {
+    for (const name of order.sortNames) {
       const x = order.rank(name, conditionOf(a.job, name))
       const y = order.rank(name, conditionOf(b.job, name))
-      if (x !== y) return x === null ? 1 : y === null ? -1 : x - y
+      if (x !== y) return x === null ? -1 : y === null ? 1 : x - y
     }
     return (a.job.createdAt ?? 0) - (b.job.createdAt ?? 0)
   }
@@ -464,14 +469,14 @@ function ConditionUsed({ job, name }) {
   return used ? <div><InputChips inputs={{ [name]: used }} title="上一次执行用的" bare /></div> : null
 }
 
-function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, fill }) {
+function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, fill }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
   const set = patch => setFilters(current => ({ ...current, ...patch }))
 
   const rows = jobs.map(job => ({ job, latest: latestGoals(job.runs), last: job.runs[0] ?? null }))
-  const order = tableOrder(jobs)
+  const order = tableOrder(jobs, features)
   const conditionNames = order.names
   const needle = filters.query.trim().toLowerCase()
   const visible = rows.filter(({ job, latest }) => {
@@ -524,7 +529,7 @@ function JobTable({ jobs, running, other, onOpenJob, onOpenOther, rerun, onCreat
           {GOAL_FILTERS.map(([value, label]) => <option key={value} value={value}>{value === 'all' ? '目标：全部' : label}</option>)}
         </select>
         {filtered ? <button type="button" className="nw-link" onClick={() => set({ query: '', conditions: {}, goal: 'all' })}>清除筛选</button> : null}
-        {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title="按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排" onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
+        {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title={`按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排${order.adjacent.length ? `；${order.adjacent.join('、')}最后排，只差它的作业挨在一起` : ''}`} onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
         <span className="nw-dim nw-push">显示 {visible.length}/{jobs.length} 个作业</span>
         <button
           type="button"
@@ -1221,7 +1226,7 @@ export function NightshiftOverview(props) {
   } else if (jobs.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} fill={fill} />
+    main = <JobTable jobs={jobs} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} fill={fill} />
   }
 
   return (

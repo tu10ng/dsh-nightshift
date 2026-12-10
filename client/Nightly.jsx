@@ -1,9 +1,11 @@
 import React from 'react'
 
+import { machinePoolText, machineTokens, sameMachineCards, taskMachineCards, withMachineCards } from '../lib/machine-resources.js'
 import { sameScope, scopeText } from '../lib/scope.js'
 import { request } from './api.js'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
 import { ScopeGrid } from './Scope.jsx'
+import { cardLane, layout } from './timeline.js'
 import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
 
 /**
@@ -12,8 +14,8 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * A night reads as four steps (生成 → 确认 → 开跑 → 看结果). The Router writes
  * the plan task by task, each shown as it is saved, and says when it is
  * written; the user adjusts it on the page (jobs out, jobs in, which goals
- * and rows a job tests, the machines, picked from the server strip's free
- * cards or typed), each change only noted and undoable, then hands them all
+ * and rows a job tests, the machines and cards, picked from the server strip
+ * or typed), each change only noted and undoable, then hands them all
  * to the Router at once and confirms what it writes.
  * There is one night at a time. Before it is made (`NextNight`) the user adds
  * jobs to it (创建夜航 on the job table, or here), each with what it tests,
@@ -33,7 +35,6 @@ const STEPS = ['生成计划', '你来确认', '到点开跑', '看结果']
 const two = value => String(value).padStart(2, '0')
 const hhmm = at => { const date = new Date(at); return `${two(date.getHours())}:${two(date.getMinutes())}` }
 const dayLabel = date => { const [year, month, day] = date.split('-').map(Number); return `${month}月${day}日 周${WEEKDAYS[new Date(year, month - 1, day).getDay()]}` }
-const machineTokens = value => String(value ?? '').split(/[\s+,，、;；/]+/).map(item => item.trim()).filter(Boolean)
 const minutesText = value => (value >= 60 ? `${Math.floor(value / 60)} 小时${value % 60 ? ` ${Math.round(value % 60)} 分` : ''}` : `${Math.max(1, Math.round(value))} 分钟`)
 const until = (at, now) => minutesText(Math.max(0, (at - now) / 60_000))
 const conditionsLine = conditions => (conditions ?? []).map(item => item.value).join(' · ')
@@ -86,13 +87,24 @@ function useNow() {
   return now
 }
 
-/** The server strip's last query, for picking machines by their free cards; nothing when it isn't set up here. */
+/** The server strip's query, followed while pending so a night opened just after DSH starts still gets its cards. */
 function useServerCards() {
   const [servers, setServers] = React.useState([])
   React.useEffect(() => {
     let cancelled = false
-    request('/servers').then(data => { if (!cancelled && data.configured && !data.approval) setServers(data.servers.filter(server => !server.hidden)) }, () => {})
-    return () => { cancelled = true }
+    let timer = null
+    const load = async () => {
+      try {
+        const data = await request('/servers')
+        if (cancelled) return
+        if (data.configured && !data.approval) setServers(data.servers.filter(server => !server.hidden))
+        if (data.pending) timer = window.setTimeout(load, 500)
+      } catch {
+        // The picker keeps its typed-machine fallback when the query isn't set up.
+      }
+    }
+    void load()
+    return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer) }
   }, [])
   return servers
 }
@@ -141,56 +153,112 @@ function StepStrip({ step, done }) {
 // ------------------------------------------------------------ machines
 
 /**
- * The machines free tonight as chips; 「+ 机器」 picks more from the server
- * strip (each with its free cards) or takes a name typed in. Chips not in
- * `base` (the machines before the user's changes) are marked as new.
+ * Tonight's authorized resources as chips. The machine row selects a whole
+ * machine; its card buttons select a subset, free or busy. The popup stays open
+ * through saves until 完成. Chips changed from `base` are marked as new.
  */
-function MachinePicker({ value, onChange, servers, disabled = false, label = '今晚的机器', base = null }) {
+function MachinePicker({ value, machineCards = {}, onChange, servers, disabled = false, saving = false, label = '今晚的机器', base = null, baseMachineCards = {} }) {
   const [typed, setTyped] = React.useState('')
-  const menu = React.useRef(null)
-  const byName = new Map(servers.map(server => [server.name, server]))
-  const free = server => (server?.cards ? `${server.cards.filter(card => card.free).length}/${server.cards.length}` : null)
-  const toggle = name => onChange(value.includes(name) ? value.filter(item => item !== name) : [...value, name])
+  const [open, setOpen] = React.useState(false)
+  const emit = (machines, cards) => onChange({ machines, machineCards: cards })
+  const toggle = name => {
+    const whole = value.includes(name) && !Array.isArray(machineCards[name])
+    const cards = withMachineCards(machineCards, name, null)
+    if (whole) emit(value.filter(item => item !== name), cards)
+    // From no selection or a partial one, the machine row selects 整台.
+    else emit(value.includes(name) ? [...value] : [...value, name], cards)
+  }
+  const toggleCard = (server, label) => {
+    const name = server.name
+    const selected = value.includes(name)
+    const current = selected && Array.isArray(machineCards[name]) ? machineCards[name] : null
+    // From 整台, unchecking one card leaves an explicit list of the others.
+    const next = !selected
+      ? [label]
+      : current === null
+        ? server.cards.map(card => card.label).filter(card => card !== label)
+        : current.includes(label)
+          ? current.filter(card => card !== label)
+          : [...current, label]
+    let machines = selected ? [...value] : [...value, name]
+    if (next.length === 0) machines = machines.filter(item => item !== name)
+    const cards = withMachineCards(machineCards, name, next.length ? next : null)
+    emit(machines, cards)
+  }
   const add = () => {
     const names = machineTokens(typed).filter(name => !value.includes(name))
-    if (names.length) onChange([...value, ...names])
+    if (names.length) emit([...value, ...names], { ...machineCards })
     setTyped('')
   }
   return (
     <div className="nw-mpick">
       <span className="nw-mpick-label">{label}</span>
       {value.length === 0 ? <span className="nw-dim">还没选</span> : null}
-      {value.map(name => (
-        <span key={name} className={`nw-mchip${base && !base.includes(name) ? ' nw-mchip-new' : ''}`} title={byName.get(name)?.cards ? `${name}：现在空闲 ${free(byName.get(name))} 张卡` : name}>
-          <strong>{name}</strong>
-          {free(byName.get(name)) && !disabled ? <span className="nw-dim">空闲 {free(byName.get(name))}</span> : null}
-          {disabled ? null : <button type="button" className="nw-mchip-x" aria-label={`去掉 ${name}`} onClick={() => toggle(name)}>×</button>}
-        </span>
-      ))}
+      {value.map(name => {
+        const cards = Array.isArray(machineCards[name]) ? machineCards[name] : null
+        const before = base?.includes(name) ? (Array.isArray(baseMachineCards[name]) ? { [name]: baseMachineCards[name] } : {}) : null
+        const changed = before === null || !sameMachineCards(cards ? { [name]: cards } : {}, before)
+        return (
+          <span key={name} className={`nw-mchip${base && changed ? ' nw-mchip-new' : ''}`} title={`${name}：${cards ? `仅授权卡 ${cards.join('、')}` : '整台可用'}`}>
+            <strong>{name}</strong>
+            <span className="nw-dim">{cards ? `卡 ${cards.join(',')}` : '整台'}</span>
+            {disabled ? null : <button type="button" className="nw-mchip-x" aria-label={`去掉 ${name}`} disabled={saving} onClick={() => toggle(name)}>×</button>}
+          </span>
+        )
+      })}
       {disabled ? null : (
-        <details className="nw-mpick-add" ref={menu}>
-          <summary className="nw-link">+ 机器</summary>
+        <details className="nw-mpick-add" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+          <summary className="nw-link">+ 机器 / 卡</summary>
           <div className="nw-mpick-menu">
             {servers.length ? (
               <>
-                <p className="nw-hint">服务器卡片上的机器，实心是空闲的卡：</p>
+                <p className="nw-hint">点机器选整台，点卡只选部分卡；选中了打勾。实心是空闲，空心是占用，两种都可以选。选择时这里不会关闭。</p>
                 <div className="nw-mpick-servers">
-                  {servers.map(server => (
-                    <label key={server.name} className={`nw-mpick-server${value.includes(server.name) ? ' nw-on' : ''}`}>
-                      <input type="checkbox" checked={value.includes(server.name)} onChange={() => toggle(server.name)} />
-                      <strong>{server.name}</strong>
-                      {server.cards ? (
-                        <span className="nw-srv-pill">{server.cards.map((card, index) => <i key={index} className={`nw-slot${card.free ? ' nw-slot-free' : ''}`} />)}</span>
-                      ) : <span className="nw-dim">查不到</span>}
-                    </label>
-                  ))}
+                  {servers.map(server => {
+                    const selected = value.includes(server.name)
+                    const cards = selected && Array.isArray(machineCards[server.name]) ? machineCards[server.name] : null
+                    return (
+                      <div key={server.name} className={`nw-mpick-server${selected ? ' nw-on' : ''}`}>
+                        <label className="nw-mpick-machine">
+                          <input
+                            type="checkbox"
+                            checked={selected && cards === null}
+                            ref={input => { if (input) input.indeterminate = selected && cards !== null }}
+                            disabled={saving}
+                            aria-label={`${server.name} 整台`}
+                            onChange={() => toggle(server.name)}
+                          />
+                          <strong>{server.name}</strong>
+                        </label>
+                        {server.cards ? (
+                          <span className="nw-srv-pill" title={selected ? (cards ? `只选了卡 ${cards.join('、')}` : '整台可用') : '点机器选整台，点卡只选部分卡'}>
+                            {server.cards.map((card, index) => {
+                              const picked = selected && (cards === null || cards.includes(card.label))
+                              return (
+                                <button
+                                  key={`${card.label}:${index}`}
+                                  type="button"
+                                  className={`nw-slot nw-mpick-card${card.free ? ' nw-slot-free' : ''}${picked ? ' nw-mpick-card-on' : ''}`}
+                                  aria-label={`${server.name} 卡 ${card.label}，${card.free ? '空闲' : '占用'}，${picked ? '已选' : '未选'}`}
+                                  aria-pressed={picked}
+                                  disabled={saving}
+                                  title={`卡 ${card.label}：${card.free ? '空闲' : '占用'}，${picked ? '已选，点击取消' : '未选，点击选择'}${card.note ? `\n${card.note}` : ''}`}
+                                  onClick={() => toggleCard(server, card.label)}
+                                >{picked ? '✓' : ''}</button>
+                              )
+                            })}
+                          </span>
+                        ) : <span className="nw-dim">查不到卡，只能选整台</span>}
+                      </div>
+                    )
+                  })}
                 </div>
               </>
-            ) : <p className="nw-hint">服务器卡片没有设查询命令，直接写机器名称：</p>}
+            ) : <p className="nw-hint">服务器卡片没有设查询命令，直接写机器名称（整台）：</p>}
             <div className="nw-row">
-              <input className="nw-input" value={typed} placeholder="机器名称，多台用空格或 + 隔开" onChange={event => setTyped(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
-              <button type="button" className="nw-btn nw-btn-sm" disabled={!typed.trim()} onClick={add}>添加</button>
-              <button type="button" className="nw-link" onClick={() => { if (menu.current) menu.current.open = false }}>完成</button>
+              <input className="nw-input" value={typed} disabled={saving} placeholder="机器名称，多台用空格或 + 隔开" onChange={event => setTyped(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
+              <button type="button" className="nw-btn nw-btn-sm" disabled={saving || !typed.trim()} onClick={add}>添加</button>
+              <button type="button" className="nw-link" onClick={() => setOpen(false)}>完成</button>
             </div>
           </div>
         </details>
@@ -201,51 +269,17 @@ function MachinePicker({ value, onChange, servers, disabled = false, label = '�
 
 // ------------------------------------------------------------ timeline
 
-/**
- * When each job would run: tasks in plan order, each on its machines after
- * what is already there and after its dependencies, for its usual time (else
- * its limit). Started tasks sit where they really ran.
- */
-function layout(tasks, run, feature, origin, now) {
-  const laneEnd = new Map()
-  const taskEnd = new Map()
-  const bars = []
-  for (const task of tasks) {
-    const machines = machineTokens(task.inputs?.[feature])
-    const lanes = machines.length ? machines : ['（未指定）']
-    const state = run?.tasks?.[task.id]
-    const minutes = task.typicalMinutes ?? task.limitMinutes ?? 10
-    const length = Math.max(minutes, 1) * 60_000
-    let start
-    let end
-    if (state?.startedAt) {
-      start = state.startedAt
-      end = state.endedAt ?? Math.max(now, start + length)
-    } else {
-      start = Math.max(run ? now : origin, ...lanes.map(lane => laneEnd.get(lane) ?? 0), ...task.dependsOn.map(id => taskEnd.get(id) ?? 0))
-      end = start + length
-    }
-    for (const lane of lanes) laneEnd.set(lane, Math.max(laneEnd.get(lane) ?? 0, end))
-    taskEnd.set(task.id, end)
-    bars.push({ task, lanes, start, end, state, measured: task.typicalMinutes !== null })
-  }
-  const from = Math.min(origin, ...bars.map(bar => bar.start))
-  // A plan gets at least half an hour of axis; a night that ran gets its own length.
-  const ran = bars.every(bar => bar.state?.endedAt)
-  const to = Math.max(from + (ran ? 2 : 30) * 60_000, ...bars.map(bar => bar.end))
-  return { bars, from, to, lanes: [...laneEnd.keys()] }
-}
-
 function barTone(state) {
   if (!state) return 'plan'
   if (state.outcome === 'failed' || state.outcome === 'blocked') return 'error'
   return { pending: 'plan', running: 'brand', review: 'warn', accepted: 'success', skipped: 'muted', cancelled: 'muted' }[state.status] ?? 'plan'
 }
 
-function Timeline({ tasks, run, machines, feature, origin, now }) {
+function Timeline({ tasks, run, night, origin, now }) {
   if (tasks.length === 0) return null
-  const { bars, from, to, lanes } = layout(tasks, run, feature, origin, now)
-  const order = [...machines.filter(name => lanes.includes(name)), ...lanes.filter(name => !machines.includes(name))]
+  const { bars, from, to, lanes } = layout(tasks, run, night, origin, now)
+  const available = night.machines.flatMap(name => Array.isArray(night.machineCards?.[name]) ? night.machineCards[name].map(card => cardLane(name, card)) : [name])
+  const order = [...available.filter(name => lanes.includes(name)), ...lanes.filter(name => !available.includes(name))]
   const span = to - from
   const step = [1, 5, 15, 30, 60, 120, 240].map(value => value * 60_000).find(value => span / value <= 8) ?? 480 * 60_000
   const ticks = []
@@ -262,7 +296,7 @@ function Timeline({ tasks, run, machines, feature, origin, now }) {
       </div>
       {order.map(lane => (
         <div key={lane} className="nw-tl-lane">
-          <span className={`nw-tl-name${machines.includes(lane) || lane === '（未指定）' ? '' : ' nw-tl-outside'}`} title={machines.includes(lane) ? lane : `${lane}：不在今晚的机器里`}>{lane}</span>
+          <span className={`nw-tl-name${available.includes(lane) || lane === '（未指定）' ? '' : ' nw-tl-outside'}`} title={available.includes(lane) ? lane : `${lane}：不在今晚授权的资源里`}>{lane}</span>
           <div className="nw-tl-track">
             {ticks.map(at => <i key={at} className="nw-tl-grid" style={{ left: x(at) }} />)}
             {run?.status === 'running' && now > from && now < to ? <i className="nw-tl-now" style={{ left: x(now) }} /> : null}
@@ -271,7 +305,7 @@ function Timeline({ tasks, run, machines, feature, origin, now }) {
                 key={bar.task.id}
                 className={`nw-tl-bar nw-tl-${barTone(bar.state)}`}
                 style={{ left: x(bar.start), width: `max(${((bar.end - bar.start) / span) * 100}%, 4px)` }}
-                title={`${bar.task.job?.name ?? bar.task.title}\n${hhmm(bar.start)}–${hhmm(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}${bar.lanes.length > 1 ? `\n机器 ${bar.lanes.join('+')}` : ''}`}
+                title={`${bar.task.job?.name ?? bar.task.title}\n${hhmm(bar.start)}–${hhmm(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}${bar.lanes.length > 1 ? `\n资源 ${bar.lanes.join(' + ')}` : ''}`}
               >
                 {bar.task.job?.name ?? bar.task.title}
               </span>
@@ -282,7 +316,7 @@ function Timeline({ tasks, run, machines, feature, origin, now }) {
       <p className="nw-hint">
         {run?.status === 'finished' || run?.status === 'stopped'
           ? `${hhmm(run.startedAt)} 开始，${run.endedAt ? `${hhmm(run.endedAt)} 结束` : ''}`
-          : `预计 ${hhmm(to)} 全部跑完。同一台机器上的作业排在一起，按各作业以往的耗时估计${guessed ? '，没测过的按计划的时限' : ''}；实际顺序由 Router 安排。`}
+          : `预计 ${hhmm(to)} 全部跑完。同一台机器上同一张卡的作业排在一起，不同卡可以并行；按各作业以往的耗时估计${guessed ? '，没测过的按计划的时限' : ''}，实际顺序由 Router 安排。`}
       </p>
     </div>
   )
@@ -368,6 +402,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
         const state = run?.tasks?.[task.id]
         const badge = state ? taskBadge(state) : null
         const machines = machineTokens(task.inputs?.[machineFeature])
+        const cards = taskMachineCards(task, night)
         const minutes = task.typicalMinutes ?? task.limitMinutes
         const took = state?.startedAt && state.endedAt ? (state.endedAt - state.startedAt) / 60_000 : null
         const out = task.job ? dropping.get(task.job.id) : null
@@ -378,7 +413,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
               <div className="nw-night-line">
                 <strong>{task.job?.name ?? task.title}</strong>
                 {task.job && besideName(task.job) ? <span className="nw-dim">{besideName(task.job)}</span> : null}
-                {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm">{name}</span>)}</span> : null}
+                {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm" title={Array.isArray(cards[name]) ? `${name} 只能使用卡 ${cards[name].join('、')}` : `${name} 整台可用`}>{name}{Array.isArray(cards[name]) ? ` · 卡 ${cards[name].join(',')}` : ''}</span>)}</span> : null}
                 {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
                 {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
               </div>
@@ -411,7 +446,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
           <i className="nw-night-mark nw-night-mark-add" aria-hidden="true" />
           <div className="nw-night-main">
             <div className="nw-night-line"><strong>{job.name}</strong><Badge tone="brand">{job.sent ? '将加上 · 已交给 Router' : '将加上'}</Badge></div>
-            <div className="nw-night-why">{job.sent ? `Router 正在把它${night.run?.status === 'running' ? '加进这次执行' : '排进计划'}` : `交给 Router 后${night.run?.status === 'running' ? '加进这次执行' : '排进计划'}，机器由它分`}</div>
+            <div className="nw-night-why">{job.sent ? `Router 正在把它${night.run?.status === 'running' ? '加进这次执行' : '排进计划'}` : `交给 Router 后${night.run?.status === 'running' ? '加进这次执行' : '排进计划'}，机器和卡由它分`}</div>
             <ScopeRow goals={goalsOf(job.id)} scope={coming.scope.get(job.id)?.scope ?? null} before={null} change={null} editable={addable && !job.sent} adjust={adjust} jobId={job.id} />
           </div>
           {addable && !job.sent ? <button type="button" className="nw-btn nw-btn-sm" disabled={adjust.busy} onClick={() => adjust.job(job.id, 'undo')}>撤回</button> : null}
@@ -475,18 +510,14 @@ function AddJob({ jobs, night, adjust }) {
 
 /** The changes noted on the page, in one line: 去掉 A；加上 B；机器去掉 194. Jobs carry their conditions, since names repeat. */
 function adjustText(night, jobs = []) {
-  const { drop, add, scope, machines } = night.adjust
+  const { drop, add, scope, machines, machineCards } = night.adjust
   const named = job => jobText({ ...job, conditions: jobs.find(item => item.id === job.id)?.conditions ?? [] })
   const parts = []
   if (drop.length) parts.push(`去掉 ${drop.map(named).join('、')}`)
   if (add.length) parts.push(`加上 ${add.map(named).join('、')}${scope.some(item => add.some(job => job.id === item.id)) ? `（${scope.filter(item => add.some(job => job.id === item.id)).map(item => `${item.name}只测 ${scopeText(item.scope)}`).join('；')}）` : ''}`)
   for (const item of scope.filter(entry => !add.some(job => job.id === entry.id))) parts.push(`${named(item)}${item.scope ? `只测 ${scopeText(item.scope)}` : '改回测全部目标'}`)
-  if (machines) {
-    const gone = night.machines.filter(name => !machines.includes(name))
-    const added = machines.filter(name => !night.machines.includes(name))
-    parts.push(`机器${gone.length ? `去掉 ${gone.join('、')}` : ''}${gone.length && added.length ? '、' : ''}${added.length ? `加上 ${added.join('、')}` : ''}`)
-  }
-  return { count: drop.length + add.length + scope.filter(item => !add.some(job => job.id === item.id)).length + (machines ? 1 : 0), text: parts.join('；') }
+  if (machines || machineCards) parts.push(`授权资源改成 ${machinePoolText(machines ?? night.machines, machineCards ?? night.machineCards)}`)
+  return { count: drop.length + add.length + scope.filter(item => !add.some(job => job.id === item.id)).length + (machines || machineCards ? 1 : 0), text: parts.join('；') }
 }
 
 function PrList({ prs }) {
@@ -558,11 +589,14 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       {current ? <StepStrip step={status.step} done={done} /> : null}
       <MachinePicker
         value={night.adjust.machines ?? night.machines}
+        machineCards={night.adjust.machineCards ?? night.machineCards}
         base={night.machines}
-        label="机器"
+        baseMachineCards={night.machineCards}
+        label="机器和卡"
         servers={servers}
         disabled={!editable}
-        onChange={machines => act('adjust:machines', { action: 'adjust', machines })}
+        saving={Boolean(busy)}
+        onChange={({ machines, machineCards }) => act('adjust:machines', { action: 'adjust', machines, machineCards })}
       />
       {night.problems.length && !night.updating ? (
         <div className="nw-alert nw-alert-warn" role="alert"><span>{running ? '计划还没照你的调整改好' : '还不能确认'}：{night.problems.join('；')}。</span></div>
@@ -572,7 +606,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       ) : null}
       {plan ? (
         <>
-          <Timeline tasks={plan.tasks} run={night.run} machines={night.machines} feature={night.machineFeature} origin={origin} now={now} />
+          <Timeline tasks={plan.tasks} run={night.run} night={night} origin={origin} now={now} />
           <div className="nw-night-section">
             <span className="nw-night-section-title">要跑 <span className="nw-dim">{plan.tasks.length}</span></span>
             {addable && data ? <AddJob jobs={data.jobs} night={night} adjust={adjust} /> : null}
@@ -668,7 +702,7 @@ function NextNight({ data, act, busy, now, servers }) {
         <span className="nw-night-status nw-tone-muted">{data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}{data.preparing ? '正在生成' : '还没生成'}</span>
       </div>
       <StepStrip step={0} done={false} />
-      <MachinePicker value={pending.machines} servers={servers} onChange={machines => save({ machines })} label="机器" disabled={working} />
+      <MachinePicker value={pending.machines} machineCards={pending.machineCards} servers={servers} onChange={({ machines, machineCards }) => save({ machines, machineCards })} label="机器和卡" disabled={data.preparing} saving={Boolean(busy)} />
       <div className="nw-create-when">
         <span className="nw-mpick-label">什么时候跑</span>
         <span className="nw-seg" role="radiogroup" aria-label="什么时候跑">
@@ -701,7 +735,7 @@ function NextNight({ data, act, busy, now, servers }) {
                   <div className="nw-night-line">
                     <strong>{job.name}</strong>
                     {besideName(job) ? <span className="nw-dim">{besideName(job)}</span> : null}
-                    {job.inputs?.some(item => item.name === feature) ? <span className="nw-dim">· {feature}由 Router 从上面的机器里分</span> : null}
+                    {job.inputs?.some(item => item.name === feature) ? <span className="nw-dim">· {feature}和卡由 Router 从上面的授权范围里分</span> : null}
                   </div>
                   {asked.length ? (
                     <div className="nw-draft-inputs">
@@ -729,7 +763,7 @@ function NextNight({ data, act, busy, now, servers }) {
         </ul>
       )}
       <div className="nw-row nw-night-actions">
-        <button type="button" className="nw-btn nw-btn-primary" disabled={working || empty || pending.machines.length === 0} title={empty ? '先加作业' : pending.machines.length === 0 ? '先选机器' : 'Router 把这些作业排到机器上，出好计划后在这里确认'} onClick={() => act('prepare', { action: 'prepare' })}>
+        <button type="button" className="nw-btn nw-btn-primary" disabled={working || empty || pending.machines.length === 0} title={empty ? '先加作业' : pending.machines.length === 0 ? '先选机器' : 'Router 把这些作业排到今晚授权的机器和卡上，出好计划后在这里确认'} onClick={() => act('prepare', { action: 'prepare' })}>
           {busy === 'prepare' || data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}
           现在生成
         </button>
@@ -832,15 +866,15 @@ function Settings({ data, act, busy, servers, onClose }) {
       </div>
 
       <div className="nw-set-row">
-        <span className="nw-set-label">机器</span>
+        <span className="nw-set-label">机器和卡</span>
         <div className="nw-set-value">
-          <MachinePicker label="默认" value={form.machines} servers={servers} onChange={machines => set({ machines })} />
+          <MachinePicker label="默认" value={form.machines} machineCards={form.machineCards} servers={servers} onChange={({ machines, machineCards }) => set({ machines, machineCards })} />
           <label className="nw-set-inline">作业条件里表示机器的特性
             <select className="nw-input" value={form.machineFeature} onChange={event => set({ machineFeature: event.target.value })}>
               {[...new Set([form.machineFeature, ...inputFeatures.map(feature => feature.name)])].map(name => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
-          <p className="nw-hint">每晚生成前可以改。Router 只能从当晚的机器里挑，超出的计划会被拒绝。</p>
+          <p className="nw-hint">每晚生成前可以改。点机器选整台，点卡只授权部分卡；Router 和 Worker 都不能超出，超出的计划会被拒绝。</p>
         </div>
       </div>
 
@@ -921,7 +955,7 @@ function SettingsLine({ data, onEdit }) {
       <span>执行机 <strong>{shared.runner || '未指定'}</strong></span>
       <span>{shared.prepareAt || '—'} 生成 · {shared.startAt || '—'} 开跑</span>
       <span>名单 {shared.jobs.length} 个作业</span>
-      <span>默认机器 {shared.machines.join('、') || '无'}</span>
+      <span>默认资源 {machinePoolText(shared.machines, shared.machineCards) || '无'}</span>
       <span>{shared.prCommand ? 'PR 查询已设' : <span className="nw-warn-text">没设 PR 查询</span>}</span>
       <button type="button" className="nw-link nw-push" onClick={onEdit}>修改</button>
     </section>

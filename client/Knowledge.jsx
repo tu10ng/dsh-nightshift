@@ -79,13 +79,14 @@ function SyncLine({ sync, busy, onSync }) {
   let state
   if (sync.syncing) state = '正在同步…'
   else if (sync.pending) state = '有执行在进行，结束后同步'
-  else if (sync.error) state = `同步失败：${sync.error}`
+  else if (sync.error) state = `同步失败：${sync.error}${sync.conflicts.length ? `；还有 ${sync.conflicts.length} 个冲突待解决` : ''}`
+  else if (sync.conflicts.length) state = `${sync.at ? `${formatTime(sync.at)}：` : ''}${sync.summary || `还有 ${sync.conflicts.length} 个冲突待解决`}`
   else if (sync.at) state = `${formatTime(sync.at)} 同步${sync.summary ? `（${sync.summary}）` : ''}`
   else state = '还没有同步过'
   return (
     <>
-      <span className={sync.error && !sync.syncing ? 'nw-error-text' : 'nw-dim'} title={sync.error ?? ''}>{state}</span>
-      <Button small busy={busy || sync.syncing} disabled={sync.busy} title={sync.busy ? '有执行在进行时不同步' : '和 wiki 对一次'} onClick={onSync}>同步</Button>
+      <span className={(sync.error || sync.conflicts.length) && !sync.syncing ? 'nw-error-text' : 'nw-dim'} title={sync.error ?? ''}>{state}</span>
+      <Button small busy={busy || sync.syncing} disabled={sync.busy} title={sync.busy ? '有执行在进行时不同步' : sync.conflicts.length ? '重新检查；在 Wiki 里合并并保存后，点这里拉取解决结果' : '和 wiki 对一次'} onClick={onSync}>同步</Button>
     </>
   )
 }
@@ -118,9 +119,10 @@ function Settings({ sync, onSaved }) {
   )
 }
 
-function Conflicts({ sync, onResolved }) {
+function Conflicts({ sync, onResolved, openSession }) {
   const [shown, setShown] = React.useState(null)
   const [error, setError] = React.useState(null)
+  const [delegating, setDelegating] = React.useState('')
   const look = id => request(`/knowledge/conflict?id=${encodeURIComponent(id)}`).then(setShown, cause => setError(cause.message))
   const pick = async (id, side) => {
     setError(null)
@@ -131,23 +133,44 @@ function Conflicts({ sync, onResolved }) {
       setError(cause.message)
     }
   }
+  const delegate = async id => {
+    setDelegating(id)
+    setError(null)
+    try {
+      const { sessionId } = await request('/knowledge', { method: 'POST', body: { action: 'delegate', entry: id } })
+      openSession?.(sessionId)
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setDelegating('')
+    }
+  }
   return (
     <section className="nw-card nw-knowledge-conflicts">
       <div className="nw-card-head"><h3>冲突 {sync.conflicts.length}</h3></div>
-      <p className="nw-hint">这些条目（或作业、特性）在本机和 wiki 上都改过，没有自动合并。看过 wiki 上的版本后选一边；要两边都留，先在 wiki 上合并好再选「用 wiki 的」。</p>
+      <p className="nw-hint">这些页面在本机和 Wiki 上都改过。可以让 Router 读取双方原文并自动合并；也可以点「在 Wiki 里解决」，手动合并并保存后再点「同步」，Wiki 上的新保存会作为解决结果拉回本机。明确只要某一边时，也可以直接选边。</p>
       <ul className="nw-ov-list">
         {sync.conflicts.map(item => (
           <li key={item.id}>
             <strong className="nw-ov-grow">{item.title && item.title !== item.id ? <>{item.title} <span className="nw-dim">{item.id}</span></> : item.id}</strong>
-            <span className="nw-dim">{item.author ? `${item.author} 在 wiki 上改过` : ''}</span>
-            <button type="button" className="nw-link" onClick={() => look(item.id)}>看 wiki 的版本</button>
-            <button type="button" className="nw-link" onClick={() => pick(item.id, 'wiki')}>用 wiki 的</button>
-            <button type="button" className="nw-link" onClick={() => pick(item.id, 'local')}>用本机的</button>
+            <span className="nw-dim">{item.author ? `${item.author} 在 Wiki 上改过` : ''}</span>
+            <button type="button" className="nw-link" onClick={() => look(item.id)}>对比双方版本</button>
+            <button type="button" className="nw-link" disabled={Boolean(delegating) || sync.busy || !openSession} title={sync.busy ? '有执行在进行，结束后再解决' : '新开一个 Router 会话，自动读取、合并并同步'} onClick={() => delegate(item.id)}>{delegating === item.id ? '正在打开…' : '让 Router 合并'}</button>
+            <a className="nw-link" href={wikiPage(sync, item.id, 'e/') ?? undefined} target="_blank" rel="noreferrer">在 Wiki 里解决</a>
+            <button type="button" className="nw-link" disabled={sync.busy || sync.syncing} onClick={() => pick(item.id, 'wiki')}>用 Wiki 的</button>
+            <button type="button" className="nw-link" disabled={sync.busy || sync.syncing} onClick={() => pick(item.id, 'local')}>用本机的</button>
           </li>
         ))}
       </ul>
       {error ? <p className="nw-error-text">{error}</p> : null}
-      {shown ? <div className="nw-template-body"><div className="nw-dim">wiki 上的「{shown.title}」</div><Markdown text={shown.body} /></div> : null}
+      {shown ? (
+        <div className="nw-template-body">
+          <div className="nw-dim">本机的「{shown.title}」</div>
+          {shown.local ? <Markdown text={shown.local.body} /> : <p className="nw-hint">本机没有这个页面。</p>}
+          <div className="nw-dim">Wiki 冲突时的「{shown.title}」</div>
+          <Markdown text={shown.body} />
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -200,7 +223,7 @@ function Personal({ personal, onSaved }) {
 }
 
 /** The sync's state and its 同步 button for the 作业表: the job table goes to the wiki with the knowledge base. */
-export function WikiSync() {
+export function WikiSync({ openSession }) {
   const { data, setData } = useKnowledge()
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState(null)
@@ -217,16 +240,19 @@ export function WikiSync() {
     }
   }
   return (
-    <div className="nw-row nw-wiki-sync">
-      <span className="nw-dim">和 wiki 同步：</span>
-      <SyncLine sync={data.sync} busy={busy} onSync={sync} />
-      {data.sync.url ? <a className="nw-link" href={data.sync.url} target="_blank" rel="noreferrer">打开 wiki</a> : null}
-      {error ? <span className="nw-error-text">{error}</span> : null}
-    </div>
+    <>
+      <div className="nw-row nw-wiki-sync">
+        <span className="nw-dim">和 wiki 同步：</span>
+        <SyncLine sync={data.sync} busy={busy} onSync={sync} />
+        {data.sync.url ? <a className="nw-link" href={data.sync.url} target="_blank" rel="noreferrer">打开 wiki</a> : null}
+        {error ? <span className="nw-error-text">{error}</span> : null}
+      </div>
+      {data.sync.conflicts.length ? <Conflicts sync={data.sync} onResolved={setData} openSession={openSession} /> : null}
+    </>
   )
 }
 
-export function KnowledgeBase({ full = false }) {
+export function KnowledgeBase({ full = false, openSession }) {
   const { data, setData, error, load } = useKnowledge()
   const [query, setQuery] = React.useState('')
   const [syncing, setSyncing] = React.useState(false)
@@ -259,7 +285,7 @@ export function KnowledgeBase({ full = false }) {
       </div>
       {syncError ? <p className="nw-error-text">{syncError}</p> : null}
       {full && (settings || !data.sync.configured) ? <Settings sync={data.sync} onSaved={value => { setData(value); setSettings(false); window.setTimeout(() => void load(), 1_500) }} /> : null}
-      {full && data.sync.conflicts.length ? <Conflicts sync={data.sync} onResolved={setData} /> : null}
+      {full && data.sync.conflicts.length ? <Conflicts sync={data.sync} onResolved={setData} openSession={openSession} /> : null}
       {full && data.personal ? <Personal key={JSON.stringify(data.personal.items.map(item => [item.name, item.value]))} personal={data.personal} onSaved={personal => setData({ ...data, personal })} /> : null}
       {!full ? <p className="nw-hint">知识库是 Router 积累的经验，一类工作一个条目；「常驻」下的是通用规定，每一轮都放进 Router 和 Worker 的上下文；「脚本」是可复用的脚本，本机知识库里各有一份能直接运行的文件。Router 每轮结束后提出改动，你同意后才写入。在 wiki 上编辑、看历史、改回旧版本。</p> : null}
       {data.entries.length === 0 ? <Empty title="知识库还是空的">Router 会在每轮结束后提出要记下的经验，你同意后写进来；也可以直接在 wiki 上新建页面。</Empty> : (

@@ -1351,7 +1351,7 @@ export function NightshiftOverview(props) {
           }}>{label}{id === 'bin' && data?.deleted.length ? <span className="nw-dim"> {data.deleted.length}</span> : null}</button>
         ))}
       </nav>
-      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full /></div> : section === 'nightly' ? (
+      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} /></div> : section === 'nightly' ? (
         <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
       ) : section === 'bin' ? (
         <div className="nw-scroll">
@@ -1370,7 +1370,7 @@ export function NightshiftOverview(props) {
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}
         {!place.jobId && !place.runId ? <ServerStrip /> : null}
-        {!place.jobId && !place.runId ? <WikiSync /> : null}
+        {!place.jobId && !place.runId ? <WikiSync openSession={openSession} /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} onError={setJobError} /> : null}
         {main}
         {data && !place.jobId && !place.runId ? <DeclinedList declined={data.declined ?? []} features={data.features ?? []} undo={undo} /> : null}

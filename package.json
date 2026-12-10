@@ -45,5 +45,8 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "diff": "^9.0.0"
   }
 }

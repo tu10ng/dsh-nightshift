@@ -2,10 +2,10 @@ import React from 'react'
 
 import { machinePoolText, machineTokens, sameMachineCards, taskMachineCards, withMachineCards } from '../lib/machine-resources.js'
 import { sameScope, scopeText } from '../lib/scope.js'
+import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
 import { ScopeGrid } from './Scope.jsx'
-import { cardLane, layout } from './timeline.js'
 import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
 
 /**
@@ -18,13 +18,15 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * or typed), each change only noted and undoable, then hands them all
  * to the Router at once and confirms what it writes.
  * There is one night at a time. Before it is made (`NextNight`) the user adds
- * jobs to it (创建夜航 on the job table, or here), each with what it tests,
- * and sets its machines and when it runs; 现在生成 (or the runner's clock)
- * makes it. While it runs jobs can still be added, handed to the Router the
- * same way and appended to the run. Before the start it may be given up (放弃).
- * A timeline lays the jobs out on their machines by how long each usually
- * takes, so it shows whether the night fits. Once the night runs, each job's
- * row shows how it went and how its goals moved.
+ * jobs to its 作业单 (创建夜航 on the job table, or here), in the order they
+ * run, each with what it tests, and sets its machines and when it runs;
+ * 现在生成 (or the runner's clock) makes it. The plan keeps the 作业单's order
+ * (a move up or down is noted as any change). While it runs jobs can still be
+ * added and the order changed, handed to the Router the same way. Before the
+ * start it may be given up (放弃). The timeline is the Router's schedule
+ * (`scheduleOf`): the jobs on their machines by how long each usually takes,
+ * so it shows whether the night fits. Once the night runs, each job's row
+ * shows how it went and how its goals moved.
  */
 
 const BUSY_POLL_MS = 2_500
@@ -37,6 +39,8 @@ const hhmm = at => { const date = new Date(at); return `${two(date.getHours())}:
 const dayLabel = date => { const [year, month, day] = date.split('-').map(Number); return `${month}月${day}日 周${WEEKDAYS[new Date(year, month - 1, day).getDay()]}` }
 const minutesText = value => (value >= 60 ? `${Math.floor(value / 60)} 小时${value % 60 ? ` ${Math.round(value % 60)} 分` : ''}` : `${Math.max(1, Math.round(value))} 分钟`)
 const until = (at, now) => minutesText(Math.max(0, (at - now) / 60_000))
+/** A list with two places exchanged. */
+const swap = (list, a, b) => list.map((item, index) => (index === a ? list[b] : index === b ? list[a] : item))
 const conditionsLine = conditions => (conditions ?? []).map(item => item.value).join(' · ')
 /** A job's conditions beside its name, only when the name isn't them already (a record from before jobs were their conditions). */
 const besideName = job => (job.conditions?.length && job.name !== conditionsLine(job.conditions) ? conditionsLine(job.conditions) : '')
@@ -279,9 +283,12 @@ function barTone(state) {
 
 function Timeline({ tasks, run, night, origin, now }) {
   if (tasks.length === 0) return null
-  const { bars, from, to, lanes } = layout(tasks, run, night, origin, now)
-  const available = night.machines.flatMap(name => Array.isArray(night.machineCards?.[name]) ? night.machineCards[name].map(card => cardLane(name, card)) : [name])
-  const order = [...available.filter(name => lanes.includes(name)), ...lanes.filter(name => !available.includes(name))]
+  // A night over is drawn as it ran, up to its end.
+  const ran = Boolean(run) && run.status !== 'running'
+  const schedule = scheduleOf(tasks, { night, states: run?.tasks ?? null, origin, now: ran ? run.endedAt ?? now : now })
+  const { bars, from, lanes, unplaced } = schedule
+  // A plan gets at least half an hour of axis; a night that ran gets its own length.
+  const to = Math.max(from + (ran ? 2 : 30) * 60_000, schedule.to)
   const span = to - from
   const step = [1, 5, 15, 30, 60, 120, 240].map(value => value * 60_000).find(value => span / value <= 8) ?? 480 * 60_000
   const ticks = []
@@ -296,13 +303,13 @@ function Timeline({ tasks, run, night, origin, now }) {
         <span />
         <div className="nw-tl-track">{ticks.map(at => <span key={at} className="nw-tl-tick" style={{ left: x(at) }}>{hhmm(at)}</span>)}</div>
       </div>
-      {order.map(lane => (
-        <div key={lane} className="nw-tl-lane">
-          <span className={`nw-tl-name${available.includes(lane) || lane === '（未指定）' ? '' : ' nw-tl-outside'}`} title={available.includes(lane) ? lane : `${lane}：不在今晚授权的资源里`}>{lane}</span>
+      {lanes.map(lane => (
+        <div key={lane.name} className="nw-tl-lane">
+          <span className={`nw-tl-name${lane.machine === null || night.machines.includes(lane.machine) ? '' : ' nw-tl-outside'}`} title={lane.machine === null || night.machines.includes(lane.machine) ? lane.name : `${lane.name}：不在今晚授权的资源里`}>{lane.name}</span>
           <div className="nw-tl-track">
             {ticks.map(at => <i key={at} className="nw-tl-grid" style={{ left: x(at) }} />)}
             {run?.status === 'running' && now > from && now < to ? <i className="nw-tl-now" style={{ left: x(now) }} /> : null}
-            {bars.filter(bar => bar.lanes.includes(lane)).map(bar => (
+            {bars.filter(bar => bar.lanes.includes(lane.name)).map(bar => (
               <span
                 key={bar.task.id}
                 className={`nw-tl-bar nw-tl-${barTone(bar.state)}`}
@@ -318,7 +325,7 @@ function Timeline({ tasks, run, night, origin, now }) {
       <p className="nw-hint">
         {run?.status === 'finished' || run?.status === 'stopped'
           ? `${hhmm(run.startedAt)} 开始，${run.endedAt ? `${hhmm(run.endedAt)} 结束` : ''}`
-          : `预计 ${hhmm(to)} 全部跑完。同一台机器上同一张卡的作业排在一起，不同卡可以并行；按各作业以往的耗时估计${guessed ? '，没测过的按计划的时限' : ''}，实际顺序由 Router 安排。`}
+          : `${schedule.bars.length ? `预计 ${hhmm(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
       </p>
     </div>
   )
@@ -398,9 +405,23 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
   const coming = onTheWay(night)
   const dropping = new Map(coming.drop.map(job => [job.id, job]))
   const goalsOf = id => jobs.find(job => job.id === id)?.goals ?? []
+  const tasks = orderedTasks(night)
+  // A job's task moves while the night may change: any before the start, one not dispatched while it runs.
+  const movable = task => Boolean(task.job) && (editable || (addable && run?.status === 'running' && run.tasks?.[task.id]?.status === 'pending'))
+  const order = tasks.filter(task => task.job).map(task => task.job.id)
+  /** The order with a task moved before the movable one above it (`step` -1) or after the one below (1). */
+  const moved = (task, step) => {
+    const at = order.indexOf(task.job.id)
+    const others = tasks.filter(item => movable(item) && item !== task).map(item => order.indexOf(item.job.id))
+    const target = step < 0 ? Math.max(-1, ...others.filter(index => index < at)) : Math.min(Infinity, ...others.filter(index => index > at))
+    if (target < 0 || target === Infinity) return null
+    const next = order.filter(id => id !== task.job.id)
+    next.splice(target, 0, task.job.id)
+    return next
+  }
   return (
     <ul className="nw-night-list">
-      {plan.tasks.map(task => {
+      {tasks.map(task => {
         const state = run?.tasks?.[task.id]
         const badge = state ? taskBadge(state) : null
         const machines = machineTokens(task.inputs?.[machineFeature])
@@ -408,6 +429,8 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
         const minutes = task.typicalMinutes ?? task.limitMinutes
         const took = state?.startedAt && state.endedAt ? (state.endedAt - state.startedAt) / 60_000 : null
         const out = task.job ? dropping.get(task.job.id) : null
+        const up = movable(task) && !adjust.busy ? moved(task, -1) : null
+        const down = movable(task) && !adjust.busy ? moved(task, 1) : null
         return (
           <li key={task.id} className={`nw-night-row${out ? ' nw-night-dropping' : ''}`}>
             <i className={`nw-night-mark nw-tl-${barTone(state)}`} aria-hidden="true" />
@@ -415,7 +438,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
               <div className="nw-night-line">
                 <strong>{task.job?.name ?? task.title}</strong>
                 {task.job && besideName(task.job) ? <span className="nw-dim">{besideName(task.job)}</span> : null}
-                {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm" title={Array.isArray(cards[name]) ? `${name} 只能使用卡 ${cards[name].join('、')}` : `${name} 整台可用`}>{name}{Array.isArray(cards[name]) ? ` · 卡 ${cards[name].join(',')}` : ''}</span>)}</span> : null}
+                {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm" title={Array.isArray(cards[name]) ? `${name} 只能使用卡 ${cards[name].join('、')}` : `${name} 整台可用`}>{name}{Array.isArray(cards[name]) ? ` · 卡 ${cards[name].join(',')}` : ''}</span>)}</span> : task.needsMachine && !state?.startedAt ? <Badge>还没排班</Badge> : null}
                 {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
                 {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
               </div>
@@ -435,6 +458,12 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
               <GoalChips goals={state?.goals} />
             </div>
             <span className="nw-night-time" title={took !== null ? '这次的用时' : task.typicalMinutes !== null ? '以往的耗时' : '计划的时限（没测过）'}>{took !== null ? `用时 ${minutesText(took)}` : minutes ? `约 ${minutesText(minutes)}` : ''}</span>
+            {movable(task) ? (
+              <span className="nw-night-move">
+                <button type="button" className="nw-btn nw-btn-sm" disabled={!up} title="往前挪（记下，和别的调整一起交给 Router）" aria-label="往前挪" onClick={() => adjust.order(up)}>↑</button>
+                <button type="button" className="nw-btn nw-btn-sm" disabled={!down} title="往后挪（记下，和别的调整一起交给 Router）" aria-label="往后挪" onClick={() => adjust.order(down)}>↓</button>
+              </span>
+            ) : null}
             {editable && task.job && !out?.sent ? (
               <button type="button" className="nw-btn nw-btn-sm" disabled={adjust.busy} title={out ? '不去掉了' : '记下：今晚不跑它（交给 Router 前都可以撤回）'} onClick={() => adjust.job(task.job.id, out ? 'undo' : 'drop')}>
                 {out ? '撤回' : '不跑'}
@@ -456,6 +485,14 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
       ))}
     </ul>
   )
+}
+
+/** The plan's tasks in the order the user noted (`adjust.order`), else the plan's: the night's 作业单. */
+function orderedTasks(night) {
+  const order = night.adjust.order
+  if (!order) return night.plan.tasks
+  const rank = task => { const index = task.job ? order.indexOf(task.job.id) : -1; return index < 0 ? Infinity : index }
+  return night.plan.tasks.map((task, index) => ({ task, index })).sort((a, b) => rank(a.task) - rank(b.task) || a.index - b.index).map(item => item.task)
 }
 
 /** The listed jobs that don't run tonight, each with why (the Router's, or that the user took it out), and 加上. */
@@ -512,14 +549,15 @@ function AddJob({ jobs, night, adjust }) {
 
 /** The changes noted on the page, in one line: 去掉 A；加上 B；机器去掉 194. Jobs carry their conditions, since names repeat. */
 function adjustText(night, jobs = []) {
-  const { drop, add, scope, machines, machineCards } = night.adjust
+  const { drop, add, scope, machines, machineCards, order } = night.adjust
   const named = job => jobText({ ...job, conditions: jobs.find(item => item.id === job.id)?.conditions ?? [] })
   const parts = []
   if (drop.length) parts.push(`去掉 ${drop.map(named).join('、')}`)
   if (add.length) parts.push(`加上 ${add.map(named).join('、')}${scope.some(item => add.some(job => job.id === item.id)) ? `（${scope.filter(item => add.some(job => job.id === item.id)).map(item => `${item.name}只测 ${scopeText(item.scope)}`).join('；')}）` : ''}`)
   for (const item of scope.filter(entry => !add.some(job => job.id === entry.id))) parts.push(`${named(item)}${item.scope ? `只测 ${scopeText(item.scope)}` : '改回测全部目标'}`)
   if (machines || machineCards) parts.push(`授权资源改成 ${machinePoolText(machines ?? night.machines, machineCards ?? night.machineCards)}`)
-  return { count: drop.length + add.length + scope.filter(item => !add.some(job => job.id === item.id)).length + (machines || machineCards ? 1 : 0), text: parts.join('；') }
+  if (order) parts.push('调了顺序')
+  return { count: drop.length + add.length + scope.filter(item => !add.some(job => job.id === item.id)).length + (machines || machineCards ? 1 : 0) + (order ? 1 : 0), text: parts.join('；') }
 }
 
 function PrList({ prs }) {
@@ -576,6 +614,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
     busy: Boolean(busy),
     job: (job, change) => act(`adjust:${job}`, { action: 'adjust', job, change }),
     scope: (job, scope) => act(`adjust:${job}`, { action: 'adjust', job, change: 'scope', scope }),
+    order: order => act('adjust:order', { action: 'adjust', order }),
   }
   return (
     <section className={`nw-card nw-night${current ? ' nw-night-current' : ''}`}>
@@ -629,14 +668,14 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       {current && night.pending ? (
         <div className="nw-adjust">
           <span><strong>已调整 {changes.count} 处</strong>：{changes.text}</span>
-          <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy)} title={running ? '一次交给 Router，它追加进这次执行，不用再确认' : '一次交给 Router，它改好计划后你再确认'} onClick={() => act('submit', { action: 'submit' })}>
-            {busy === 'submit' ? <span className="nw-spin" aria-hidden="true" /> : null}{running ? '交给 Router 加进这次执行' : '让 Router 按调整更新计划'}
+          <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy)} title={running ? '一次交给 Router，它加进这次执行、按新顺序排班，不用再确认' : '一次交给 Router，它改好计划后你再确认'} onClick={() => act('submit', { action: 'submit' })}>
+            {busy === 'submit' ? <span className="nw-spin" aria-hidden="true" /> : null}{running ? '交给 Router' : '让 Router 按调整更新计划'}
           </button>
           <button type="button" className="nw-btn" disabled={Boolean(busy)} onClick={() => act('discard', { action: 'discard' })}>撤销调整</button>
         </div>
       ) : null}
       {current && night.updating && !night.pending ? (
-        <div className="nw-adjust nw-adjust-busy"><span className="nw-spin" aria-hidden="true" /><span>{running ? '已交给 Router，正在把你加的作业追加到这次执行…' : '已交给 Router，正在按你的调整更新计划，改完再请你确认…'}</span></div>
+        <div className="nw-adjust nw-adjust-busy"><span className="nw-spin" aria-hidden="true" /><span>{running ? '已交给 Router，正在按你的调整更新这次执行…' : '已交给 Router，正在按你的调整更新计划，改完再请你确认…'}</span></div>
       ) : night.stage === 'writing' && current && plan.tasks.length ? (
         <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> Router 还在写，写完后才能确认</p>
       ) : null}
@@ -731,9 +770,9 @@ function NextNight({ data, act, busy, now, servers }) {
           </>
         ) : null}
       </div>
-      {listed ? <p className="nw-hint">名单上 {listed} 个作业（{always} 个每晚必跑）：生成时查它们上次测过以后合入的 PR，由 Router 判断跑哪些；下面加的作业都跑。</p> : null}
+      {listed ? <p className="nw-hint">名单上 {listed} 个作业（{always} 个每晚必跑）：生成时查它们上次测过以后合入的 PR，由 Router 判断跑哪些，排在作业单前面；下面加的作业都跑。</p> : null}
       <div className="nw-night-section">
-        <span className="nw-night-section-title">加的作业 <span className="nw-dim">{jobs.length}</span></span>
+        <span className="nw-night-section-title">作业单 <span className="nw-dim">{jobs.length}</span></span>
         <select className="nw-input nw-night-addjob" value="" disabled={working || others.length === 0} aria-label="加一个作业" onChange={event => { if (event.target.value) setJobs([...jobs, { id: event.target.value, inputs: null, scope: null }]) }}>
           <option value="">{others.length ? '+ 加作业…' : '所有作业都加上了'}</option>
           {others.map(job => <option key={job.id} value={job.id}>{jobText(job)}</option>)}
@@ -741,7 +780,7 @@ function NextNight({ data, act, busy, now, servers }) {
       </div>
       {jobs.length === 0 ? <p className="nw-hint">{listed ? '没加作业：只跑名单上受影响的。' : '还没有作业：'}用右边的「+ 加作业」加，或者在作业表勾选后点「创建夜航」。</p> : (
         <ul className="nw-night-list">
-          {jobs.map(({ id, job, inputs, scope }) => {
+          {jobs.map(({ id, job, inputs, scope }, index) => {
             const asked = (job.inputs ?? []).filter(item => item.name !== feature)
             return (
               <li key={id} className="nw-night-row">
@@ -771,6 +810,10 @@ function NextNight({ data, act, busy, now, servers }) {
                     </div>
                   ) : <div className="nw-night-scope nw-dim">没有适用的团队目标</div>}
                 </div>
+                <span className="nw-night-move">
+                  <button type="button" className="nw-btn nw-btn-sm" disabled={working || index === 0} title="往前挪：Router 按作业单从上往下排班" aria-label="往前挪" onClick={() => setJobs(swap(jobs, index, index - 1))}>↑</button>
+                  <button type="button" className="nw-btn nw-btn-sm" disabled={working || index === jobs.length - 1} title="往后挪" aria-label="往后挪" onClick={() => setJobs(swap(jobs, index, index + 1))}>↓</button>
+                </span>
                 <button type="button" className="nw-btn nw-btn-sm" disabled={working} title="不加它了" onClick={() => setJobs(jobs.filter(item => item.id !== id))}>去掉</button>
               </li>
             )

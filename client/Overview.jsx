@@ -591,7 +591,10 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
   const filtered = needle || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
 
   const visibleIds = shown.map(({ job }) => job.id)
-  const pickedJobs = jobs.filter(job => picked.includes(job.id))
+  // Picked jobs go to the 夜航 in the table's order: as shown (folded rows in place), then any the filters now hide.
+  const rowsOf = list => serviceRows(list, order).flatMap(service => service.groups.flatMap(group => group.rows))
+  const hidden = rows.filter(row => !visible.includes(row)).sort((a, b) => compareRows(a, b, filters.sort, order))
+  const pickedJobs = [...rowsOf(visible), ...rowsOf(hidden)].map(({ job }) => job).filter(job => picked.includes(job.id))
   const allPicked = visibleIds.length > 0 && visibleIds.every(id => picked.includes(id))
   const togglePick = id => setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]))
 

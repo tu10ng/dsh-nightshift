@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { machinePoolText, machineTokens, sameMachineCards, taskCardCounts, withMachineCards } from '../lib/machine-resources.js'
+import { heldText, machinePoolText, machineTokens, occupiedOf, occupiedText, sameMachineCards, taskCardCounts, withMachineCards } from '../lib/machine-resources.js'
 import { sameScope, scopeText } from '../lib/scope.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
@@ -275,6 +275,18 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
 
 // ------------------------------------------------------------ timeline
 
+/** What the Router found others hold of tonight's machines; the schedule leaves it out. */
+function Occupied({ night }) {
+  const held = Object.entries(occupiedOf(night))
+  if (held.length === 0) return null
+  return (
+    <p className="nw-night-held">
+      现场被别人占着（Router 开跑时查到的，排班已经避开）：
+      {held.map(([name, item]) => <span key={name} className="nw-mchip nw-mchip-sm" title={item.reasons.join('\n')}>{name} · {occupiedText(item)}</span>)}
+    </p>
+  )
+}
+
 /** A timeline row's height; tasks side by side on a machine stack in rows of it. */
 const ROW = 20
 
@@ -314,7 +326,7 @@ function Timeline({ tasks, run, night, origin, now }) {
   // A night over is drawn as it ran, up to its end.
   const ran = Boolean(run) && run.status !== 'running'
   const schedule = scheduleOf(tasks, { night, states: run?.tasks ?? null, origin, now: ran ? run.endedAt ?? now : now })
-  const { bars, from, lanes, unplaced } = schedule
+  const { bars, from, lanes, unplaced, stuck } = schedule
   // A plan gets at least half an hour of axis; a night that ran gets its own length.
   const to = Math.max(from + (ran ? 2 : 30) * 60_000, schedule.to)
   const span = to - from
@@ -336,9 +348,9 @@ function Timeline({ tasks, run, night, origin, now }) {
         const rows = stackRows(bars.filter(bar => bar.lanes.includes(lane.name)))
         return (
           <div key={lane.name} className="nw-tl-lane">
-            <span className={`nw-tl-name${inside ? '' : ' nw-tl-outside'}`} title={!inside ? `${lane.name}：不在今晚授权的资源里` : lane.cards ? `${lane.name}：今晚授权卡 ${lane.cards.join('、')}` : lane.machine ? `${lane.name}：整台` : lane.name}>
+            <span className={`nw-tl-name${inside ? '' : ' nw-tl-outside'}`} title={!inside ? `${lane.name}：不在今晚授权的资源里` : `${lane.machine ? `${lane.name}：${lane.cards ? `今晚授权卡 ${lane.cards.join('、')}` : '整台'}` : lane.name}${lane.held ? `；${heldText(lane.held)}（${lane.held.reasons.join('；') || 'Router 记下的'}）` : ''}`}>
               {lane.name}
-              {lane.cards ? <small>{lane.cards.length} 张卡</small> : null}
+              {lane.cards ? <small className={lane.held ? 'nw-tl-held' : ''}>{lane.held ? `能用 ${lane.capacity}/${lane.cards.length} 张` : `${lane.cards.length} 张卡`}</small> : lane.held ? <small className="nw-tl-held">{lane.held.whole ? '被占用' : `卡 ${lane.held.cards.join(',')} 被占`}</small> : null}
             </span>
             <div className="nw-tl-track" style={{ height: Math.max(rows.length, 1) * ROW + 4 }}>
               {ticks.map(at => <i key={at} className="nw-tl-grid" style={{ left: x(at) }} />)}
@@ -360,7 +372,7 @@ function Timeline({ tasks, run, night, origin, now }) {
       <p className="nw-hint">
         {run?.status === 'finished' || run?.status === 'stopped'
           ? `${hhmm(run.startedAt)} 开始，${run.endedAt ? `${hhmm(run.endedAt)} 结束` : ''}`
-          : `${schedule.bars.length ? `预计 ${hhmm(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
+          : `${schedule.bars.length ? `预计 ${hhmm(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}${stuck.length ? `排不下（别人占着的去掉以后不够用，等 Router 重排）：${stuck.map(item => `${item.task.job?.name ?? item.task.title}（${item.why}）`).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
       </p>
     </div>
   )
@@ -675,6 +687,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         saving={Boolean(busy)}
         onChange={({ machines, machineCards }) => act('adjust:machines', { action: 'adjust', machines, machineCards })}
       />
+      <Occupied night={night} />
       {night.problems.length && !night.updating ? (
         <div className="nw-alert nw-alert-warn" role="alert"><span>{running ? '计划还没照你的调整改好' : '还不能确认'}：{night.problems.join('；')}。</span></div>
       ) : null}

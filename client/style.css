@@ -550,6 +550,8 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-tl-now { position: absolute; z-index: 1; top: -2px; bottom: -2px; border-left: 2px solid var(--nw-error); }
 .nw-tl-name { overflow: hidden; color: var(--nw-dim); font-size: 11.5px; font-weight: 600; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .nw-tl-name small { display: block; font-size: 10px; font-weight: 400; }
+.nw-tl-name small.nw-tl-held { color: var(--nw-warn); }
+.nw-night-held { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; color: var(--nw-dim); font-size: 12px; }
 .nw-tl-name.nw-tl-outside { color: var(--nw-error); text-decoration: line-through; }
 .nw-tl-bar { position: absolute; height: 18px; overflow: hidden; padding: 0 6px; border-radius: 5px; font-size: 11px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .nw-tl-plan { border: 1px solid var(--nw-brand); background: color-mix(in srgb, var(--nw-brand) 14%, var(--nw-bg)); }

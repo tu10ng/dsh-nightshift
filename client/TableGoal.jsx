@@ -23,13 +23,12 @@ const sourceTitle = row => [
 const listedKeys = goal => Object.fromEntries(tableCases(goal).map(key => [rowId(goal, key), key]))
 
 /**
- * Lines of a job's latest picture: its current cases alone when it lists any,
- * each with its newest result; a dynamic table with no cases shows the rows
- * reported instead. Results for cases the job no longer lists stay in history.
+ * Lines of a job's latest picture (`currentRowIds`): rows not from the
+ * newest execution that reported this goal are carried over.
  */
 export function latestLines(goal, latest) {
   const listed = listedKeys(goal)
-  return currentRowIds(goal, [latest?.rows], latest?.first).map(id => {
+  return currentRowIds(goal, latest).map(id => {
     const row = latest?.rows?.[id] ?? null
     return { id, key: listed[id] ?? keyOf(goal, id, row), row, stale: Boolean(row && row.runId !== latest.runId), before: null }
   })

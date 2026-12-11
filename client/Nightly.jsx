@@ -563,7 +563,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
   const running = night.run?.status === 'running'
   const earlyRequested = Boolean(plan?.earlyFinishRequestedAt)
   const editable = current && !night.dropped && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
-  const addable = !earlyRequested && (editable || (current && !night.dropped && running))
+  const addable = editable || (current && !night.dropped && running)
   const abandonable = current && !night.dropped && ['discuss', 'writing', 'review', 'ready'].includes(night.stage) && !night.startedAt
   const added = night.list.filter(item => item.mode === 'picked').length
   const origin = night.run?.startedAt ?? night.startAt ?? now

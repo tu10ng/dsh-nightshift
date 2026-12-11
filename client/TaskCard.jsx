@@ -361,15 +361,15 @@ function GoalTable({ results = {}, revision = null, goals = [], earlier = null }
 function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
   const results = task.results ?? []
   const result = results.at(-1)
-  const early = Boolean(result && task.status === 'skipped')
-  const displayKind = early ? 'skipped' : result?.kind
-  const displayLabel = early ? '提前结束' : RESULT_LABEL[result?.kind]
-  const displayTone = early ? 'muted' : result?.kind === 'done' ? 'success' : 'error'
+  // A skipped task may keep a report (an early finish's wrap-up): it reads as skipped, never as done.
+  const skipped = task.status === 'skipped'
+  const kind = skipped ? 'skipped' : result?.kind
+  const badge = result ? <Badge tone={skipped ? 'muted' : result.kind === 'done' ? 'success' : 'error'}>{skipped ? '跳过' : RESULT_LABEL[result.kind]}</Badge> : null
   if (folded && result) {
     return (
-      <button type="button" className={`nw-resultbox nw-resultbox-folded nw-resultbox-${displayKind}`} title="展开结果" onClick={onUnfold}>
+      <button type="button" className={`nw-resultbox nw-resultbox-folded nw-resultbox-${kind}`} title="展开结果" onClick={onUnfold}>
         <span className="nw-result-head">
-          <Badge tone={displayTone}>{displayLabel}</Badge>
+          {badge}
           <GoalDots results={task.goalResults} />
           <span className="nw-result-preview">{previewLine(result.summary)}</span>
           <span className="nw-dim"><Time value={result.at} /></span>
@@ -386,12 +386,12 @@ function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
           : task.status === 'cancelled' ? '已取消，没有结果' : '尚未提交结果'
   }
   return (
-    <div className={`nw-resultbox${result ? ` nw-resultbox-${displayKind}` : ''}`}>
+    <div className={`nw-resultbox${result ? ` nw-resultbox-${kind}` : ''}`}>
       {supplementing ? <p className="nw-hint">Router 已追问，Worker 正在补充。以下是上一版结果：</p> : null}
       {result ? (
         <>
           <div className="nw-result-head">
-            <Badge tone={displayTone}>{displayLabel}</Badge>
+            {badge}
             {results.length > 1 ? <span className="nw-dim">第 {result.version} 版</span> : null}
             <span className="nw-dim nw-push"><Time value={result.at} /></span>
           </div>

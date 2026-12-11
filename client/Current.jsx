@@ -42,11 +42,13 @@ const LEGEND = [
 function RunSummary({ run }) {
   const { counts } = run
   const bad = counts.failed + counts.blocked
+  const early = Boolean(run.earlyFinishRequestedAt)
+  const label = run.status === 'finished' && early ? '已提前结束' : RUN_LABEL[run.status]
   return (
     <section className="nw-card">
       <div className="nw-card-head">
         <h3>执行</h3>
-        <Badge tone={run.status === 'running' ? 'brand' : run.status === 'finished' ? 'success' : 'muted'}>{RUN_LABEL[run.status]}</Badge>
+        <Badge tone={run.status === 'running' ? 'brand' : early ? 'muted' : run.status === 'finished' ? 'success' : 'muted'}>{label}</Badge>
         <span className="nw-dim">
           <Time value={run.startedAt} />
           {run.endedAt ? <> – <Time value={run.endedAt} /></> : null}

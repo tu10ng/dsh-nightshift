@@ -112,6 +112,7 @@ function useServerCards() {
 /** Where a night stands, as one label and tone. */
 function nightStatus(night, now) {
   const counts = night.run?.counts
+  const early = Boolean(night.plan?.earlyFinishRequestedAt)
   if (night.dropped) return { label: '已放弃', tone: 'muted', step: 0 }
   if (night.stage === 'review' || night.stage === 'ready') {
     if (night.pending) return { label: '有调整还没交给 Router', tone: 'warn', step: 1 }
@@ -130,11 +131,12 @@ function nightStatus(night, now) {
       if (night.missed) return { label: '错过了开跑时间', tone: 'warn', step: 2 }
       return { label: night.startAt ? `已确认 · ${hhmm(night.startAt)} 开跑${night.startAt > now ? `（还有 ${until(night.startAt, now)}）` : ''}` : '已确认 · 等你点开始', tone: 'success', step: 2 }
     case 'running':
-    case 'accepting': return { label: `执行中 ${counts.accepted + counts.skipped}/${counts.total}`, tone: 'brand', step: 2, spin: true }
+    case 'accepting': return { label: early ? `提前结束收尾中 ${counts.accepted + counts.skipped}/${counts.total}` : `执行中 ${counts.accepted + counts.skipped}/${counts.total}`, tone: 'brand', step: 2, spin: true }
     case 'stopped': return { label: '已停止', tone: 'muted', step: 3 }
     case 'done': {
       const bad = counts.failed + counts.blocked
-      return { label: bad ? `已完成 · ${bad} 个失败` : '已完成', tone: bad ? 'error' : 'success', step: 3 }
+      const label = early ? '已提前结束' : '已完成'
+      return { label: bad ? `${label} · ${bad} 个失败` : label, tone: bad ? 'error' : early ? 'muted' : 'success', step: 3 }
     }
     default: return { label: night.stage, tone: 'muted', step: 0 }
   }
@@ -559,8 +561,9 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
   const status = nightStatus(night, now)
   const plan = night.plan
   const running = night.run?.status === 'running'
+  const earlyRequested = Boolean(plan?.earlyFinishRequestedAt)
   const editable = current && !night.dropped && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
-  const addable = editable || (current && !night.dropped && running)
+  const addable = !earlyRequested && (editable || (current && !night.dropped && running))
   const abandonable = current && !night.dropped && ['discuss', 'writing', 'review', 'ready'].includes(night.stage) && !night.startedAt
   const added = night.list.filter(item => item.mode === 'picked').length
   const origin = night.run?.startedAt ?? night.startAt ?? now
@@ -638,6 +641,18 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> Router 还在写，写完后才能确认</p>
       ) : null}
       <div className="nw-row nw-night-actions">
+        {current && running ? (
+          <ConfirmButton
+            small={false}
+            question="提前结束本次夜航？原 Worker 只做必要收尾，未开始任务记为跳过，已有结果保留？"
+            confirmLabel="提前结束"
+            busy={busy === 'early-finish'}
+            disabled={earlyRequested || Boolean(busy)}
+            onConfirm={() => act('early-finish', { action: 'early-finish' })}
+          >
+            {earlyRequested ? '提前结束已请求' : '提前结束'}
+          </ConfirmButton>
+        ) : null}
         {night.stage === 'review' && current ? (
           <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(blocked) || Boolean(busy)} title={blocked || (startsNow ? '确认后马上开始' : '确认后到点自动开跑')} onClick={async () => {
             const view = await act('confirm', { action: 'confirm', planId: plan.id })

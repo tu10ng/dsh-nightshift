@@ -58,9 +58,21 @@ function NextAction({ view, pending, act }) {
     return <div className="nw-next"><span>{stage === 'done' ? '已完成' : '已停止'}。要再跑或换个需求，在左侧对话里告诉 Router</span></div>
   }
   const { counts } = plan
+  const earlyRequested = Boolean(plan.earlyFinishRequestedAt)
   return (
     <div className="nw-next">
-      <span>{stage === 'running' ? `执行中 · 已验收 ${counts.accepted}/${counts.total}` : '等待 Router 验收与汇总'}</span>
+      <span>{earlyRequested
+        ? `提前结束已请求 · 已验收 ${counts.accepted}/${counts.total}，等待原 Worker 收尾与 Router 汇总`
+        : stage === 'running' ? `执行中 · 已验收 ${counts.accepted}/${counts.total}` : '等待 Router 验收与汇总'}</span>
+      <ConfirmButton
+        question="提前结束本轮？后续工作停止，原 Worker 只做必要收尾，剩余任务记为跳过？"
+        confirmLabel="提前结束"
+        busy={pending === 'early-finish'}
+        disabled={!can.earlyFinish || Boolean(pending)}
+        onConfirm={() => act('early-finish')}
+      >
+        {earlyRequested ? '提前结束已请求' : '提前结束'}
+      </ConfirmButton>
       <ConfirmButton
         tone="danger"
         question={counts.running + counts.review > 0 ? `取消 ${counts.running + counts.review} 项进行中的任务？` : '停止执行？'}

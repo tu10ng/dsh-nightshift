@@ -23,8 +23,8 @@ const sourceTitle = row => [
 const listedKeys = goal => Object.fromEntries(tableCases(goal).map(key => [rowId(goal, key), key]))
 
 /**
- * Lines of a job's latest picture (`currentRowIds`): rows not from the
- * newest execution that reported this goal are carried over.
+ * Lines of a job's current picture (`currentPicture`): the rows it lists;
+ * rows not from the newest execution that reported this goal are carried over.
  */
 export function latestLines(goal, latest) {
   const listed = listedKeys(goal)

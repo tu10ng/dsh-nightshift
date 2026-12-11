@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
-import { foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
+import { currentPicture, foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
 import { SERVICE, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
 import { request } from './api.js'
@@ -85,11 +85,21 @@ function useOverview() {
 
 const shortHash = commit => String(commit ?? '').slice(0, 7)
 
-/** Each goal's latest accepted result over a job's runs (newest first); a table goal's rows each the latest of their case. */
-function latestGoals(runs) {
+/**
+ * Each goal's latest accepted result over a job's runs (newest first); a table
+ * goal of the job's is its current picture, the rows it lists each the latest
+ * of their case, its verdict from them alone.
+ */
+function latestGoals(job) {
   const latest = {}
-  for (const run of runs) {
+  for (const run of job.runs) {
     for (const [name, result] of Object.entries(run.goals ?? {})) foldLatest(latest, name, result, { runId: run.runId, endedAt: run.endedAt, ordinal: run.ordinal })
+  }
+  for (const goal of job.goals) {
+    if (!isTableGoal(goal) || !latest[goal.name]) continue
+    const picture = currentPicture(goal, latest[goal.name])
+    if (picture) latest[goal.name] = picture
+    else delete latest[goal.name]
   }
   return latest
 }
@@ -507,7 +517,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
   const set = patch => setFilters(current => ({ ...current, ...patch }))
 
-  const rows = jobs.map(job => ({ job, latest: latestGoals(job.runs), last: job.runs[0] ?? null }))
+  const rows = jobs.map(job => ({ job, latest: latestGoals(job), last: job.runs[0] ?? null }))
   const order = tableOrder(jobs, features)
   const conditionNames = order.names
   const needle = filters.query.trim().toLowerCase()

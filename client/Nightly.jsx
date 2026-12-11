@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { machinePoolText, machineTokens, sameMachineCards, taskMachineCards, withMachineCards } from '../lib/machine-resources.js'
+import { machinePoolText, machineTokens, sameMachineCards, taskCardCounts, withMachineCards } from '../lib/machine-resources.js'
 import { sameScope, scopeText } from '../lib/scope.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
@@ -275,6 +275,34 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
 
 // ------------------------------------------------------------ timeline
 
+/** A timeline row's height; tasks side by side on a machine stack in rows of it. */
+const ROW = 20
+
+/** The bars of one machine in rows, each on the first row free when it starts. */
+function stackRows(bars) {
+  const rows = []
+  for (const bar of [...bars].sort((a, b) => a.start - b.start)) {
+    const row = rows.find(items => items.at(-1).end <= bar.start)
+    if (row) row.push(bar)
+    else rows.push([bar])
+  }
+  return rows
+}
+
+/** What a bar says: its job's conditions but the machine (the row says it), the service first. */
+function barName(task, night) {
+  if (!task.job) return task.title
+  const rest = (task.job.conditions ?? []).filter(item => item.name !== night.machineFeature).map(item => item.value)
+  return rest.length ? rest.join(' · ') : task.job.name
+}
+
+/** A machine chip's hover: the cards a task was given, or how many it takes. */
+function machineTitle(name, counts, given, night) {
+  if (Array.isArray(given?.[name])) return `${name} 分到卡 ${given[name].join('、')}`
+  if (name in counts) return `${name} 用 ${counts[name]} 张卡，下发时从今晚授权的 ${night.machineCards[name].join('、')} 里挑空着的分`
+  return `${name} 整台可用`
+}
+
 function barTone(state) {
   if (!state) return 'plan'
   if (state.outcome === 'failed' || state.outcome === 'blocked') return 'error'
@@ -303,25 +331,32 @@ function Timeline({ tasks, run, night, origin, now }) {
         <span />
         <div className="nw-tl-track">{ticks.map(at => <span key={at} className="nw-tl-tick" style={{ left: x(at) }}>{hhmm(at)}</span>)}</div>
       </div>
-      {lanes.map(lane => (
-        <div key={lane.name} className="nw-tl-lane">
-          <span className={`nw-tl-name${lane.machine === null || night.machines.includes(lane.machine) ? '' : ' nw-tl-outside'}`} title={lane.machine === null || night.machines.includes(lane.machine) ? lane.name : `${lane.name}：不在今晚授权的资源里`}>{lane.name}</span>
-          <div className="nw-tl-track">
-            {ticks.map(at => <i key={at} className="nw-tl-grid" style={{ left: x(at) }} />)}
-            {run?.status === 'running' && now > from && now < to ? <i className="nw-tl-now" style={{ left: x(now) }} /> : null}
-            {bars.filter(bar => bar.lanes.includes(lane.name)).map(bar => (
-              <span
-                key={bar.task.id}
-                className={`nw-tl-bar nw-tl-${barTone(bar.state)}`}
-                style={{ left: x(bar.start), width: `max(${((bar.end - bar.start) / span) * 100}%, 4px)` }}
-                title={`${bar.task.job?.name ?? bar.task.title}\n${hhmm(bar.start)}–${hhmm(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}${bar.lanes.length > 1 ? `\n资源 ${bar.lanes.join(' + ')}` : ''}`}
-              >
-                {bar.task.job?.name ?? bar.task.title}
-              </span>
-            ))}
+      {lanes.map(lane => {
+        const inside = lane.machine === null || night.machines.includes(lane.machine)
+        const rows = stackRows(bars.filter(bar => bar.lanes.includes(lane.name)))
+        return (
+          <div key={lane.name} className="nw-tl-lane">
+            <span className={`nw-tl-name${inside ? '' : ' nw-tl-outside'}`} title={!inside ? `${lane.name}：不在今晚授权的资源里` : lane.cards ? `${lane.name}：今晚授权卡 ${lane.cards.join('、')}` : lane.machine ? `${lane.name}：整台` : lane.name}>
+              {lane.name}
+              {lane.cards ? <small>{lane.cards.length} 张卡</small> : null}
+            </span>
+            <div className="nw-tl-track" style={{ height: Math.max(rows.length, 1) * ROW + 4 }}>
+              {ticks.map(at => <i key={at} className="nw-tl-grid" style={{ left: x(at) }} />)}
+              {run?.status === 'running' && now > from && now < to ? <i className="nw-tl-now" style={{ left: x(now) }} /> : null}
+              {rows.flatMap((row, index) => row.map(bar => (
+                <span
+                  key={bar.task.id}
+                  className={`nw-tl-bar nw-tl-${barTone(bar.state)}`}
+                  style={{ left: x(bar.start), width: `max(${((bar.end - bar.start) / span) * 100}%, 4px)`, top: 2 + index * ROW }}
+                  title={`${bar.task.job?.name ?? bar.task.title}\n${hhmm(bar.start)}–${hhmm(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}\n${Object.keys(bar.use).map(name => `${name}：${Array.isArray(bar.state?.cards?.[name]) ? `卡 ${bar.state.cards[name].join('、')}` : bar.use[name] === null ? '整台' : `${bar.use[name]} 张卡（下发时分配）`}`).join('\n') || '不占机器'}`}
+                >
+                  {barName(bar.task, night)}
+                </span>
+              )))}
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
       <p className="nw-hint">
         {run?.status === 'finished' || run?.status === 'stopped'
           ? `${hhmm(run.startedAt)} 开始，${run.endedAt ? `${hhmm(run.endedAt)} 结束` : ''}`
@@ -425,7 +460,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
         const state = run?.tasks?.[task.id]
         const badge = state ? taskBadge(state) : null
         const machines = machineTokens(task.inputs?.[machineFeature])
-        const cards = taskMachineCards(task, night)
+        const counts = taskCardCounts(task, night)
         const minutes = task.typicalMinutes ?? task.limitMinutes
         const took = state?.startedAt && state.endedAt ? (state.endedAt - state.startedAt) / 60_000 : null
         const out = task.job ? dropping.get(task.job.id) : null
@@ -438,7 +473,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
               <div className="nw-night-line">
                 <strong>{task.job?.name ?? task.title}</strong>
                 {task.job && besideName(task.job) ? <span className="nw-dim">{besideName(task.job)}</span> : null}
-                {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm" title={Array.isArray(cards[name]) ? `${name} 只能使用卡 ${cards[name].join('、')}` : `${name} 整台可用`}>{name}{Array.isArray(cards[name]) ? ` · 卡 ${cards[name].join(',')}` : ''}</span>)}</span> : task.needsMachine && !state?.startedAt ? <Badge>还没排班</Badge> : null}
+                {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm" title={machineTitle(name, counts, state?.cards, night)}>{name}{Array.isArray(state?.cards?.[name]) ? ` · 卡 ${state.cards[name].join(',')}` : name in counts ? ` · ${counts[name]} 张卡` : ''}</span>)}</span> : task.needsMachine && !state?.startedAt ? <Badge>还没排班</Badge> : null}
                 {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
                 {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
               </div>

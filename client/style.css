@@ -549,8 +549,9 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-tl-grid { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--nw-line-2); }
 .nw-tl-now { position: absolute; z-index: 1; top: -2px; bottom: -2px; border-left: 2px solid var(--nw-error); }
 .nw-tl-name { overflow: hidden; color: var(--nw-dim); font-size: 11.5px; font-weight: 600; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.nw-tl-name small { display: block; font-size: 10px; font-weight: 400; }
 .nw-tl-name.nw-tl-outside { color: var(--nw-error); text-decoration: line-through; }
-.nw-tl-bar { position: absolute; top: 2px; bottom: 2px; overflow: hidden; padding: 0 6px; border-radius: 5px; font-size: 11px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.nw-tl-bar { position: absolute; height: 18px; overflow: hidden; padding: 0 6px; border-radius: 5px; font-size: 11px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .nw-tl-plan { border: 1px solid var(--nw-brand); background: color-mix(in srgb, var(--nw-brand) 14%, var(--nw-bg)); }
 .nw-tl-brand { background: var(--nw-brand); color: #fff; animation: nw-night-pulse 1.6s ease-in-out infinite; }
 .nw-tl-success { background: color-mix(in srgb, var(--nw-success) 78%, var(--nw-bg)); color: #fff; }

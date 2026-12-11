@@ -416,7 +416,6 @@ function tableOrder(jobs, features) {
       const blank = features.find(feature => feature.name === name)?.blank || undefined
       return uniq([...(ranks.get(name)?.keys() ?? [])].map(value => value ?? blank)).filter(value => value !== undefined && had.has(value))
     },
-    blank: name => features.find(feature => feature.name === name)?.blank || '',
   }
 }
 
@@ -496,11 +495,10 @@ function serviceRows(rows, order) {
 }
 
 /**
- * A multi-pick filter over one column's values; nothing picked means all. The
- * feature's default (`blank`) is the jobs not writing it. Its menu is
- * open while the table says so (`open`, one at a time).
+ * A multi-pick filter over one column's values; nothing picked means all.
+ * Its menu is open while the table says so (`open`, one at a time).
  */
-function PickFilter({ label, values, blank, picked, onChange, open, onOpen }) {
+function PickFilter({ label, values, picked, onChange, open, onOpen }) {
   if (values.length === 0) return null
   const toggle = value => onChange(picked.includes(value) ? picked.filter(item => item !== value) : [...picked, value])
   return (
@@ -509,7 +507,7 @@ function PickFilter({ label, values, blank, picked, onChange, open, onOpen }) {
       {open ? (
         <div className="nw-filter-menu">
           {values.map(value => (
-            <label key={value} className="nw-check"><input type="checkbox" checked={picked.includes(value)} onChange={() => toggle(value)} /> {value}{value === blank ? <span className="nw-dim">（没写）</span> : null}</label>
+            <label key={value} className="nw-check"><input type="checkbox" checked={picked.includes(value)} onChange={() => toggle(value)} /> {value}</label>
           ))}
           {picked.length ? <button type="button" className="nw-link" onClick={() => onChange([])}>全部</button> : null}
         </div>
@@ -619,7 +617,6 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
             key={name}
             label={name}
             values={order.values(name)}
-            blank={order.blank(name)}
             picked={filters.conditions[name] ?? []}
             onChange={value => set({ conditions: { ...filters.conditions, [name]: value } })}
             open={openFilter === name}

@@ -299,7 +299,7 @@ function barName(task, night) {
 /** A machine chip's hover: the cards a task was given, or how many it takes. */
 function machineTitle(name, counts, given, night) {
   if (Array.isArray(given?.[name])) return `${name} 分到卡 ${given[name].join('、')}`
-  if (name in counts) return `${name} 用 ${counts[name]} 张卡，下发时从今晚授权的 ${night.machineCards[name].join('、')} 里挑空着的分`
+  if (name in counts) return `${name} 用 ${counts[name]} 张卡，哪几张由 Router 下发时按现场定${Array.isArray(night.machineCards?.[name]) ? `（从今晚授权的 ${night.machineCards[name].join('、')} 里）` : ''}`
   return `${name} 整台可用`
 }
 
@@ -348,7 +348,7 @@ function Timeline({ tasks, run, night, origin, now }) {
                   key={bar.task.id}
                   className={`nw-tl-bar nw-tl-${barTone(bar.state)}`}
                   style={{ left: x(bar.start), width: `max(${((bar.end - bar.start) / span) * 100}%, 4px)`, top: 2 + index * ROW }}
-                  title={`${bar.task.job?.name ?? bar.task.title}\n${hhmm(bar.start)}–${hhmm(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}\n${Object.keys(bar.use).map(name => `${name}：${Array.isArray(bar.state?.cards?.[name]) ? `卡 ${bar.state.cards[name].join('、')}` : bar.use[name] === null ? '整台' : `${bar.use[name]} 张卡（下发时分配）`}`).join('\n') || '不占机器'}`}
+                  title={`${bar.task.job?.name ?? bar.task.title}\n${hhmm(bar.start)}–${hhmm(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}\n${Object.keys(bar.use).map(name => `${name}：${Array.isArray(bar.state?.cards?.[name]) ? `卡 ${bar.state.cards[name].join('、')}` : bar.use[name] === null ? '整台' : `${bar.use[name]} 张卡（下发时定哪几张）`}`).join('\n') || '不占机器'}`}
                 >
                   {barName(bar.task, night)}
                 </span>

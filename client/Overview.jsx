@@ -2,7 +2,7 @@ import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
 import { currentPicture, foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
-import { SERVICE, orderValues } from '../lib/conditions.js'
+import { SERVICE, blanksOf, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
@@ -382,9 +382,12 @@ const conditionOf = (job, name) => job.conditions.find(item => item.name === nam
  * without the condition where its default stands). Rows sort by the columns
  * left to right, but the features marked 组内对比 (形态, 通信方式) last. Jobs
  * alike in every other condition are one group (`groupOf`, a missing
- * condition counting as a value), so a group sits together.
+ * condition counting as a value), so a group sits together. A job's value of a
+ * feature (`valueOf`) is what it writes, else the feature's default where that
+ * applies (形态 not written is 集中式): what filters and a column's sort see.
  */
 function tableOrder(jobs, features) {
+  const valueOf = (job, name) => conditionOf(job, name) ?? blanksOf(features, job.conditions).find(item => item.name === name)?.blank
   const names = []
   const values = new Map()
   for (const job of [...jobs].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))) {
@@ -406,7 +409,14 @@ function tableOrder(jobs, features) {
     /** A job's group: its other conditions, as a key and in words; none while no feature is marked. */
     groupOf: job => (inGroup.size ? { key: JSON.stringify(fixed.map(name => conditionOf(job, name) ?? null)), label: fixed.map(name => conditionOf(job, name)).filter(Boolean).join(' · ') } : null),
     rank: (name, value) => ranks.get(name)?.get(value ?? null) ?? null,
-    values: name => [...(ranks.get(name)?.keys() ?? [])].filter(value => value !== null),
+    valueOf,
+    /** The values some job has, in order, a feature's default where the jobs not writing it stand. */
+    values: name => {
+      const had = new Set(jobs.map(job => valueOf(job, name)))
+      const blank = features.find(feature => feature.name === name)?.blank || undefined
+      return uniq([...(ranks.get(name)?.keys() ?? [])].map(value => value ?? blank)).filter(value => value !== undefined && had.has(value))
+    },
+    blank: name => features.find(feature => feature.name === name)?.blank || '',
   }
 }
 
@@ -430,10 +440,10 @@ function goalMatch(filter, job, latest) {
 const STATUS_RANK = { fail: 0, warn: 1, untested: 2, pass: 3 }
 
 /** What a row sorts by in a column; null sorts last either way. */
-function sortValue(row, key) {
+function sortValue(row, key, order) {
   if (key === 'name') return row.job.name
   if (key === 'last') return row.last?.endedAt ?? null
-  if (key.startsWith('c:')) return conditionOf(row.job, key.slice(2)) ?? null
+  if (key.startsWith('c:')) return order.valueOf(row.job, key.slice(2)) ?? null
   const result = row.latest[key.slice(2)]
   if (!result) return null
   return typeof result.number === 'number' ? result.number : STATUS_RANK[result.status] ?? null
@@ -448,8 +458,8 @@ function compareRows(a, b, { key, dir }, order) {
     }
     return (a.job.createdAt ?? 0) - (b.job.createdAt ?? 0)
   }
-  const x = sortValue(a, key)
-  const y = sortValue(b, key)
+  const x = sortValue(a, key, order)
+  const y = sortValue(b, key, order)
   if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
   return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'zh-CN', { numeric: true })) * dir
 }
@@ -485,19 +495,25 @@ function serviceRows(rows, order) {
   return [...services.values()].map(service => ({ ...service, groups: groupRows(service.rows, order) }))
 }
 
-/** A multi-pick filter over one column's values; nothing picked means all. */
-function PickFilter({ label, values, picked, onChange }) {
+/**
+ * A multi-pick filter over one column's values; nothing picked means all. The
+ * feature's default (`blank`) is the jobs not writing it. Its menu is
+ * open while the table says so (`open`, one at a time).
+ */
+function PickFilter({ label, values, blank, picked, onChange, open, onOpen }) {
   if (values.length === 0) return null
   const toggle = value => onChange(picked.includes(value) ? picked.filter(item => item !== value) : [...picked, value])
   return (
-    <details className={`nw-filter${picked.length ? ' nw-filter-on' : ''}`}>
-      <summary>{label}{picked.length ? `：${picked.length === 1 ? picked[0] : `${picked.length} 项`}` : ''}</summary>
-      <div className="nw-filter-menu">
-        {values.map(value => (
-          <label key={value} className="nw-check"><input type="checkbox" checked={picked.includes(value)} onChange={() => toggle(value)} /> {value}</label>
-        ))}
-        {picked.length ? <button type="button" className="nw-link" onClick={() => onChange([])}>全部</button> : null}
-      </div>
+    <details className={`nw-filter${picked.length ? ' nw-filter-on' : ''}`} open={open}>
+      <summary onClick={event => { event.preventDefault(); onOpen(!open) }}>{label}{picked.length ? `：${picked.length === 1 ? picked[0] : `${picked.length} 项`}` : ''}</summary>
+      {open ? (
+        <div className="nw-filter-menu">
+          {values.map(value => (
+            <label key={value} className="nw-check"><input type="checkbox" checked={picked.includes(value)} onChange={() => toggle(value)} /> {value}{value === blank ? <span className="nw-dim">（没写）</span> : null}</label>
+          ))}
+          {picked.length ? <button type="button" className="nw-link" onClick={() => onChange([])}>全部</button> : null}
+        </div>
+      ) : null}
     </details>
   )
 }
@@ -514,6 +530,19 @@ function PickFilter({ label, values, picked, onChange }) {
 function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, broken, fill }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
+  // The open filter menu: one at a time, closed by a click outside the menus or Esc.
+  const [openFilter, setOpenFilter] = React.useState(null)
+  React.useEffect(() => {
+    if (!openFilter) return undefined
+    const away = event => { if (!event.target.closest?.('.nw-filter')) setOpenFilter(null) }
+    const escape = event => { if (event.key === 'Escape') setOpenFilter(null) }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [openFilter])
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
   const set = patch => setFilters(current => ({ ...current, ...patch }))
 
@@ -524,7 +553,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
   const visible = rows.filter(({ job, latest }) => {
     if (needle && ![job.old?.name ?? '', ...job.conditions.flatMap(item => [item.name, item.value]), ...job.goals.map(goal => goal.name)].some(value => String(value).toLowerCase().includes(needle))) return false
     for (const [name, values] of Object.entries(filters.conditions)) {
-      if (values.length && !values.includes(conditionOf(job, name))) return false
+      if (values.length && !values.includes(order.valueOf(job, name))) return false
     }
     return goalMatch(filters.goal, job, latest)
   }).sort((a, b) => compareRows(a, b, filters.sort, order))
@@ -556,7 +585,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
     return rows.map((row, serviceAt) => ({ ...row, service: many, serviceAt, serviceSpan: rows.length }))
   })
   // A job is its conditions: their columns come first, the first one holding the pick and the way to the job.
-  const conditionCols = conditionNames.filter(name => visible.some(({ job }) => conditionOf(job, name) !== undefined))
+  const conditionCols = conditionNames.filter(name => visible.some(({ job }) => order.valueOf(job, name) !== undefined))
   const [firstCol, ...restCols] = conditionCols
   const goalCols = uniq(visible.flatMap(({ job }) => job.goals.map(goal => goal.name)))
   const tableCols = new Set(visible.flatMap(({ job }) => job.goals.filter(isTableGoal).map(goal => goal.name)))
@@ -590,8 +619,11 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
             key={name}
             label={name}
             values={order.values(name)}
+            blank={order.blank(name)}
             picked={filters.conditions[name] ?? []}
             onChange={value => set({ conditions: { ...filters.conditions, [name]: value } })}
+            open={openFilter === name}
+            onOpen={open => setOpenFilter(open ? name : null)}
           />
         ))}
         <select className="nw-input" value={filters.goal} onChange={event => set({ goal: event.target.value })} aria-label="按目标结果筛选">
@@ -673,7 +705,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
                     {job.old ? <div className="nw-dim nw-jt-old" title="迁移到团队目标以前的名称；迁移完就不再显示">原名 {job.old.name}</div> : null}
                   </th>
                   {restCols.map(name => {
-                    const blank = conditionOf(job, name) === undefined ? features.find(feature => feature.name === name)?.blank : ''
+                    const blank = conditionOf(job, name) === undefined ? order.valueOf(job, name) : ''
                     return (
                       <td key={`c-${name}`} className="nw-jt-cond" title={blank ? `没写，就是「${blank}」` : undefined}>
                         {conditionOf(job, name) ?? ''}

@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { keyOf, metricChange, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
+import { currentRowIds, keyOf, metricChange, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
 import { GOAL_LABEL, goalTone } from './labels.js'
 
 /**
@@ -23,12 +23,13 @@ const sourceTitle = row => [
 const listedKeys = goal => Object.fromEntries(tableCases(goal).map(key => [rowId(goal, key), key]))
 
 /**
- * Lines of a job's latest picture: each row's newest result; rows not from the
- * newest execution that reported this goal are carried over.
+ * Lines of a job's latest picture: its current cases alone when it lists any,
+ * each with its newest result; a dynamic table with no cases shows the rows
+ * reported instead. Results for cases the job no longer lists stay in history.
  */
 export function latestLines(goal, latest) {
   const listed = listedKeys(goal)
-  return orderedIds(goal, [latest?.rows], latest?.first).map(id => {
+  return currentRowIds(goal, [latest?.rows], latest?.first).map(id => {
     const row = latest?.rows?.[id] ?? null
     return { id, key: listed[id] ?? keyOf(goal, id, row), row, stale: Boolean(row && row.runId !== latest.runId), before: null }
   })

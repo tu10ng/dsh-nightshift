@@ -12,7 +12,7 @@ import { ScopeGrid, pickable } from './Scope.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
-import { Badge, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
+import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
 
 /**
  * The shared 作业 page in the main column, opened from the left Sidebar.
@@ -524,10 +524,13 @@ function PickFilter({ label, values, picked, onChange, open, onOpen }) {
  * added to the night (创建夜航). The jobs of a service have a bracket on the
  * far left, and inside it jobs differing only in features marked 组内对比 are
  * a group with a bracket of its own; either folds to its first row with a click.
+ * Archived jobs are hidden until asked for, each visit; shown, they stand
+ * greyed among the others. Picked jobs are archived or taken back at once.
  */
-function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, broken, fill }) {
+function JobTable({ jobs, archived, held, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, broken, fill, archive }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
+  const [showArchived, setShowArchived] = React.useState(false)
   // The open filter menu: one at a time, closed by a click outside the menus or Esc.
   const [openFilter, setOpenFilter] = React.useState(null)
   React.useEffect(() => {
@@ -544,8 +547,10 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
   const runningJobs = new Set(running.flatMap(item => item.jobIds))
   const set = patch => setFilters(current => ({ ...current, ...patch }))
 
-  const rows = jobs.map(job => ({ job, latest: latestGoals(job), last: job.runs[0] ?? null }))
-  const order = tableOrder(jobs, features)
+  const everyJob = [...jobs, ...archived]
+  const listed = showArchived ? everyJob : jobs
+  const rows = listed.map(job => ({ job, latest: latestGoals(job), last: job.runs[0] ?? null }))
+  const order = tableOrder(listed, features)
   const conditionNames = order.names
   const needle = filters.query.trim().toLowerCase()
   const visible = rows.filter(({ job, latest }) => {
@@ -560,14 +565,14 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
   const groups = services.flatMap(service => service.groups).filter(group => group.rows.length > 1)
   const foldedGroups = filters.foldedGroups ?? []
   const isGroupFolded = group => foldedGroups.includes(group.key)
-  const liveKeys = new Set(jobs.map(job => order.groupOf(job)?.key).filter(Boolean))
+  const liveKeys = new Set(everyJob.map(job => order.groupOf(job)?.key).filter(Boolean))
   const setFolds = keys => set({ foldedGroups: uniq(keys).filter(key => liveKeys.has(key)) })
   const toggleGroup = group => setFolds(isGroupFolded(group) ? foldedGroups.filter(key => key !== group.key) : [...foldedGroups, group.key])
   const allFolded = groups.length > 0 && groups.every(isGroupFolded)
   const manyServices = services.filter(service => service.rows.length > 1)
   const foldedServices = filters.foldedServices ?? []
   const isServiceFolded = service => foldedServices.includes(service.key)
-  const liveServices = new Set(jobs.map(job => JSON.stringify(conditionOf(job, SERVICE) ?? null)))
+  const liveServices = new Set(everyJob.map(job => JSON.stringify(conditionOf(job, SERVICE) ?? null)))
   const setServiceFolds = keys => set({ foldedServices: uniq(keys).filter(key => liveServices.has(key)) })
   const toggleService = service => setServiceFolds(isServiceFolded(service) ? foldedServices.filter(key => key !== service.key) : [...foldedServices, service.key])
   const allServicesFolded = manyServices.length > 0 && manyServices.every(isServiceFolded)
@@ -595,6 +600,12 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
   const rowsOf = list => serviceRows(list, order).flatMap(service => service.groups.flatMap(group => group.rows))
   const hidden = rows.filter(row => !visible.includes(row)).sort((a, b) => compareRows(a, b, filters.sort, order))
   const pickedJobs = [...rowsOf(visible), ...rowsOf(hidden)].map(({ job }) => job).filter(job => picked.includes(job.id))
+  const pickedLive = pickedJobs.filter(job => !job.archivedAt)
+  const pickedArchived = pickedJobs.filter(job => job.archivedAt)
+  const pickedHeld = pickedLive.filter(job => held[job.id])
+  const setArchived = async (list, value) => {
+    if (await archive.run(list, value)) setPicked(current => current.filter(id => !list.some(job => job.id === id)))
+  }
   const allPicked = visibleIds.length > 0 && visibleIds.every(id => picked.includes(id))
   const togglePick = id => setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]))
 
@@ -633,7 +644,12 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
         {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title={`按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排${order.inGroup.length ? `；${order.inGroup.join('、')}最后排` : ''}`} onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
         {manyServices.length ? <button type="button" className="nw-link" title={`同一个${SERVICE}的作业是一组`} onClick={() => setServiceFolds(allServicesFolded ? foldedServices.filter(key => !manyServices.some(service => service.key === key)) : [...foldedServices, ...manyServices.map(service => service.key)])}>{allServicesFolded ? `${SERVICE}全部展开` : `${SERVICE}全部折叠`}</button> : null}
         {groups.length ? <button type="button" className="nw-link" title={`别的条件都相同、只差${order.inGroup.join('、')}的作业是一组`} onClick={() => setFolds(allFolded ? foldedGroups.filter(key => !groups.some(group => group.key === key)) : [...foldedGroups, ...groups.map(group => group.key)])}>{allFolded ? '全部展开' : '全部折叠'}</button> : null}
-        <span className="nw-dim nw-push">显示 {visible.length}/{jobs.length} 个作业</span>
+        <span className="nw-dim nw-push">显示 {visible.length}/{listed.length} 个作业</span>
+        {archived.length ? (
+          <label className="nw-check nw-dim" title="不再测的作业：定义和历史都在，默认不显示">
+            <input type="checkbox" checked={showArchived} onChange={() => setShowArchived(value => !value)} /> 显示已归档（{archived.length}）
+          </label>
+        ) : null}
         <button
           type="button"
           className="nw-btn"
@@ -644,15 +660,29 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
           {fill.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
           补充作业{broken ? '（先补齐条件）' : gaps ? `（${gaps}）` : ''}
         </button>
+        {pickedArchived.length ? (
+          <button type="button" className="nw-btn" disabled={Boolean(archive.pending)} title="放回作业表：又能执行、加进夜航" onClick={() => setArchived(pickedArchived, false)}>
+            取消归档（{pickedArchived.length}）
+          </button>
+        ) : null}
+        {pickedLive.length ? (
+          // The reason sits on a wrapper: a disabled button shows no tooltip.
+          <span title={pickedHeld.length ? `不能归档：\n${pickedHeld.map(job => `${job.name}：${held[job.id]}`).join('\n')}` : '选中的作业不再测了：作业表默认不显示，Router 也用不了，定义和历史都保留，随时可以取消归档'}>
+            <button type="button" className="nw-btn" disabled={pickedHeld.length > 0 || Boolean(archive.pending)} onClick={() => setArchived(pickedLive, true)}>
+              {archive.pending === 'archive' ? <span className="nw-spin" aria-hidden="true" /> : null}
+              归档（{pickedLive.length}）
+            </button>
+          </span>
+        ) : null}
         <button
           type="button"
           className="nw-btn nw-btn-primary"
-          disabled={pickedJobs.length === 0 || creating}
-          title={pickedJobs.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里勾选测哪些、选机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
-          onClick={() => onCreateNight(pickedJobs, () => setPicked([]))}
+          disabled={pickedLive.length === 0 || creating}
+          title={pickedLive.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里勾选测哪些、选机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
+          onClick={() => onCreateNight(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}
         >
           {creating ? <span className="nw-spin" aria-hidden="true" /> : null}
-          创建夜航{pickedJobs.length ? `（${pickedJobs.length}）` : ''}
+          创建夜航{pickedLive.length ? `（${pickedLive.length}）` : ''}
         </button>
       </div>
       {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
@@ -692,7 +722,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
             </thead>
             <tbody>
               {shown.map(({ job, latest, last, group, at, service, serviceAt, serviceSpan }) => (
-                <tr key={job.id} className={`${picked.includes(job.id) ? 'nw-jt-picked' : ''}${group && at < group.rows.length - 1 && !isGroupFolded(group) ? ' nw-jt-in-group' : ''}`}>
+                <tr key={job.id} className={`${picked.includes(job.id) ? 'nw-jt-picked' : ''}${group && at < group.rows.length - 1 && !isGroupFolded(group) ? ' nw-jt-in-group' : ''}${job.archivedAt ? ' nw-jt-archived' : ''}`}>
                   {manyServices.length ? <GroupCell group={service} at={serviceAt} span={serviceSpan} folded={service ? isServiceFolded(service) : false} onToggle={() => toggleService(service)} what={service ? `${SERVICE}「${service.label}」的 ${service.rows.length} 个作业` : ''} className="nw-jt-grp-svc" /> : null}
                   {groups.length ? <GroupCell group={group} at={at} span={group?.rows.length} folded={group ? isGroupFolded(group) : false} onToggle={() => toggleGroup(group)} what={group ? `${group.label ? `「${group.label}」` : ''}这一组 ${group.rows.length} 个作业` : ''} /> : null}
                   <th scope="row" className="nw-jt-name">
@@ -700,6 +730,7 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
                       <input type="checkbox" aria-label={`选中「${job.name}」`} checked={picked.includes(job.id)} onChange={() => togglePick(job.id)} />
                       <button type="button" className="nw-link nw-jt-open" onClick={() => onOpenJob(job.id)} title={`${job.name}：查看历史、定义和执行记录`}>{firstCol ? conditionOf(job, firstCol) ?? '—' : job.name}</button>
                       {runningJobs.has(job.id) ? <Badge tone="brand">执行中</Badge> : null}
+                      {job.archivedAt ? <Badge tone="muted">已归档</Badge> : null}
                       {service && isServiceFolded(service) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleService(service)} title={`展开这个${SERVICE}`}>另 {service.rows.length - 1} 个</button> : group && isGroupFolded(group) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleGroup(group)} title="展开这一组">另 {group.rows.length - 1} 个</button> : null}
                     </div>
                     {job.old ? <div className="nw-dim nw-jt-old" title="迁移到团队目标以前的名称；迁移完就不再显示">原名 {job.old.name}</div> : null}
@@ -731,7 +762,11 @@ function JobTable({ jobs, features, running, other, onOpenJob, onOpenOther, reru
                   <td className="nw-jt-last">
                     {last ? <><Time value={last.endedAt} />{last.status === 'stopped' ? <span className="nw-dim"> · 已停止</span> : null}</> : <span className="nw-dim">还没跑过</span>}
                     {last?.revision?.commit ? <div className="nw-dim nw-mono">{shortHash(last.revision.commit)}</div> : null}                  </td>
-                  <td className="nw-jt-act"><RerunButton job={job} rerun={rerun} /></td>
+                  <td className="nw-jt-act">
+                    {job.archivedAt
+                      ? <button type="button" className="nw-btn" disabled={Boolean(archive.pending)} title="放回作业表：又能执行、加进夜航" onClick={() => setArchived([job], false)}>取消归档</button>
+                      : <RerunButton job={job} rerun={rerun} />}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -797,27 +832,6 @@ function DeclinedList({ declined, features, undo }) {
         ))}
       </ul>
     </details>
-  )
-}
-
-/** Deleted jobs, each kept whole (definition and history) until restored. */
-function RecycleBin({ deleted, restore }) {
-  if (!deleted.length) return <Empty title="回收站是空的">删除的作业放在这里，定义和历史都保留，可以恢复。</Empty>
-  return (
-    <section className="nw-bin">
-      <p className="nw-hint">删除的作业不在作业表里，也不能再归入任务；定义和历史都保留，恢复后照旧。</p>
-      <ul className="nw-ov-list">
-        {deleted.map(job => (
-          <li key={job.id}>
-            <span className="nw-ov-grow">
-              <strong>{job.name}</strong>
-              <span className="nw-dim"> · 执行过 {job.runCount} 次 · 删除于 <Time value={job.deletedAt} /></span>
-            </span>
-            <button type="button" className="nw-btn nw-btn-sm" disabled={restore.pending === job.id} onClick={() => restore.run(job.id)}>恢复</button>
-          </li>
-        ))}
-      </ul>
-    </section>
   )
 }
 
@@ -1086,28 +1100,27 @@ function RunRows({ runs, onOpen, runBy, showSummary }) {
 
 const JOB_TABS = [['history', '历史'], ['definition', '定义'], ['runs', '执行记录']]
 
-function JobPage({ job, tab, setTab, onOpenRun, runBy, wiki, rerun, busy, onDelete }) {
-  const [deleting, setDeleting] = React.useState(false)
+/** A job's page; an archived one reads the same, but is only taken back, not run. `held`: why it can't be archived now. */
+function JobPage({ job, tab, setTab, onOpenRun, runBy, wiki, rerun, held, archive }) {
   return (
     <>
       <section className="nw-card nw-job-head">
         <div className="nw-card-head">
           <h3>{job.name}</h3>
           <span className="nw-version">定义 v{job.version}</span>
+          {job.archivedAt ? <span className="nw-version" title="不再测：Router 用不了，作业表默认不显示"><Badge>已归档</Badge> <Time value={job.archivedAt} /></span> : null}
           <span className="nw-push nw-row">
             {wikiPage(wiki, `作业/${job.id}`) ? <a className="nw-link" href={wikiPage(wiki, `作业/${job.id}`)} target="_blank" rel="noreferrer" title="团队共用的作业定义；「作业文档」可以在 wiki 上直接改">wiki 上的页面 ↗</a> : null}
-            <ConfirmButton
-              small
-              tone="danger"
-              question="删除这个作业？定义和历史保留，可以在回收站恢复"
-              confirmLabel="删除"
-              busy={deleting}
-              disabled={busy || deleting}
-              onConfirm={async () => { setDeleting(true); await onDelete(job); setDeleting(false) }}
-            >
-              {busy ? '执行中，不能删除' : '删除作业'}
-            </ConfirmButton>
-            <RerunButton job={job} rerun={rerun} />
+            {job.archivedAt ? (
+              <Button small busy={Boolean(archive.pending)} disabled={Boolean(archive.pending)} onClick={() => archive.run([job], false)}>取消归档</Button>
+            ) : (
+              <>
+                <span title={held ?? '不再测了：作业表默认不显示，Router 也用不了；定义和历史都保留，随时可以取消归档'}>
+                  <Button small busy={Boolean(archive.pending)} disabled={Boolean(held) || Boolean(archive.pending)} onClick={() => archive.run([job], true)}>归档</Button>
+                </span>
+                <RerunButton job={job} rerun={rerun} />
+              </>
+            )}
           </span>
         </div>
         <div className="nw-row nw-job-meta">
@@ -1237,8 +1250,7 @@ function useSessionLabel(sessions) {
 }
 
 const SECTION_KEY = 'dsh-nightshift.section'
-// 回收站 sits apart at the bottom; it is not kept as the section to come back to.
-const SECTIONS = [['jobs', '作业表'], ['nightly', '夜航'], ['knowledge', '知识库'], ['bin', '回收站']]
+const SECTIONS = [['jobs', '作业表'], ['nightly', '夜航'], ['knowledge', '知识库']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
@@ -1318,28 +1330,32 @@ export function NightshiftOverview(props) {
       }
     },
   }
-  const [restoring, setRestoring] = React.useState(null)
-  const restore = {
-    pending: restoring,
-    run: async jobId => {
-      setRestoring(jobId)
+  // 归档 / 取消归档: jobs out of the table and the Routers' reach, or back; true when done. `pending`: which.
+  const [archiving, setArchiving] = React.useState(null)
+  const archive = {
+    pending: archiving,
+    run: async (list, archived) => {
+      setArchiving(archived ? 'archive' : 'unarchive')
       setJobError(null)
       try {
-        await request('/job', { method: 'POST', body: { action: 'restore', job: jobId } })
+        await request('/job', { method: 'POST', body: { action: archived ? 'archive' : 'unarchive', jobs: list.map(item => item.id) } })
+        return true
       } catch (cause) {
-        setJobError(`恢复失败：${cause.message}`)
+        setJobError(`${archived ? '归档' : '取消归档'}失败：${cause.message}`)
+        return false
       } finally {
-        setRestoring(null)
+        setArchiving(null)
       }
     },
   }
 
   const jobs = data?.jobs ?? []
-  const job = place.jobId && place.jobId !== OTHER ? jobs.find(item => item.id === place.jobId) ?? null : null
-  const jobName = id => jobs.find(item => item.id === id)?.name ?? id
+  const archived = data?.archived ?? []
+  const job = place.jobId && place.jobId !== OTHER ? [...jobs, ...archived].find(item => item.id === place.jobId) ?? null : null
+  const jobName = id => [...jobs, ...archived].find(item => item.id === id)?.name ?? id
   const go = next => setPlace(current => ({ ...current, runId: null, ...next }))
 
-  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : section === 'bin' ? [{ label: '回收站', onClick: null }] : section === 'nightly' ? [{ label: '夜航', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
+  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : section === 'nightly' ? [{ label: '夜航', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
@@ -1352,21 +1368,11 @@ export function NightshiftOverview(props) {
       ? <RunRows runs={data.other} onOpen={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} showSummary />
       : <Empty title="「其他」里没有执行记录" />
   } else if (job) {
-    const remove = async target => {
-      setJobError(null)
-      try {
-        await request('/job', { method: 'POST', body: { action: 'delete', job: target.id } })
-        go({ jobId: null })
-      } catch (cause) {
-        setJobError(`删除「${target.name}」失败：${cause.message}`)
-      }
-    }
-    const busy = data.running.some(item => item.jobIds.includes(job.id))
-    main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} wiki={data.wiki} rerun={rerun} busy={busy} onDelete={remove} />
-  } else if (jobs.length === 0 && data.other.length === 0) {
+    main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} wiki={data.wiki} rerun={rerun} held={data.held?.[job.id] ?? null} archive={archive} />
+  } else if (jobs.length === 0 && archived.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} />
+    main = <JobTable jobs={jobs} archived={archived} held={data.held ?? {}} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} archive={archive} />
   }
 
   return (
@@ -1386,22 +1392,15 @@ export function NightshiftOverview(props) {
       <div className="nw-ov-body">
       <nav className="nw-ov-side" aria-label="夜班">
         {SECTIONS.map(([id, label]) => (
-          <button key={id} type="button" className={`${section === id ? 'nw-on' : ''}${id === 'bin' ? ' nw-ov-bin' : ''}`} aria-current={section === id ? 'page' : undefined} onClick={() => {
+          <button key={id} type="button" className={section === id ? 'nw-on' : ''} aria-current={section === id ? 'page' : undefined} onClick={() => {
             // Clicking 作业表 while on it goes back to the table.
             if (id === 'jobs' && section === 'jobs') go({ jobId: null })
             setSection(id)
-          }}>{label}{id === 'bin' && data?.deleted.length ? <span className="nw-dim"> {data.deleted.length}</span> : null}</button>
+          }}>{label}</button>
         ))}
       </nav>
       {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} /></div> : section === 'nightly' ? (
         <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
-      ) : section === 'bin' ? (
-        <div className="nw-scroll">
-          {jobError ? (
-            <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
-          ) : null}
-          {data ? <RecycleBin deleted={data.deleted} restore={restore} /> : error ? <p className="nw-error-text">{error}</p> : <p className="nw-hint">正在读取…</p>}
-        </div>
       ) : (
       <div className="nw-scroll">
         {rerun.asking ? <RerunForm rerun={rerun} /> : null}

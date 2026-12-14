@@ -787,7 +787,7 @@ function NextNight({ data, act, busy, now, servers }) {
   const feature = data.shared.machineFeature
   const working = Boolean(busy) || data.preparing
   const others = data.jobs.filter(job => !pending.jobs.some(item => item.id === job.id))
-  // The list's jobs still there: a deleted or merged one drops out of the night.
+  // The list's jobs still there: an archived or merged one drops out of the night.
   const live = data.isRunner ? data.shared.jobs.filter(item => data.jobs.some(job => job.id === item.id)) : []
   const listed = live.length
   const always = live.filter(item => item.mode === 'always').length

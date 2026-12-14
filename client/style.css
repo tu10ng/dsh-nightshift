@@ -301,6 +301,10 @@
 .nw-jt-last { white-space: nowrap; }
 .nw-jt-act { width: 1%; text-align: right; white-space: nowrap; }
 .nw-jt tbody tr.nw-jt-picked > * { background: color-mix(in srgb, var(--nw-brand) 12%, var(--nw-bg)); }
+/* An archived job, shown when asked for: greyed. */
+.nw-jt tbody tr.nw-jt-archived > :not(.nw-jt-grp) { opacity: 0.55; }
+.nw-jt tbody tr.nw-jt-archived > .nw-jt-act, .nw-jt tbody tr.nw-jt-archived > .nw-jt-name { opacity: 1; }
+.nw-jt-archived .nw-jt-open { color: var(--nw-dim); }
 
 /* A goal result: verdict dot, value, change. */
 .nw-gval { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; white-space: nowrap; }
@@ -470,8 +474,6 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-ov-side button { padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--nw-dim); cursor: pointer; font-size: 12.5px; text-align: left; }
 .nw-ov-side button:hover { background: var(--nw-layer-2); color: var(--nw-text); }
 .nw-ov-side button.nw-on { background: color-mix(in srgb, var(--nw-brand) 12%, transparent); color: var(--nw-text); font-weight: 600; }
-.nw-ov-side button.nw-ov-bin { margin-top: auto; }
-.nw-bin { display: flex; flex-direction: column; gap: 10px; }
 .nw-declined { margin-top: 10px; font-size: 12.5px; }
 .nw-declined summary { cursor: pointer; }
 .nw-declined .nw-ov-list { margin-top: 6px; }

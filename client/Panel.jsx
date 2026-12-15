@@ -63,7 +63,8 @@ function NextAction({ view, pending, act }) {
     <div className="nw-next">
       <span>{earlyRequested
         ? `提前结束已请求 · 已验收 ${counts.accepted}/${counts.total}，等待原 Worker 收尾与 Router 汇总`
-        : stage === 'running' ? `执行中 · 已验收 ${counts.accepted}/${counts.total}` : '等待 Router 验收与汇总'}</span>
+        : plan.pause ? `已暂停 · 已验收 ${counts.accepted}/${counts.total}：${plan.pause.note}。要继续，在左侧对话里告诉 Router`
+          : stage === 'running' ? `执行中 · 已验收 ${counts.accepted}/${counts.total}` : '等待 Router 验收与汇总'}</span>
       <ConfirmButton
         question="提前结束本轮？后续工作停止，原 Worker 只做必要收尾，剩余任务记为跳过？"
         confirmLabel="提前结束"

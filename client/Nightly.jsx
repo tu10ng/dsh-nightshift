@@ -951,7 +951,7 @@ function Settings({ data, act, busy, servers, onClose }) {
   }
   return (
     <form className="nw-card nw-night-settings" onSubmit={save} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
-      <div className="nw-card-head"><h3>夜航设置</h3><span className="nw-dim">团队共用，仅管理员可修改</span></div>
+      <div className="nw-card-head"><h3>夜航设置</h3><span className="nw-dim">团队共用</span></div>
 
       <div className="nw-set-row">
         <span className="nw-set-label">执行机</span>
@@ -1108,7 +1108,7 @@ export function NightlyPage({ openSession, sessionLabel }) {
           {ready && !data.isRunner ? (
             <section className="nw-card nw-night-elsewhere">
               <strong>每晚按名单的夜航由 {data.runner} 执行。</strong>
-              <span className="nw-dim">它的计划在那台电脑的夜班页面上确认；跑完的结果会同步到作业表。这台电脑上的夜航只跑你加的作业。更换执行机请由管理员修改夜航设置。</span>
+              <span className="nw-dim">它的计划在那台电脑的夜班页面上确认；跑完的结果会同步到作业表。这台电脑上的夜航只跑你加的作业。可在夜航设置中更换执行机。</span>
             </section>
           ) : null}
           <PastNights nights={data.nights} onOpen={setOpened} now={now} />

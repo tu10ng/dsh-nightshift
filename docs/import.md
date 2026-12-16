@@ -34,4 +34,4 @@ node server/import.js --wiki 'D:\backup\knowledge.json' --dir 'D:\team\nightwatc
 
 成功输出 JSON：`dir`、来源计数 `expected`、重新打开目标数据的计数 `actual`。逐项一致才发布：`features` 特性、`goals` 目标、`jobs` 作业、`declined` 不要的组合、`runs` 共享轮数、`details` 有详情的轮数、`settings` 团队配置项数、`knowledge` 当前知识总数（含 `scripts` 脚本数）、`knowledgeVersions` 和 `jobVersions` 为另存的历史版本数。没有团队数据会报错。
 
-确认数量与旧系统一致后，设置服务的 `NIGHTWATCH_DIR` 为输出的 `dir`，按首次启动流程配置管理员凭证并启动。在 DSH 内抽查作业条件、代表性历史记录、脚本中的个人占位符、知识库版本和团队命令，再让其他成员连接。不要导入个人命令授权。若核对不符，保留来源和已生成目录，排查后改用另一个全新目录重试；不要让新旧两边同时接受写入。
+确认数量与旧系统一致后，设置服务的 `NIGHTWATCH_DIR` 为输出的 `dir`，按首次启动流程直接启动。在 DSH 内抽查作业条件、代表性历史记录、脚本中的个人占位符、知识库版本和团队命令，再让其他成员连接。不要导入个人命令授权。若核对不符，保留来源和已生成目录，排查后改用另一个全新目录重试；不要让新旧两边同时接受写入。

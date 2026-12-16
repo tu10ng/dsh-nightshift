@@ -16,70 +16,32 @@ const post = (path, body) => request(path, { method: 'POST', body })
 const readPage = (id, version) => request(`/knowledge/entry?${new URLSearchParams({ id, ...(version ? { version } : {}) })}`)
 const date = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
 
-function Members({ team, onSaved }) {
+function Members() {
   const [members, setMembers] = React.useState([])
-  const [editing, setEditing] = React.useState(null)
-  const [user, setUser] = React.useState('')
-  const [role, setRole] = React.useState('member')
-  const [token, setToken] = React.useState('')
-  const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
-  const reset = item => {
-    setEditing(item)
-    setUser(item?.user ?? '')
-    setRole(item?.role ?? 'member')
-    setToken('')
-    setError('')
-  }
   React.useEffect(() => {
     let active = true
     post('/team', { action: 'list' }).then(list => { if (active) setMembers(list) }, cause => { if (active) setError(cause.message) })
     return () => { active = false }
   }, [])
-  const change = async body => {
-    setBusy(true)
-    setError('')
-    try {
-      setMembers(await post('/team', body))
-      reset(null)
-      if (body.user === team.user) onSaved()
-    } catch (cause) {
-      setError(cause.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const valid = /^[!-~]{24,256}$/.test(token) || (editing && !token && role !== editing.role)
   return <section className="nw-card">
     <div className="nw-card-head"><h3>团队成员</h3></div>
-    {members.map(item => <div key={item.user} className="nw-row">
-      <strong>{item.user}</strong><span className="nw-dim">{item.role === 'admin' ? '管理员' : '成员'}</span>
-      <Button small disabled={busy} onClick={() => reset(item)}>修改</Button>
-      {item.user !== team.user && <ConfirmButton small tone="danger" disabled={busy} question={`移除 ${item.user}？`} confirmLabel="移除" onConfirm={() => change({ action: 'remove', user: item.user })}>移除</ConfirmButton>}
-    </div>)}
-    <fieldset disabled={busy} className="nw-row">
-      <input className="nw-input" aria-label="成员名" placeholder="成员名" value={user} disabled={Boolean(editing)} onChange={event => setUser(event.target.value)} />
-      <select className="nw-input" aria-label="角色" value={role} disabled={editing?.user === team.user} onChange={event => setRole(event.target.value)}><option value="member">成员</option><option value="admin">管理员</option></select>
-      <input className="nw-input" type="password" autoComplete="new-password" aria-label="新令牌" placeholder={editing ? '令牌留空不改' : '访问令牌'} value={token} onChange={event => setToken(event.target.value)} />
-      <Button small disabled={!valid || !user.trim()} onClick={() => change({ action: editing ? 'update' : 'add', user: user.trim(), role, ...(token ? { token } : {}) })}>{editing ? '保存修改' : '添加成员'}</Button>
-      {editing && <Button small onClick={() => reset(null)}>取消</Button>}
-    </fieldset>
-    <p className="nw-hint">令牌使用 24–256 个非空白 ASCII 字符，保存后不再显示。请用密码管理器生成并单独交给成员。</p>
+    <div className="nw-row">{members.map(({ user }) => <span key={user} className="nw-chip">{user}</span>)}</div>
     {error && <p className="nw-error-text">{error}</p>}
   </section>
 }
 
 function TeamSettings({ team, onSaved }) {
   const [url, setUrl] = React.useState(team.url ?? '')
-  const [token, setToken] = React.useState('')
+  const [user, setUser] = React.useState(team.user ?? '')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
   const configure = async clear => {
     setBusy(true)
     setError('')
     try {
-      const next = await post('/team', clear ? { action: 'configure', url: '', token: '' } : { action: 'configure', url: url.trim(), ...(token ? { token } : {}) })
-      setToken('')
+      const next = await post('/team', { action: 'configure', url: clear ? '' : url.trim(), user: clear ? '' : user.trim() })
+      setUser(next.user ?? '')
       setUrl(next.url ?? '')
       onSaved(next)
     } catch (cause) {
@@ -92,14 +54,15 @@ function TeamSettings({ team, onSaved }) {
     <section className="nw-card">
       <div className="nw-card-head"><h3>团队服务</h3></div>
       <fieldset className="nw-row" disabled={busy}>
-        <label>地址 <input className="nw-input" placeholder="https://nightwatch.example.com" value={url} onChange={event => setUrl(event.target.value)} /></label>
-        <label>访问令牌 <input className="nw-input" type="password" autoComplete="off" placeholder={team.configured ? '原地址留空不改' : '向管理员获取'} value={token} onChange={event => setToken(event.target.value)} /></label>
-        <Button small tone="primary" busy={busy} disabled={!url.trim() || (!token && (!team.configured || url.trim() !== team.url))} onClick={() => configure(false)}>验证并保存</Button>
+        <label>服务器地址 <input className="nw-input" placeholder="http://127.0.0.1:3191" value={url} onChange={event => setUrl(event.target.value)} /></label>
+        <label>我的名字 <input className="nw-input" placeholder="张三" value={user} onChange={event => setUser(event.target.value)} /></label>
+        <Button small tone="primary" busy={busy} disabled={!url.trim() || !user.trim()} onClick={() => configure(false)}>连接并保存</Button>
         {team.configured && <ConfirmButton small question="清除本机连接？" confirmLabel="断开" onConfirm={() => configure(true)}>断开连接</ConfirmButton>}
       </fieldset>
+      <p className="nw-hint">首次连接自动登记。名字用于记录操作，同名视为同一人。仅连接可信内网服务。</p>
       {error && <p className="nw-error-text">{error}</p>}
     </section>
-    {team.configured && team.role === 'admin' && <Members team={team} onSaved={onSaved} />}
+    {team.user && <Members key={team.connectionId} />}
   </>
 }
 

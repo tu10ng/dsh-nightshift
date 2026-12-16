@@ -1,8 +1,8 @@
 // Exercise the actual plugin registration, HTTP routes and tools without a model,
 // external machines, user credentials or a running DSH instance.
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { createTeamClient } from '../lib/team-client.js'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -13,7 +13,6 @@ import { createTeamServer } from '../server/index.js'
 const root = await mkdtemp(path.join(tmpdir(), 'nightwatch-smoke-'))
 const previous = process.env.DSH_HOME
 const disposers = []
-const adminToken = randomUUID(), token = randomUUID()
 const logger = { info() {}, warn: console.warn }
 async function listen(server, port = 0) {
   server.listen(port, '127.0.0.1')
@@ -51,17 +50,26 @@ async function plugin(id) {
 }
 let server
 try {
-  const options = { dir: path.join(root, 'server'), adminToken, logger }
+  const options = { dir: path.join(root, 'server'), logger }
   server = await createTeamServer(options)
   const url = await listen(server)
   const a = await plugin('alice'), b = await plugin('bob')
   assert.equal((await a.api('knowledge')).team.configured, false)
-  const admin = await a.api('team', { action: 'configure', url, token: adminToken })
-  assert.equal(admin.role, 'admin')
-  assert.ok(!JSON.stringify(admin).includes(adminToken))
-  await a.api('team', { action: 'add', user: 'bob', role: 'member', token })
-  await b.api('team', { action: 'configure', url, token })
-  await b.api('team', { action: 'list' }, 403)
+  const connect = (host, user, status) => host.api('team', { action: 'configure', url, user }, status)
+  await connect(a, '  ', 400)
+  await connect(a, 'bad/name', 400)
+  const [alice, bob] = await Promise.all([connect(a, ' 张三 '), connect(b, 'bob')])
+  assert.equal(alice.user, '张三')
+  assert.notEqual(alice.connectionId, bob.connectionId)
+  assert.deepEqual(await connect(b, 'bob'), bob)
+  const names = async () => (await b.api('team', { action: 'list' })).map(row => row.user).sort()
+  assert.deepEqual(await names(), ['bob', '张三'])
+  const settings = await b.api('servers')
+  assert.ok(settings.canEditShared)
+  assert.ok((await b.api('nightly')).canEditShared)
+  const shared = { command: '', timeoutSeconds: 15, expectedVersion: settings.sharedVersion }
+  await b.api('servers', { shared })
+  await b.api('servers', { shared }, 409)
   const note = '隔离验证'
   const page = await a.api('knowledge', { action: 'save', path: '常驻/test', title: 'Rule', description: note, body: 'first rule', note })
   const edit = { action: 'save', entry: page.id, expected: page.updatedAt, note }
@@ -90,7 +98,9 @@ try {
   assert.equal((await a.api('knowledge/entry?id=常驻/test')).body.trimEnd(), 'new rule')
   const restored = await b.api('knowledge', { action: 'restore', entry: page.id, expected: changed.updatedAt, version: page.updatedAt, note })
   assert.equal(restored.body.trimEnd(), 'first rule')
-  await a.api('team', { action: 'configure', url: '', token: '' }, 409)
+  await a.api('team', { action: 'configure', url: '', user: '' }, 409)
+  await connect(a, '新名字', 409)
+  assert.deepEqual(await names(), ['bob', '张三'])
   const port = server.address().port
   await close(server)
   await a.api('action', { action: 'stop', sessionId: 'alice' })
@@ -99,12 +109,25 @@ try {
   await a.api('overview')
   const runs = (await b.api('overview')).jobs[0].runs
   assert.equal(runs.length, 1)
-  assert.equal(runs[0].origin.user, 'admin')
+  assert.equal(runs[0].origin.user, '张三')
   await b.api(`run?runId=${planId}`)
   assert.equal((await b.api('knowledge?q=first')).entries.length, 1)
-  await a.api('team', { action: 'remove', user: 'bob' })
-  assert.equal((await b.api('knowledge')).team.user, '')
-  console.log('PASS: two plugin hosts, HTTP roles, knowledge revisions, run isolation, offline stop, restart and retry')
+  assert.deepEqual(await names(), ['bob', '张三'])
+  await close(server)
+  const membersFile = path.join(options.dir, 'members.json')
+  const connectionFile = path.join(root, 'team-connection.json')
+  const { id } = JSON.parse(await readFile(membersFile, 'utf8'))
+  const members = [{ user: '张三' }]
+  await writeFile(membersFile, JSON.stringify({ version: 1, id, members: [{ ...members[0], role: 'admin', hash: 'a'.repeat(64) }] }))
+  const connection = { url, user: '张三', serverId: id }
+  await writeFile(connectionFile, JSON.stringify({ version: 1, ...connection, role: 'admin', token: 'legacy' }))
+  server = await createTeamServer(options)
+  await listen(server, port)
+  const migrated = await createTeamClient({ dir: root, logger })
+  assert.deepEqual(await migrated.check(), alice)
+  assert.deepEqual(JSON.parse(await readFile(connectionFile, 'utf8')), { version: 2, ...connection })
+  assert.deepEqual(JSON.parse(await readFile(membersFile, 'utf8')), { version: 2, id, members })
+  console.log('PASS: name registration, equal settings access, revisions, run isolation, offline stop, restart, retry and migration')
 } finally {
   for (const dispose of disposers.reverse()) await dispose?.()
   if (server) await close(server)

@@ -27,7 +27,7 @@ function lockDirectory(dir) {
   return release
 }
 
-export async function createTeamServer({ dir = '.nightwatch-server', logger = console, adminToken } = {}) {
+export async function createTeamServer({ dir = '.nightwatch-server', logger = console } = {}) {
   dir = path.resolve(dir)
   const release = lockDirectory(dir)
   try {
@@ -37,7 +37,7 @@ export async function createTeamServer({ dir = '.nightwatch-server', logger = co
       knowledge: await knowledgeDomain(options),
       settings: await settingsDomain(options),
     }
-    const server = await teamHttp({ dir, logger, adminToken, domains })
+    const server = await teamHttp({ dir, logger, domains })
     server.once('close', () => { void server.drain(release) })
     return server
   } catch (error) {
@@ -50,7 +50,7 @@ async function main() {
   const host = process.env.NIGHTWATCH_HOST || '127.0.0.1'
   const port = Number(process.env.NIGHTWATCH_PORT || '3191')
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('NIGHTWATCH_PORT 必须是 1–65535 的整数')
-  const server = await createTeamServer({ dir: process.env.NIGHTWATCH_DIR || '.nightwatch-server', adminToken: process.env.NIGHTWATCH_ADMIN_TOKEN })
+  const server = await createTeamServer({ dir: process.env.NIGHTWATCH_DIR || '.nightwatch-server' })
   server.on('error', error => {
     console.error('Nightwatch:', error.message)
     process.exitCode = 1

@@ -1,26 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { writeAtomic } from '../lib/atomic.js'
 import { fail } from '../lib/model.js'
 
-const version = 1
+const version = 2
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-const digest = token => createHash('sha256').update(token).digest('hex')
 const validUser = user => typeof user === 'string' && /^[\p{L}\p{N}_.@-]{1,64}$/u.test(user)
-const validRole = role => role === 'admin' || role === 'member'
-const denied = () => fail('forbidden', '只有团队管理员可以进行此操作')
-const unauthorized = () => fail('unauthorized', '团队令牌无效或已撤销，请重新配置')
 
-function tokenHash(token) {
-  if (typeof token !== 'string' || !/^[!-~]{24,256}$/.test(token)) {
-    throw fail('invalid-request', '团队令牌应为 24–256 个非空白的可打印 ASCII 字符，请使用随机生成的令牌')
-  }
-  return digest(token)
-}
-
-async function membership(dir, adminToken) {
+async function membership(dir) {
   const file = path.join(dir, 'members.json')
   let state
   async function save(next) {
@@ -31,50 +20,25 @@ async function membership(dir, adminToken) {
     state = JSON.parse(await readFile(file, 'utf8'))
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
-    if (!adminToken) throw new Error('首次启动请设置 NIGHTWATCH_ADMIN_TOKEN')
-    await save({ version, id: randomUUID(), members: [{ user: 'admin', role: 'admin', hash: tokenHash(adminToken) }] })
+    await save({ version, id: randomUUID(), members: [] })
   }
   const rows = state?.members
-  if (state?.version !== version || typeof state.id !== 'string' || !state.id || !Array.isArray(rows) ||
-    !rows.every(row => validUser(row?.user) && validRole(row.role) && /^[a-f0-9]{64}$/.test(row.hash)) ||
-    !rows.some(row => row.role === 'admin') || new Set(rows.map(row => row.user)).size !== rows.length ||
-    new Set(rows.map(row => row.hash)).size !== rows.length) throw new Error('团队成员文件格式错误或版本不兼容')
-
-  function authenticate(header) {
-    const match = /^Bearer ([!-~]{24,256})$/i.exec(header ?? '')
-    if (!match) throw unauthorized()
-    const hash = digest(match[1])
-    const row = state.members.find(item => item.hash === hash)
-    if (!row) throw unauthorized()
-    return { user: row.user, role: row.role, serverId: state.id }
+  if (![1, version].includes(state?.version) || typeof state.id !== 'string' || !state.id || !Array.isArray(rows) ||
+    !rows.every(row => validUser(row?.user)) || new Set(rows.map(row => row.user)).size !== rows.length) {
+    throw new Error('团队成员文件格式错误或版本不兼容')
   }
+  // Keep the service ID for pending run receipts, but discard legacy roles and hashes.
+  if (state.version === 1) await save({ version, id: state.id, members: rows.map(({ user }) => ({ user })) })
 
-  async function manage(action, args, actor) {
-    if (action === 'me') return actor
-    if (actor.role !== 'admin') throw denied()
-    const list = () => state.members.map(({ user, role }) => ({ user, role }))
-    if (action === 'list') return list()
-    if (!['add', 'update', 'remove'].includes(action)) throw fail('invalid-request', '未知成员操作')
-    const { user } = args
-    if (!validUser(user)) throw fail('invalid-request', '用户名限 1–64 个字母、汉字、数字或 _.@-')
-    const old = state.members.find(item => item.user === user)
-    if (action === 'add' && old) throw fail('conflict', '该用户已存在')
-    if (action !== 'add' && !old) throw fail('not-found', '该用户不存在')
-    const members = state.members.filter(item => item.user !== user)
-    if (action === 'remove') {
-      if (user === actor.user) throw fail('invalid-request', '不能移除自己')
-    } else {
-      const role = args.role ?? old?.role ?? 'member'
-      if (!validRole(role)) throw fail('invalid-request', '角色只能为 admin 或 member')
-      if (user === actor.user && role !== 'admin') throw fail('invalid-request', '不能取消自己的管理权限')
-      const hash = old && args.token === undefined ? old.hash : tokenHash(args.token)
-      if (members.some(item => item.hash === hash)) throw fail('conflict', '令牌已被使用，请换一个随机令牌')
-      members.push({ user, role, hash })
+  async function manage(action, user) {
+    if (action === 'list') return state.members
+    if (action !== 'me') throw fail('invalid-request', '未知成员操作')
+    if (!state.members.some(item => item.user === user)) {
+      await save({ ...state, members: [...state.members, { user }] })
     }
-    await save({ ...state, members })
-    return list()
+    return { user, serverId: state.id }
   }
-  return { authenticate, manage }
+  return { id: state.id, manage }
 }
 
 async function readRequest(req) {
@@ -96,28 +60,24 @@ async function readRequest(req) {
   return body
 }
 
-const statuses = new Map(Object.entries({ unauthorized: 401, forbidden: 403, 'not-found': 404, conflict: 409,
+const statuses = new Map(Object.entries({ 'identity-changed': 409, 'not-found': 404, conflict: 409,
   'version-mismatch': 409, 'too-large': 413, 'invalid-request': 400 }))
 
-export async function teamHttp({ dir, adminToken, domains, logger }) {
-  const { authenticate, manage } = await membership(dir, adminToken)
+export async function teamHttp({ dir, domains, logger }) {
+  const members = await membership(dir)
   const queues = new Map()
   async function dispatch(req) {
-    const header = req.headers.authorization
-    authenticate(header)
     const { domain, action, args, serverId, user } = await readRequest(req)
+    if (!validUser(user)) throw fail('invalid-request', '名字限 1–64 个字母、汉字、数字或 _.@-')
+    if (serverId !== members.id && !(domain === 'members' && action === 'me' && serverId === undefined)) {
+      throw fail('identity-changed', '团队已更换，请重新配置团队连接')
+    }
     if (domain !== 'members' && !Object.hasOwn(domains, domain)) throw fail('not-found', '未知团队模块')
-    // Authenticate again after waiting: the member may have lost access in the meantime.
     // Job merges also update the nightly roster in settings.
     const queue = domain === 'settings' ? 'ledger' : domain
-    const work = (queues.get(queue) ?? Promise.resolve()).then(async () => {
-      const actor = authenticate(header)
-      if ((serverId !== undefined && serverId !== actor.serverId) || (user !== undefined && user !== actor.user)) {
-        throw fail('identity-changed', '团队或用户已更换，请重新配置团队连接')
-      }
-      if (domain === 'members') return manage(action, args, actor)
-      if (domain === 'settings' && action !== 'read' && actor.role !== 'admin') throw denied()
-      return domains[domain](action, args, actor.user)
+    const work = (queues.get(queue) ?? Promise.resolve()).then(() => {
+      if (domain === 'members') return members.manage(action, user)
+      return domains[domain](action, args, user)
     })
     const clear = () => { if (queues.get(queue) === tail) queues.delete(queue) }
     const tail = work.then(clear, clear)

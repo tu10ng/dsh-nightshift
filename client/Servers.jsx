@@ -129,7 +129,7 @@ function Settings({ data, onSave, onClose }) {
   }
   return (
     <form className="nw-srv-settings" onSubmit={submit} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
-      <p className="nw-hint">团队共用，仅管理员可修改。命令在各人自己的电脑上运行，改了以后别人要在这里确认一次才会运行。</p>
+      <p className="nw-hint">团队共用。命令在各人自己的电脑上运行，改了以后别人要在这里确认一次才会运行。</p>
       {data.source === 'local' ? <p className="nw-srv-local">这台电脑的 servers.json 里写了自己的命令，这里用的是它：<code>{data.command}</code>。要用团队的，删掉 servers.json 里的 command。</p> : null}
       <label className="nw-srv-field">
         <span>查询命令</span>

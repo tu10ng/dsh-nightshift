@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
-import { currentPicture, foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
+import { currentPicture, foldLatest, isTableGoal, tableHead, tableKeys, thresholdText } from '../lib/table-goal.js'
 import { SERVICE, blanksOf, degradationBase, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
 import { request } from './api.js'
@@ -1019,7 +1019,7 @@ function DegradationLine({ goal, job, jobs, features }) {
   const metrics = goal.degradation.metrics.join('、')
   return (
     <div className="nw-dim nw-goal-rows">
-      劣化（{metrics}，正值是劣化、负值是优化）：{found.self ? `这个作业是组里的基准（${found.what}）` : found.base ? `和组里的基准「${found.base.name}」逐行比（${found.what}）` : `算不了，${found.why}`}
+      劣化（{metrics}，正值是劣化、负值是优化{goal.degradation.threshold ? `，${thresholdText(goal.degradation)}` : ''}）：{found.self ? `这个作业是组里的基准（${found.what}）` : found.base ? `和组里的基准「${found.base.name}」逐行比（${found.what}）` : `算不了，${found.why}`}
     </div>
   )
 }

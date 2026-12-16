@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { currentRowIds, degradation, degradationText, keyOf, metricChange, metricText, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
+import { currentRowIds, degradation, degradationLevel, degradationText, thresholdText, keyOf, metricChange, metricText, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
 import { GOAL_LABEL, goalTone } from './labels.js'
 
 /**
@@ -75,9 +75,8 @@ function DegradationCell({ goal, degrade, line, name }) {
     ? `${name}：基准「${degrade.base.name}」${metricText(base.values?.[name], metric)}${base.ordinal ? `（作业第 ${base.ordinal} 次执行${base.revision?.commit ? `，代码 ${shortHash(base.revision.commit)}` : ''}）` : ''}，这里 ${metricText(now, metric)}`
     : `基准「${degrade.base.name}」没测这一行`
   if (percent === null) return <td className="nw-tg-num nw-tg-muted" title={title}>—</td>
-  const tone = percent > 0.05 ? 'error' : percent < -0.05 ? 'success' : 'muted'
-  return <td className={`nw-tg-num nw-tg-${tone}`} title={`${title}
-正值是劣化，负值是优化`}>{degradationText(percent)}</td>
+  const tone = { worse: 'error', better: 'success', within: 'muted' }[degradationLevel(percent, goal.degradation.threshold)]
+  return <td className={`nw-tg-num nw-tg-${tone}`} title={`${title}\n正值是劣化，负值是优化${goal.degradation.threshold ? `；${thresholdText(goal.degradation)}` : ''}`}>{degradationText(percent)}</td>
 }
 
 /**
@@ -113,7 +112,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true, degrade
             </th>
           ))}
           {degrade ? goal.degradation.metrics.map(name => (
-            <th key={`d-${name}`} title={degrade.self ? `组里的作业以这个作业为基准（${degrade.what}）` : degrade.base ? `${name}和组里的基准「${degrade.base.name}」（${degrade.what}）逐行比：正值是劣化，负值是优化` : degrade.why}>
+            <th key={`d-${name}`} title={degrade.self ? `组里的作业以这个作业为基准（${degrade.what}）` : degrade.base ? `${name}和组里的基准「${degrade.base.name}」（${degrade.what}）逐行比：正值是劣化，负值是优化${goal.degradation.threshold ? `；${thresholdText(goal.degradation)}` : ''}` : degrade.why}>
               {goal.degradation.metrics.length > 1 ? `${name}劣化` : '劣化'}
             </th>
           )) : null}

@@ -93,7 +93,7 @@ const shortHash = commit => String(commit ?? '').slice(0, 7)
 function latestGoals(job) {
   const latest = {}
   for (const run of job.runs) {
-    for (const [name, result] of Object.entries(run.goals ?? {})) foldLatest(latest, name, result, { runId: run.runId, endedAt: run.endedAt, ordinal: run.ordinal })
+    for (const [name, result] of Object.entries(run.goals ?? {})) foldLatest(latest, name, result, { runId: run.runId, executionId: run.executionId, endedAt: run.endedAt, ordinal: run.ordinal })
   }
   for (const goal of job.goals) {
     if (!isTableGoal(goal) || !latest[goal.name]) continue
@@ -115,7 +115,7 @@ function historyColumns(runs) {
   for (const run of runs) {
     if (Object.keys(run.goals ?? {}).length === 0) continue
     const commit = run.revision?.commit ?? null
-    const key = commit ? `c:${commit}` : `r:${run.runId}`
+    const key = commit ? `c:${commit}` : `r:${run.executionId}`
     let column = columns.get(key)
     if (!column) {
       column = { key, commit, branch: run.revision?.branch ?? '', at: run.revision?.committedAt ?? run.endedAt, runs: [], goals: {} }
@@ -124,7 +124,7 @@ function historyColumns(runs) {
     column.runs.push(run)
     for (const [name, result] of Object.entries(run.goals)) {
       const kept = column.goals[name]
-      if (!kept) column.goals[name] = { ...result, runId: run.runId, endedAt: run.endedAt }
+      if (!kept) column.goals[name] = { ...result, runId: run.runId, executionId: run.executionId, endedAt: run.endedAt }
       else if (kept.rows && result.rows) {
         const rows = { ...result.rows, ...kept.rows }
         column.goals[name] = { ...kept, ...tableHead(rows), rows }
@@ -187,9 +187,9 @@ const ranHere = (origin, me) => !origin || !me || (origin.host === me.host && or
 const wikiPage = (wiki, path) => (wiki?.url ? `${wiki.url}/${encodeURIComponent(wiki.locale || 'zh')}/${path.split('/').map(encodeURIComponent).join('/')}` : null)
 
 const inputsLine = inputs => Object.entries(inputs ?? {}).map(([name, value]) => `${name} ${value}`).join('，')
-/** "输入 机器 191" for a run of the job, for a cell's tooltip. */
-const ranWith = (job, runId) => {
-  const line = inputsLine(job.runs.find(run => run.runId === runId)?.inputs)
+/** "输入 机器 191" for an execution of the job, for a cell's tooltip. */
+const ranWith = (job, executionId) => {
+  const line = inputsLine(job.runs.find(run => run.executionId === executionId)?.inputs)
   return line ? `输入 ${line}` : ''
 }
 /** What the job's latest execution that had inputs was given: the form's defaults. */
@@ -754,7 +754,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                       )
                     }
                     return (
-                      <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.runId)) : '这个作业没有这个目标'}>
+                      <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.executionId)) : '这个作业没有这个目标'}>
                         {own ? <GoalValue result={latest[name]} /> : null}
                       </td>
                     )
@@ -903,7 +903,7 @@ function History({ job, onOpenRun }) {
                     <td
                       key={column.key}
                       className={`nw-hcell${changed ? ` nw-hcell-changed nw-hcell-${goalTone(result.status)}` : ''}${on ? ' nw-hcell-on' : ''}${picked.includes(column.key) ? ' nw-col-on' : ''}`}
-                      title={resultTitle(row.name, result, result ? ranWith(job, result.runId) : '')}
+                      title={resultTitle(row.name, result, result ? ranWith(job, result.executionId) : '')}
                     >
                       {result ? (
                         <button type="button" className="nw-hcell-btn" onClick={() => setFocus(on ? null : { key: column.key, name: row.name })}>
@@ -1071,10 +1071,11 @@ function RunRows({ runs, onOpen, runBy, showSummary }) {
   return (
     <ul className="nw-history">
       {runs.map(run => (
-        <li key={run.runId}>
+        <li key={run.executionId ?? run.runId}>
           <button type="button" onClick={() => onOpen(run.runId)}>
             <div className="nw-history-head">
               {run.ordinal ? <strong>第 {run.ordinal} 次</strong> : null}
+              {run.executionId && runs.some(other => other !== run && other.runId === run.runId) ? <span className="nw-dim" title="这一轮里同一作业跑了几项任务，每项是一次执行">{plainLine(run.title)}</span> : null}
               <Badge tone={run.status === 'finished' ? 'success' : 'muted'}>{RUN_LABEL[run.status]}</Badge>
               {run.revision?.commit ? <span className="nw-mono nw-commit">{run.revision.branch ? `${run.revision.branch}@` : ''}{shortHash(run.revision.commit)}</span> : null}
               <InputChips inputs={run.inputs} />

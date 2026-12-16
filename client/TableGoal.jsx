@@ -30,7 +30,7 @@ export function latestLines(goal, latest) {
   const listed = listedKeys(goal)
   return currentRowIds(goal, latest).map(id => {
     const row = latest?.rows?.[id] ?? null
-    return { id, key: listed[id] ?? keyOf(goal, id, row), row, stale: Boolean(row && row.runId !== latest.runId), before: null }
+    return { id, key: listed[id] ?? keyOf(goal, id, row), row, stale: Boolean(row && (row.executionId ?? row.runId) !== (latest.executionId ?? latest.runId)), before: null }
   })
 }
 

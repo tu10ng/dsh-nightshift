@@ -33,9 +33,10 @@ export async function createTeamServer({ dir = '.nightwatch-server', logger = co
   const release = lockDirectory(dir)
   try {
     const options = { dir, logger }
+    const ledger = await ledgerDomain(options)
     const domains = {
-      ledger: await ledgerDomain(options),
-      knowledge: await knowledgeDomain(options),
+      ledger,
+      knowledge: await knowledgeDomain({ ...options, ledger }),
       settings: await settingsDomain(options),
     }
     const server = await teamHttp({ dir, logger, domains })

@@ -185,7 +185,7 @@ export function NightshiftPanel(props) {
         {showMain && !view.entered ? <Intro pending={pending} act={act} /> : null}
         {showMain && hasData ? (
           tab === 'current' ? (view.entered || view.plan ? <CurrentTab view={view} services={services} /> : null)
-            : <KnowledgeBase />
+            : <KnowledgeBase onReference={services.openReference} openSession={services.openSession} />
         ) : null}
       </div>
     </div>

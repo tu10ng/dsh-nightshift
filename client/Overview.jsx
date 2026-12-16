@@ -1169,7 +1169,7 @@ function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, rerun, he
   )
 }
 
-function RunDetail({ runId, openSession, sessionLabel }) {
+function RunDetail({ runId, targetTaskId, openSession, sessionLabel }) {
   const [detail, setDetail] = React.useState(null)
   const [error, setError] = React.useState(null)
   React.useEffect(() => {
@@ -1200,7 +1200,7 @@ function RunDetail({ runId, openSession, sessionLabel }) {
             </div>
             <Markdown text={detail.summary} />
           </section>
-          <RunView run={detail} services={null} parentSessionId={detail.mine === false ? null : detail.sessionId} />
+          <RunView run={detail} targetTaskId={targetTaskId} services={null} parentSessionId={detail.mine === false ? null : detail.sessionId} />
         </>
       ) : null}
     </>
@@ -1379,12 +1379,13 @@ export function NightshiftOverview(props) {
   const archived = data?.archived ?? []
   const job = place.jobId && place.jobId !== OTHER ? [...jobs, ...archived].find(item => item.id === place.jobId) ?? null : null
   const jobName = id => [...jobs, ...archived].find(item => item.id === id)?.name ?? id
-  const go = next => setPlace(current => ({ ...current, runId: null, ...next }))
+  const go = next => setPlace(current => ({ ...current, runId: null, targetTaskId: null, ...next }))
 
-  const openReference = (kind, id) => {
-    go(kind === 'job' ? { jobId: id, tab: 'history' } : { jobId: null, runId: id })
+  const openReference = (kind, id, targetTaskId) => {
+    go(kind === 'job' ? { jobId: id, tab: 'history' } : { jobId: null, runId: id, targetTaskId })
     setSection('jobs')
   }
+  React.useEffect(() => props.listenReferences?.(openReference), [props.listenReferences])
 
   const crumbs = [{ label: SECTIONS.find(([id]) => id === section)[1], onClick: section === 'jobs' && (place.jobId || place.runId) ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
@@ -1394,7 +1395,8 @@ export function NightshiftOverview(props) {
   let main
   if (error || data?.connected === false) main = <Empty title={error || '尚未连接团队服务'}><Button small onClick={() => setSection('knowledge')}>打开知识库，配置团队连接</Button></Empty>
   else if (!data) main = <p className="nw-hint">正在读取…</p>
-  else if (place.runId) main = <RunDetail runId={place.runId} openSession={openSession} sessionLabel={sessionLabel} />
+  else if (place.runId) main = <RunDetail key={place.runId} runId={place.runId} targetTaskId={place.targetTaskId} openSession={openSession} sessionLabel={sessionLabel} />
+  else if (place.jobId && place.jobId !== OTHER && !job) main = <Empty title="未找到引用的作业">{place.jobId} · <button type="button" className="nw-link" onClick={() => go({ jobId: null })}>返回作业表</button></Empty>
   else if (place.jobId === OTHER) {
     main = data.other.length
       ? <RunRows runs={data.other} onOpen={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} showSummary />

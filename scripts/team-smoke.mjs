@@ -118,6 +118,15 @@ try {
   const note = '隔离验证'
   const page = await a.api('knowledge', { action: 'save', path: '常驻/test', title: 'Rule', description: note, body: 'first rule', note })
   const edit = { action: 'save', entry: page.id, expected: page.updatedAt, note }
+  const question = { connectionId: alice.connectionId, entry: page.id, expected: page.updatedAt, selection: 'first rule', action: 'explain' }
+  await a.api('knowledge/ask', { ...question, connectionId: bob.connectionId }, 409)
+  await a.api('knowledge/ask', { ...question, expected: 'stale' }, 409)
+  await a.api('knowledge/ask', { ...question, action: 'save' }, 400)
+  await a.api('knowledge/ask', { ...question, selection: 'a'.repeat(6001) }, 400)
+  for (const action of ['explain', 'check', 'update', 'script']) {
+    assert.equal((await a.api('knowledge/ask', { ...question, action })).sessionId, 'night')
+  }
+  assert.deepEqual((await a.api('knowledge/links?id=常驻/test')).sources, [])
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
   assert.equal(a.visible().length, 6)

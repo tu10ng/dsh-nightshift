@@ -1,0 +1,14 @@
+.nw-insights { min-width: 0; color: var(--nw-dim); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.nw-insights > summary { cursor: pointer; padding: 6px 0; }
+.nw-insights > summary strong, .nw-insights > summary::marker { color: var(--nw-brand); }
+.nw-insight-body { display: grid; min-width: 0; gap: 6px; padding: 10px 14px; background: var(--nw-layer); border-radius: 8px; }
+.nw-insight-body p, .nw-insight-body ol { margin: 0; }
+.nw-insight-body ol { padding-left: 22px; max-height: 16rem; overflow: auto; }
+.nw-insight-body li { padding: 2px 0; }
+.nw-insight-body li small { margin-left: 12px; white-space: nowrap; font-size: inherit; }
+.nw-insight-body blockquote { white-space: pre-wrap; margin: 0; padding-left: 10px; border-left: 2px solid var(--nw-brand); }
+.nw-insight-warning { color: var(--nw-warn); }
+.nw-insight-personal { border-top: 1px solid var(--nw-line-2); padding-top: 6px; }
+.nw-insight-personal > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 3px 0; }
+.nw-insight-personal button { background: transparent; color: var(--nw-brand); border: none; padding: 0; min-width: min(7em, 100%); max-width: 100%; overflow-wrap: anywhere; font: inherit; cursor: pointer; user-select: none; touch-action: none; }
+.nw-insight-personal code { white-space: pre-wrap; }

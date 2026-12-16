@@ -1,9 +1,11 @@
 import { build } from 'esbuild'
+import { writeFile } from 'node:fs/promises'
 
 // DSH loads client modules as plain scripts through window.__ModuleLoader__,
 // handing the factory a `require` that provides React. Bundle as CommonJS with
 // React external and wrap it in that call.
-await build({
+const { outputFiles } = await build({
+  write: false,
   entryPoints: ['client/index.jsx'],
   outfile: 'lib/client.js',
   bundle: true,
@@ -26,3 +28,9 @@ await build({
   },
   footer: { js: 'return module.exports.default;\n} });' },
 })
+// esbuild indents empty lines in CodeMirror's documentation comments. Only
+// strip those lines inside block comments, not in templates or other strings.
+for (const file of outputFiles) {
+  const code = file.text.replace(/^ *\/\*\*\n[\s\S]*?\*\//gm, comment => comment.replace(/^ +$/gm, ''))
+  await writeFile(file.path, code)
+}

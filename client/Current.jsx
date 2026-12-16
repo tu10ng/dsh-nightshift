@@ -95,7 +95,7 @@ function FinalReport({ text }) {
   )
 }
 
-export function RunView({ run, services, parentSessionId, baselines = null, earlier = null }) {
+export function RunView({ run, services, parentSessionId, baselines = null, earlier = null, targetTaskId }) {
   return (
     <>
       <RunSummary run={run} />
@@ -103,7 +103,9 @@ export function RunView({ run, services, parentSessionId, baselines = null, earl
       {run.status === 'stopped' ? <p className="nw-hint">已被停止，未完成的任务已取消。要再跑，在对话里告诉 Router。</p> : null}
       <Attention run={run} />
       <div className="nw-section-label">任务（{run.tasks.length}）</div>
-      <TaskList tasks={run.tasks} services={services} parentSessionId={parentSessionId} baselines={baselines} earlier={earlier} />
+      {targetTaskId && !run.tasks.some(task => task.id === targetTaskId) && <p className="nw-error-text">本次执行中没有任务「{targetTaskId}」</p>}
+      <TaskList tasks={run.tasks} services={services} parentSessionId={parentSessionId} baselines={baselines} earlier={earlier}
+        runId={run.shared ? run.id : null} targetTaskId={targetTaskId} />
     </>
   )
 }
@@ -113,7 +115,7 @@ export function CurrentTab({ view, services }) {
   if (stage === 'discuss') {
     return <Empty title="还没有计划">在左侧对话里向 Router 描述需求。Router 写计划时任务会一项一项出现在这里，写完后等你确认。</Empty>
   }
-  if (plan.counts) return <RunView run={plan} services={services} parentSessionId={view.sessionId} baselines={view.baselines} earlier={view.earlier} />
+  if (plan.counts) return <RunView run={{ ...plan, shared: !view.pendingRuns && plan.endedAt && plan.tasks.some(task => task.job?.id) }} services={services} parentSessionId={view.sessionId} baselines={view.baselines} earlier={view.earlier} />
   return (
     <>
       <PlanCard plan={plan} />

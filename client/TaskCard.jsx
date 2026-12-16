@@ -506,7 +506,27 @@ function changeMark(task) {
   return { label: task.amendment.kind === 'added' ? '执行中追加' : '执行中修改', reason: task.amendment.reason, at: task.amendment.at }
 }
 
-export function TaskCard({ task, titles, services, parentSessionId, baseline = null, earlier = null }) {
+function CopySource({ source }) {
+  const [status, setStatus] = React.useState('')
+  React.useEffect(() => {
+    if (status !== 'copied') return
+    const timer = setTimeout(() => setStatus(''), 1800)
+    return () => clearTimeout(timer)
+  }, [status])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(source)
+      setStatus('copied')
+    } catch {
+      setStatus('manual')
+    }
+  }
+  return status === 'manual'
+    ? <input aria-label="请手动复制任务来源" className="nw-input" readOnly autoFocus value={source} onFocus={event => event.target.select()} onBlur={() => setStatus('')} />
+    : <button type="button" className="nw-open-worker" title={`复制到知识库编辑器的来源栏：${source}`} onClick={copy}>{status === 'copied' ? '已复制' : '复制来源'}</button>
+}
+
+export function TaskCard({ task, titles, services, parentSessionId, baseline = null, earlier = null, source, targeted }) {
   const mark = changeMark(task)
   const previous = baseline?.task ?? null
   const plan = task.status === null
@@ -516,15 +536,22 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
   const running = task.status === 'running'
   const now = useNow(running)
   const late = running && task.deadline != null && now > task.deadline
-  const [folded, setFolded] = React.useState(true)
+  const [folded, setFolded] = React.useState(!targeted)
+  const card = React.useRef(null)
+  React.useEffect(() => {
+    if (!targeted) return
+    setFolded(false)
+    card.current?.scrollIntoView({ block: 'start' })
+  }, [targeted])
   const foldable = (task.results?.length ?? 0) > 0
   return (
-    <li className="nw-task" data-status={task.status ?? 'plan'}>
+    <li ref={card} className="nw-task" data-status={task.status ?? 'plan'} style={targeted ? { borderColor: 'var(--nw-brand)', scrollMarginTop: 12 } : undefined}>
       <div className="nw-task-head">
         <span className={`nw-dot nw-tone-${badge?.tone ?? 'muted'}${task.status === 'running' && activity !== 'idle' ? ' nw-pulse' : ''}`} aria-hidden="true" />
         <span className="nw-task-title">{task.title}</span>
         {mark ? <Badge tone="warn">{mark.label}</Badge> : null}
         {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
+        {source && <CopySource source={source} />}
         {open ? (
           <button
             type="button"
@@ -574,11 +601,11 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
   )
 }
 
-export function TaskList({ tasks, services, parentSessionId, baselines = null, earlier = null }) {
+export function TaskList({ tasks, services, parentSessionId, baselines = null, earlier = null, runId, targetTaskId }) {
   const titles = new Map(tasks.map(task => [task.id, task.title]))
   return (
     <ul className="nw-tasks">
-      {tasks.map(task => <TaskCard key={task.id} task={task} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baselines?.[task.id] ?? null} earlier={earlier?.[task.id] ?? null} />)}
+      {tasks.map(task => <TaskCard key={task.id} task={task} source={runId && `${runId}/${task.id}`} targeted={targetTaskId === task.id} titles={titles} services={services} parentSessionId={parentSessionId} baseline={baselines?.[task.id] ?? null} earlier={earlier?.[task.id] ?? null} />)}
     </ul>
   )
 }

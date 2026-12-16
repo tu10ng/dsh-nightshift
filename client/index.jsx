@@ -68,8 +68,34 @@ function guarded(label, register) {
 export default {
   inject: ['slots'],
   apply(ctx) {
+    // A sidebar reference can open the main page before it has mounted.
+    let pendingReference = null
+    let referenceListener = null
     const services = {
       sessions: () => ctx.get('sessions'),
+      openSession: sessionId => {
+        try {
+          ctx.get('uiWorkspace')?.openSession?.(sessionId)
+        } catch (error) {
+          warn('打开会话失败', error)
+        }
+      },
+      openReference: (...args) => {
+        pendingReference = args
+        services.openOverview()
+        referenceListener?.()
+      },
+      listenReferences: listener => {
+        const consume = () => {
+          if (!pendingReference) return
+          const args = pendingReference
+          pendingReference = null
+          listener(...args)
+        }
+        referenceListener = consume
+        consume()
+        return () => { if (referenceListener === consume) referenceListener = null }
+      },
       /** Show the shared page in the main column. */
       openOverview: () => {
         try {
@@ -123,13 +149,8 @@ export default {
       key: PANEL_ID,
       inject: () => ({
         sessions: services.sessions(),
-        openSession: sessionId => {
-          try {
-            ctx.get('uiWorkspace')?.openSession?.(sessionId)
-          } catch (error) {
-            warn('打开会话失败', error)
-          }
-        },
+        openSession: services.openSession,
+        listenReferences: services.listenReferences,
       }),
     }, NightshiftOverview)), 'nightshift: overview page')
     ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

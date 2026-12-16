@@ -11,6 +11,7 @@ import { NightlyPage } from './Nightly.jsx'
 import { ScopeGrid, pickable } from './Scope.jsx'
 import { ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
+import { exportJobTable } from './jobTableExport.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
 import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
 
@@ -19,7 +20,8 @@ import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from '
  *
  * - 作业表: every job in one table; columns are the service, the conditions
  *   and the goals, cells the latest accepted result of each goal. Filters and
- *   sorting are the user's; picked jobs become a 夜航 of their own (创建夜航).
+ *   sorting are the user's; picked jobs become a 夜航 of their own (创建夜航);
+ *   导出 Excel saves the filtered jobs as a workbook (`jobTableExport.js`).
  * - A job: its history laid out by commit (rows are goals, columns are the
  *   commits its runs ran on), its definition, and its runs.
  * - 其他: runs filed under no job.
@@ -651,6 +653,15 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
         {manyServices.length ? <button type="button" className="nw-link" title={`同一个${SERVICE}的作业是一组`} onClick={() => setServiceFolds(allServicesFolded ? foldedServices.filter(key => !manyServices.some(service => service.key === key)) : [...foldedServices, ...manyServices.map(service => service.key)])}>{allServicesFolded ? `${SERVICE}全部展开` : `${SERVICE}全部折叠`}</button> : null}
         {groups.length ? <button type="button" className="nw-link" title={`别的条件都相同、只差${order.inGroup.join('、')}的作业是一组`} onClick={() => setFolds(allFolded ? foldedGroups.filter(key => !groups.some(group => group.key === key)) : [...foldedGroups, ...groups.map(group => group.key)])}>{allFolded ? '全部展开' : '全部折叠'}</button> : null}
         <span className="nw-dim nw-push">显示 {visible.length}/{listed.length} 个作业</span>
+        <button
+          type="button"
+          className="nw-btn"
+          disabled={visible.length === 0}
+          title={`把${filtered ? '筛选出的' : '显示的'} ${visible.length} 个作业导出成 Excel，按表里的顺序，折叠的也展开：「作业表」一张，每个表格目标各一张${showArchived && archived.length ? '；显示着的已归档作业也在内' : ''}`}
+          onClick={() => exportJobTable({ rows: rowsOf(visible), conditionCols, goalCols, tableCols, valueOf: order.valueOf, degradeOf })}
+        >
+          导出 Excel
+        </button>
         {archived.length ? (
           <label className="nw-check nw-dim" title="不再测的作业：定义和历史都在，默认不显示">
             <input type="checkbox" checked={showArchived} onChange={() => setShowArchived(value => !value)} /> 显示已归档（{archived.length}）

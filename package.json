@@ -10,7 +10,9 @@
     "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
   "scripts": {
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "server": "node server/index.js",
+    "test:team": "node scripts/team-smoke.mjs"
   },
   "exports": {
     ".": "./lib/index.js",
@@ -21,6 +23,8 @@
   },
   "files": [
     "lib",
+    "server",
+    "scripts/team-smoke.mjs",
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",
@@ -47,6 +51,9 @@
     "esbuild": "^0.28.2"
   },
   "dependencies": {
-    "diff": "^9.0.0"
+    "diff": "^9.0.0",
+    "dompurify": "^3.5.1",
+    "highlight.js": "^11.13.0",
+    "marked": "^18.4.2"
   }
 }

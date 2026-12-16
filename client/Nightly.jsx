@@ -914,7 +914,7 @@ function PastNights({ nights, onOpen, now }) {
 function Approval({ approval, act, busy }) {
   return (
     <div className="nw-srv-approve">
-      <p><strong>{approval.first ? 'wiki 上有夜航的 PR 查询命令' : '夜航的 PR 查询命令改了'}</strong>。它会在这台电脑上运行，确认后夜航才用它查 PR：</p>
+      <p><strong>{approval.first ? '团队已设置夜航的 PR 查询命令' : '夜航的 PR 查询命令改了'}</strong>。它会在这台电脑上运行，确认后夜航才用它查 PR：</p>
       <pre className="nw-srv-command">{approval.command}</pre>
       <div className="nw-row">
         <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={Boolean(busy)} onClick={() => act('approve', { approve: approval.command })}>运行</button>
@@ -926,7 +926,7 @@ function Approval({ approval, act, busy }) {
 const MODE_OPTIONS = [['', '不参加'], ['changed', '有改动才跑'], ['always', '每晚必跑']]
 
 function Settings({ data, act, busy, servers, onClose }) {
-  const [form, setForm] = React.useState(() => structuredClone(data.shared))
+  const [form, setForm] = React.useState(() => ({ ...structuredClone(data.shared), expectedVersion: data.sharedVersion }))
   const [query, setQuery] = React.useState('')
   const [tried, setTried] = React.useState(null)
   const set = patch => setForm(current => ({ ...current, ...patch }))
@@ -951,7 +951,7 @@ function Settings({ data, act, busy, servers, onClose }) {
   }
   return (
     <form className="nw-card nw-night-settings" onSubmit={save} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
-      <div className="nw-card-head"><h3>夜航设置</h3><span className="nw-dim">团队共用，保存后同步到 wiki 的「{data.page}」</span></div>
+      <div className="nw-card-head"><h3>夜航设置</h3><span className="nw-dim">团队共用，仅管理员可修改</span></div>
 
       <div className="nw-set-row">
         <span className="nw-set-label">执行机</span>
@@ -1045,7 +1045,7 @@ function Settings({ data, act, busy, servers, onClose }) {
       </div>
 
       <div className="nw-row">
-        <button type="submit" className="nw-btn nw-btn-primary" disabled={busy === 'save'}>{busy === 'save' ? <span className="nw-spin" aria-hidden="true" /> : null}保存</button>
+        <button type="submit" className="nw-btn nw-btn-primary" disabled={busy === 'save' || !data.canEditShared}>{busy === 'save' ? <span className="nw-spin" aria-hidden="true" /> : null}保存</button>
         <button type="button" className="nw-btn" onClick={onClose}>取消</button>
       </div>
     </form>
@@ -1063,7 +1063,7 @@ function SettingsLine({ data, onEdit }) {
       <span>名单 {shared.jobs.length} 个作业</span>
       <span>默认资源 {machinePoolText(shared.machines, shared.machineCards) || '无'}</span>
       <span>{shared.prCommand ? 'PR 查询已设' : <span className="nw-warn-text">没设 PR 查询</span>}</span>
-      <button type="button" className="nw-link nw-push" onClick={onEdit}>修改</button>
+      <button type="button" className="nw-link nw-push" onClick={onEdit}>{data.canEditShared ? '修改' : '查看'}</button>
     </section>
   )
 }
@@ -1102,13 +1102,13 @@ export function NightlyPage({ openSession, sessionLabel }) {
           {!ready && !editing ? (
             <Empty title="夜航：每晚挑受影响的作业自动跑">
               选好要夜航的作业和一台执行机。每天傍晚，执行机查出这些作业上次测过以后合入的 PR，Router 判断哪些作业受影响、排到今晚的机器上；你看一眼、改一改、确认，到点自动开跑，第二天早上看结果。
-              <span className="nw-row nw-center"><button type="button" className="nw-btn nw-btn-primary" onClick={() => setEditing(true)}>设置夜航</button></span>
+              <span className="nw-row nw-center"><button type="button" className="nw-btn nw-btn-primary" onClick={() => setEditing(true)}>{data.canEditShared ? '设置夜航' : '查看夜航设置'}</button></span>
             </Empty>
           ) : null}
           {ready && !data.isRunner ? (
             <section className="nw-card nw-night-elsewhere">
               <strong>每晚按名单的夜航由 {data.runner} 执行。</strong>
-              <span className="nw-dim">它的计划在那台电脑的夜班页面上确认；跑完的结果会同步到作业表。这台电脑上的夜航只跑你加的作业。要换成这台电脑，在下面的设置里改执行机。</span>
+              <span className="nw-dim">它的计划在那台电脑的夜班页面上确认；跑完的结果会同步到作业表。这台电脑上的夜航只跑你加的作业。更换执行机请由管理员修改夜航设置。</span>
             </section>
           ) : null}
           <PastNights nights={data.nights} onOpen={setOpened} now={now} />

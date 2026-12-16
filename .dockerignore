@@ -1,0 +1,7 @@
+*
+!package.json
+!lib/
+!lib/*.js
+lib/client.js
+!server/
+!server/*.js

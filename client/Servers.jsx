@@ -5,12 +5,12 @@ import { request } from './api.js'
 /**
  * The 作业 page's server strip: one compact line per server, its cards as
  * circles (solid green free, hollow grey busy). The servers and their cards
- * come from one query command, the team's (「设置」, shared through the wiki)
+ * come from one query command, the team's (「设置」, shared through the team service)
  * unless servers.json on this machine has its own; the page only hides
  * servers (「隐藏」 toggles a mode where each server can be hidden or shown).
  * It queries when the page opens and on 刷新, and on its own only at the
  * interval picked in the menu (off by default). A team command that came
- * from the wiki waits for 运行 here before it runs on this machine.
+ * from the team service waits for 运行 here before it runs on this machine.
  */
 
 const FOLD_KEY = 'dsh-nightshift.serversOpen'
@@ -104,7 +104,7 @@ function Approval({ approval, onApprove }) {
   }
   return (
     <div className="nw-srv-approve">
-      <p><strong>{approval.first ? 'wiki 上有团队的服务器查询命令' : '团队的服务器查询命令改了'}</strong>。它会在这台电脑上运行，确认后才开始用：</p>
+      <p><strong>{approval.first ? '团队已设置服务器查询命令' : '团队的服务器查询命令改了'}</strong>。它会在这台电脑上运行，确认后才开始用：</p>
       <pre className="nw-srv-command">{approval.command}</pre>
       <div className="nw-row">
         <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={busy} onClick={async () => { setBusy(true); await onApprove(approval.command); setBusy(false) }}>运行</button>
@@ -114,21 +114,22 @@ function Approval({ approval, onApprove }) {
   )
 }
 
-/** The team's query settings: saved here for every machine, the wiki page following at the next sync. */
+/** The team's query settings: approval stays on this machine. */
 function Settings({ data, onSave, onClose }) {
+  const [expectedVersion] = React.useState(data.sharedVersion)
   const [command, setCommand] = React.useState(data.shared?.command ?? '')
   const [timeoutSeconds, setTimeoutSeconds] = React.useState(String(data.shared?.timeoutSeconds ?? 20))
   const [saving, setSaving] = React.useState(false)
   const submit = async event => {
     event.preventDefault()
     setSaving(true)
-    const saved = await onSave({ command, timeoutSeconds: Number(timeoutSeconds) })
+    const saved = await onSave({ expectedVersion, command, timeoutSeconds: Number(timeoutSeconds) })
     setSaving(false)
     if (saved) onClose()
   }
   return (
     <form className="nw-srv-settings" onSubmit={submit} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
-      <p className="nw-hint">团队共用：每台电脑都用这条命令查服务器，保存后同步到 wiki 的「{data.page}」页面，在 wiki 上改也行。命令在各人自己的电脑上运行，改了以后别人要在这里确认一次才会运行。</p>
+      <p className="nw-hint">团队共用，仅管理员可修改。命令在各人自己的电脑上运行，改了以后别人要在这里确认一次才会运行。</p>
       {data.source === 'local' ? <p className="nw-srv-local">这台电脑的 servers.json 里写了自己的命令，这里用的是它：<code>{data.command}</code>。要用团队的，删掉 servers.json 里的 command。</p> : null}
       <label className="nw-srv-field">
         <span>查询命令</span>
@@ -143,7 +144,7 @@ function Settings({ data, onSave, onClose }) {
         <pre className="nw-srv-command">{data.contract}</pre>
       </details>
       <div className="nw-row">
-        <button type="submit" className="nw-btn nw-btn-sm nw-btn-primary" disabled={saving}>保存</button>
+        <button type="submit" className="nw-btn nw-btn-sm nw-btn-primary" disabled={saving || !data.canEditShared}>保存</button>
         <button type="button" className="nw-btn nw-btn-sm" onClick={onClose}>取消</button>
       </div>
     </form>

@@ -160,6 +160,9 @@ export function NightshiftPanel(props) {
           <button type="button" className="nw-x" aria-label="关闭" onClick={clearActionError}>×</button>
         </div>
       ) : null}
+      {showMain && view.pendingRuns ? (
+        <div className="nw-alert nw-alert-warn" role="alert">{view.pendingRuns}</div>
+      ) : null}
       {showMain && view.notice ? (
         <div className="nw-alert nw-alert-warn" role="alert">
           <span>有一条通知没能送达 Router（<Time value={view.notice.at} />）：{view.notice.error}</span>

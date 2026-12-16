@@ -6,7 +6,7 @@ import { SERVICE, blanksOf, degradationBase, orderValues } from '../lib/conditio
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
-import { KnowledgeBase, WikiSync } from './Knowledge.jsx'
+import { KnowledgeBase } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
 import { ScopeGrid, pickable } from './Scope.jsx'
 import { ServerStrip } from './Servers.jsx'
@@ -185,9 +185,6 @@ function GoalValue({ result, delta = null }) {
 
 /** A run this machine ran (or one from before runs said who ran them): its Session opens here. */
 const ranHere = (origin, me) => !origin || !me || (origin.host === me.host && origin.user === me.user)
-/** A wiki page of the team's job table, when a wiki is connected. */
-const wikiPage = (wiki, path) => (wiki?.url ? `${wiki.url}/${encodeURIComponent(wiki.locale || 'zh')}/${path.split('/').map(encodeURIComponent).join('/')}` : null)
-
 const inputsLine = inputs => Object.entries(inputs ?? {}).map(([name, value]) => `${name} ${value}`).join('，')
 /** "输入 机器 191" for an execution of the job, for a cell's tooltip. */
 const ranWith = (job, executionId) => {
@@ -820,7 +817,7 @@ function GroupCell({ group, at, span, folded, onToggle, what, className = '' }) 
 
 /**
  * 补充作业's rules, under the table: values that go only with some conditions
- * (changed through the Router or the feature's wiki page), and the
+ * (changed through the Router), and the
  * combinations the team doesn't want, each taken back with a click.
  */
 function DeclinedList({ declined, features, undo }) {
@@ -834,7 +831,7 @@ function DeclinedList({ declined, features, undo }) {
           <li key={`${item.feature}=${item.value}`}>
             <span className="nw-ov-grow">
               <strong>{item.feature} = {item.value}</strong> 只用于 <strong>{item.when.map(rule => `${rule.name} = ${rule.values.join(' 或 ')}`).join('，')}</strong>
-              <span className="nw-dim"> · 取值的适用条件，在对话里让 Router 改，或改 wiki 上的特性页</span>
+              <span className="nw-dim"> · 取值的适用条件，在对话里让 Router 改</span>
             </span>
           </li>
         ))}
@@ -1132,7 +1129,7 @@ function RunRows({ runs, onOpen, runBy, showSummary }) {
 const JOB_TABS = [['history', '历史'], ['definition', '定义'], ['runs', '执行记录']]
 
 /** A job's page; an archived one reads the same, but is only taken back, not run. `held`: why it can't be archived now. */
-function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, wiki, rerun, held, archive }) {
+function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, rerun, held, archive }) {
   return (
     <>
       <section className="nw-card nw-job-head">
@@ -1141,7 +1138,6 @@ function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, wiki, rer
           <span className="nw-version">定义 v{job.version}</span>
           {job.archivedAt ? <span className="nw-version" title="不再测：Router 用不了，作业表默认不显示"><Badge>已归档</Badge> <Time value={job.archivedAt} /></span> : null}
           <span className="nw-push nw-row">
-            {wikiPage(wiki, `作业/${job.id}`) ? <a className="nw-link" href={wikiPage(wiki, `作业/${job.id}`)} target="_blank" rel="noreferrer" title="团队共用的作业定义；「作业文档」可以在 wiki 上直接改">wiki 上的页面 ↗</a> : null}
             {job.archivedAt ? (
               <Button small busy={Boolean(archive.pending)} disabled={Boolean(archive.pending)} onClick={() => archive.run([job], false)}>取消归档</Button>
             ) : (
@@ -1173,7 +1169,7 @@ function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, wiki, rer
   )
 }
 
-function RunDetail({ runId, openSession, sessionLabel, wiki }) {
+function RunDetail({ runId, openSession, sessionLabel }) {
   const [detail, setDetail] = React.useState(null)
   const [error, setError] = React.useState(null)
   React.useEffect(() => {
@@ -1200,7 +1196,6 @@ function RunDetail({ runId, openSession, sessionLabel, wiki }) {
                 {detail.mine !== false && detail.sessionId && openSession ? (
                   <button type="button" className="nw-link" onClick={() => openSession(detail.sessionId)}>打开所在会话：{sessionLabel(detail.sessionId)} ↗</button>
                 ) : null}
-                {wikiPage(wiki, `执行记录/${runId}`) && detail.tasks.some(task => task.job) ? <a className="nw-link" href={wikiPage(wiki, `执行记录/${runId}`)} target="_blank" rel="noreferrer">wiki 上的记录 ↗</a> : null}
               </span>
             </div>
             <Markdown text={detail.summary} />
@@ -1386,20 +1381,26 @@ export function NightshiftOverview(props) {
   const jobName = id => [...jobs, ...archived].find(item => item.id === id)?.name ?? id
   const go = next => setPlace(current => ({ ...current, runId: null, ...next }))
 
+  const openReference = (kind, id) => {
+    go(kind === 'job' ? { jobId: id, tab: 'history' } : { jobId: null, runId: id })
+    setSection('jobs')
+  }
+
   const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : section === 'nightly' ? [{ label: '夜航', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
 
   let main
-  if (!data) main = error ? <p className="nw-error-text">{error}</p> : <p className="nw-hint">正在读取…</p>
-  else if (place.runId) main = <RunDetail runId={place.runId} openSession={openSession} sessionLabel={sessionLabel} wiki={data.wiki} />
+  if (error || data?.connected === false) main = <Empty title={error || '尚未连接团队服务'}><Button small onClick={() => setSection('knowledge')}>打开知识库，配置团队连接</Button></Empty>
+  else if (!data) main = <p className="nw-hint">正在读取…</p>
+  else if (place.runId) main = <RunDetail runId={place.runId} openSession={openSession} sessionLabel={sessionLabel} />
   else if (place.jobId === OTHER) {
     main = data.other.length
       ? <RunRows runs={data.other} onOpen={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} showSummary />
       : <Empty title="「其他」里没有执行记录" />
   } else if (job) {
-    main = <JobPage job={job} jobs={jobs} features={data.features ?? []} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} wiki={data.wiki} rerun={rerun} held={data.held?.[job.id] ?? null} archive={archive} />
+    main = <JobPage job={job} jobs={jobs} features={data.features ?? []} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} rerun={rerun} held={data.held?.[job.id] ?? null} archive={archive} />
   } else if (jobs.length === 0 && archived.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
@@ -1430,7 +1431,7 @@ export function NightshiftOverview(props) {
           }}>{label}</button>
         ))}
       </nav>
-      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} /></div> : section === 'nightly' ? (
+      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} onReference={openReference} /></div> : section === 'nightly' ? (
         <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
       ) : (
       <div className="nw-scroll">
@@ -1441,8 +1442,7 @@ export function NightshiftOverview(props) {
         {jobError ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}
-        {!place.jobId && !place.runId ? <ServerStrip /> : null}
-        {!place.jobId && !place.runId ? <WikiSync openSession={openSession} /> : null}
+        {data?.connected && !error && !place.jobId && !place.runId ? <ServerStrip /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} onError={setJobError} /> : null}
         {main}
         {data && !place.jobId && !place.runId ? <DeclinedList declined={data.declined ?? []} features={data.features ?? []} undo={undo} /> : null}

@@ -120,7 +120,21 @@ try {
   const edit = { action: 'save', entry: page.id, expected: page.updatedAt, note }
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
-  assert.equal(a.visible().length, 3)
+  assert.equal(a.visible().length, 5)
+  const directory = await post('directory', { version: 0, teams: [{ name: '开发', members: ['张三'] }], groups: [] })
+  const version = directory.version
+  const fromPage = (action, fields) => a.api('servers', { action, connectionId: alice.connectionId, version, ...fields })
+  const text = '192 归开发。'
+  const { requestId } = await fromPage('environmentPreview', { sessionId: 'alice', text })
+  assert.equal((await fromPage('environmentProgress', { requestId })).pending, true)
+  assert.equal(JSON.parse(await a.tool('server_rule_draft', { requestId })).draft, text)
+  const rule = { id: 'a', kind: 'base', source: text, machines: ['192'], groups: [], teams: ['开发'], tags: [], note: '' }
+  await a.tool('server_rule_preview', { requestId, rules: [rule], summary: '首次分配' })
+  const preview = await fromPage('environmentProgress', { requestId })
+  assert.equal((await snapshot()).environment.text, '')
+  await fromPage('environmentApply', { token: preview.token })
+  assert.equal((await snapshot()).environment.text, text)
+  assert.match(await a.tool('server_status', { machines: ['192'] }), /本人团队：开发/)
   assert.deepEqual(b.visible(), [])
   assert.match(await a.tool('server_status'), /bob/)
   const single = [{ machine: '194', cards: ['0'] }]

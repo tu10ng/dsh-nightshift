@@ -2,6 +2,7 @@ import React from 'react'
 import { request } from './api.js'
 import { Button, ConfirmButton, Empty, formatTime } from './ui.jsx'
 import CSS from './servers.css'
+import { EnvironmentRules } from './EnvironmentRules.jsx'
 
 const FOLD_KEY = 'dsh-nightshift.serversOpen'
 const post = (connectionId, body) => request('/servers', { method: 'POST', body: { connectionId, ...body } })
@@ -30,8 +31,8 @@ export function useServers(paused = false) {
       const data = await request(`/servers${force ? '?force=1' : ''}`)
       if (sequence.current === id) setState({ data, busy: false })
     } catch (error) {
-      // Do not continue advertising availability from a disconnected host.
-      if (sequence.current === id) setState({ error: error.message, busy: false })
+      // Keep the editor mounted during a transient outage; hide all live resources.
+      if (sequence.current === id) setState(old => ({ ...old, error: error.message, busy: false }))
     }
   }, [])
   React.useEffect(() => {
@@ -101,7 +102,7 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
   const count = server.stale || server.error || !cards.length ? '—' : `${available(server)}/${cards.length}`
   const slots = cards.map(card => <ServerCard key={card.label} server={server} card={card} compact={compact} disabled={disabled}
     selected={Boolean(selection && (!selection.cards || selection.cards.includes(card.label)))} onPick={() => onPick(card.label)} />)
-  if (compact) return <button type="button" className="nw-env-mini" onClick={onOpen} title={`${name} · 可用 ${count} · ${names(claims).join('、') || server.error || '无登记'}`}>
+  if (compact) return <button type="button" className="nw-env-mini" onClick={onOpen} title={`${name} · 空闲未登记 ${count} · ${names(claims).join('、') || server.error || '无登记'}${server.allocation ? `\n${server.allocation.title}` : ''}`}>
     <strong>{name}</strong><span className="nw-srv-pill">{slots.length ? slots : '未知'}</span><span>{count}</span>
   </button>
   return <section className={`nw-env-node${selection ? ' is-picked' : ''}`}>
@@ -112,7 +113,7 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
         <strong>{name}</strong>
       </label>
       <div className="nw-env-slots">{slots.length ? slots : <span className="nw-dim">暂无卡信息</span>}</div>
-      <span className="nw-env-count">可用 <strong>{count}</strong></span>
+      <span className="nw-env-count" title="当前现场空闲且无人登记的卡，不代表团队分配">空闲 <strong>{count}</strong></span>
       <div className="nw-env-users">{names(claims).map(user => <Person key={user} user={user} />)}
         {unknown(server).length > 0 && <span className="nw-env-warning">未知占用 × {unknown(server).length}</span>}
       </div>
@@ -128,7 +129,11 @@ export function ServerStrip({ onOpen }) {
     try { return window.localStorage.getItem(FOLD_KEY) !== '0' } catch { return true }
   })
   const snapshot = useServers(!open)
-  const visible = (snapshot.data?.servers ?? []).filter(item => !item.hidden)
+  const data = snapshot.error ? null : snapshot.data
+  const teams = mine(data)
+  const scoped = teams.length > 0 && data.environment.rules.some(rule => !['note', 'tag'].includes(rule.kind))
+  const visible = (data?.servers ?? []).filter(item => !item.hidden && (!scoped || assigned(data.environment.views.find(row => row.machine === item.name), teams)))
+    .map(item => ({ ...item, allocation: serverAllocation(data, item.name) }))
   const toggle = () => {
     setOpen(!open)
     try { window.localStorage.setItem(FOLD_KEY, open ? '0' : '1') } catch { /* private mode */ }
@@ -137,13 +142,14 @@ export function ServerStrip({ onOpen }) {
     <style>{CSS}</style>
     <div className="nw-srvs-head">
       <button type="button" className="nw-link nw-srvs-toggle" aria-expanded={open} onClick={toggle}>{open ? '▾' : '▸'} 服务器</button>
-      {open && visible.length > 0 && <span className="nw-dim">可用 {visible.reduce((sum, item) => sum + available(item), 0)} 张卡</span>}
+      {open && scoped && <span className="nw-dim" title={teams.join('、')}>我的环境</span>}
+      {open && visible.length > 0 && <span className="nw-dim">空闲未登记 {visible.reduce((sum, item) => sum + available(item), 0)} 张卡</span>}
       {open && <Status snapshot={snapshot} />}
       <button type="button" className="nw-link" onClick={onOpen}>查看看板 →</button>
     </div>
     {open && <><Notice snapshot={snapshot} />
       <div className="nw-srv-grid">{visible.map(server => <ServerNode key={server.name} server={server} compact onOpen={onOpen} />)}</div>
-      {!!snapshot.data?.servers.length && !visible.length && <p className="nw-hint">所有机器已隐藏，可在看板中恢复。</p>}
+      {!!data?.servers.length && !visible.length && <p className="nw-hint">{scoped ? '我的环境暂无显示的机器，可在看板查看全部。' : '所有机器已隐藏，可在看板中恢复。'}</p>}
     </>}
   </section>
 }
@@ -205,12 +211,126 @@ function pick(resources, server, label) {
   return cards.length ? [...rest, { machine, cards }] : rest
 }
 
+// The server computes all allocations. The browser only projects them into a
+// team's view. HTML datetime-local controls use Shanghai wall time, not the PC's.
+const hour = 3600000
+const wallTime = ms => new Date(ms + 8 * hour).toISOString().slice(0, 16)
+const when = iso => wallTime(Date.parse(iso)).slice(5).replace('T', ' ')
+const instant = local => Date.parse(`${local}+08:00`)
+const mine = data => (data?.environment?.teams ?? []).filter(team => team.members.includes(data.user)).map(team => team.name)
+const assigned = (view, teams) => view?.state === 'assigned' && view.teams.some(name => teams.includes(name))
+const assignment = view => ({ paused: '暂停使用', conflict: '分配冲突', unassigned: '未分配' })[view.state] ?? view.teams.join('、')
+const slotText = slot => `${when(slot.start)} – ${when(slot.end)} · ${assignment(slot)}`
+const ruleTypes = { base: '常规分配', schedule: '分时', transfer: '临时转交', share: '临时共享', pause: '暂停', tag: '推荐', note: '说明' }
+
+export function serverAllocation(data, name) {
+  const env = data?.environment
+  const view = env?.views.find(item => item.machine === name)
+  if (!view || !env.rules.length) return null
+  const windows = view.windows.map(slotText).join('\n')
+  const text = [assignment(view), ...view.tags, view.windows.length > 1 ? `至 ${when(view.windows[0].end)}` : ''].filter(Boolean).join(' · ')
+  const notes = env.rules.filter(rule => view.rules.includes(rule.id)).map(rule => rule.note || rule.source)
+  return { text, title: [text, windows, ...notes].join('\n') }
+}
+
+function periodRange(period, today, from, to) {
+  if (period === '现在') return {}
+  const midnight = instant(`${today}T00:00`)
+  const start = period === '今晚' ? midnight + 18 * hour : period === '明天' ? midnight + 24 * hour : instant(from)
+  const end = period === '今晚' ? midnight + 33 * hour : period === '指定时间段' ? instant(to) : start + 24 * hour
+  if (!(end > start && end - start <= 168 * hour)) return { error: '请选择有效的起止时间，最长 7 天。' }
+  return { query: new URLSearchParams({ at: new Date(start).toISOString(), until: new Date(end).toISOString() }).toString() }
+}
+
+function useAllocationRange(data, range) {
+  const [result, setResult] = React.useState(null)
+  const { query, error } = range
+  const { connectionId, environment, servers } = data
+  const machines = JSON.stringify(servers.map(server => server.name))
+  const version = environment?.version
+  const key = JSON.stringify([connectionId, version, machines, query])
+  const loaded = result?.key === key && !!result.env
+  React.useEffect(() => {
+    if (!query || loaded) return
+    let active = true
+    request(`/servers?${query}`).then(response => {
+      if (!active) return
+      if (response.connectionId !== connectionId || response.environment?.version !== version) {
+        setResult({ key, error: '团队数据已变更，等待刷新。' })
+      } else setResult({ key, env: response.environment })
+    }, cause => { if (active) setResult({ key, error: cause.message }) })
+    return () => { active = false }
+  }, [key, connectionId, query, version, loaded, data])
+  if (!query) return error ? { error } : { env: environment }
+  return result?.key === key ? result : { loading: true }
+}
+
+function Allocation({ env, allocation, teams, expanded, interval }) {
+  if (!allocation || !env.rules.length) return null
+  const { windows, state, tags, rules } = allocation
+  const active = env.rules.filter(rule => rules.includes(rule.id))
+  const next = windows.find(slot => assigned(slot, teams))
+  const time = windows.length > 1 && `至 ${when(windows[0].end)}`
+  const summary = active.find(rule => ['transfer', 'share', 'pause'].includes(rule.kind)) ?? active.find(rule => rule.kind === 'schedule')
+  return <div className="nw-allocation">
+    <div className="nw-env-line">
+      <strong className={state === 'paused' || state === 'conflict' ? 'nw-env-warning' : ''}>{interval && '起始：'}{assignment(allocation)}</strong>
+      {summary && <span className="nw-chip">{ruleTypes[summary.kind]}</span>}
+      {time && <span>{time}</span>}
+      {next && !assigned(allocation, teams) && <span>所选团队 {when(next.start)} 起</span>}
+      {tags.map(tag => <span className="nw-allocation-tag" key={tag}>推荐 · {tag}</span>)}
+      {!!active.length && <span title={active.map(rule => rule.source).join('\n')}>关联规则 {active.length}</span>}
+    </div>
+    {(interval || expanded) && <>
+      <div className="nw-allocation-bar" aria-label="团队分配时间轴">
+        {windows.map(slot => <i key={slot.start} title={slotText(slot)} data-state={slot.state} className={assigned(slot, teams) ? 'is-team' : ''}
+          style={{ flexGrow: Date.parse(slot.end) - Date.parse(slot.start) }} />)}
+      </div>
+      <div className="nw-env-line">{windows.map(slot => <span key={slot.start} className={assigned(slot, teams) ? 'nw-allocation-mine' : ''}>{slotText(slot)}</span>)}</div>
+    </>}
+    {expanded && active.map(rule => <div className="nw-env-line" key={rule.id}>
+      <span className="nw-chip">{ruleTypes[rule.kind]}</span><span>{rule.note || rule.source}</span>
+      <button type="button" className="nw-link" title={rule.source} onClick={() => window.dispatchEvent(new CustomEvent('nw-rule-source', { detail: rule.source }))}>查看原文 ↗</button>
+    </div>)}
+  </div>
+}
+
 function Board({ snapshot, onReference, openSession }) {
   const { data, load } = snapshot
   const { servers, claims, user, connectionId } = data
   const [view, setView] = React.useState('nodes')
   const [historyMachine, setHistoryMachine] = React.useState('')
-  const [filter, setFilter] = React.useState('全部')
+  const storedFilter = `dsh-nightshift.serversFilter.${connectionId}.${user}`
+  const [filter, setFilter] = React.useState(() => {
+    try { return ['有可用卡', '整机可用'].find(key => key === window.localStorage.getItem(storedFilter)) ?? '全部' } catch { return '全部' }
+  })
+  const [scope, setScope] = React.useState(null)
+  const [period, setPeriod] = React.useState('现在')
+  const [from, setFrom] = React.useState(() => wallTime(Date.now()))
+  const [to, setTo] = React.useState(() => wallTime(Date.now() + 24 * hour))
+  const [tag, setTag] = React.useState('')
+  const [group, setGroup] = React.useState('')
+  const today = wallTime(Date.parse(data.environment?.at) || Date.now()).slice(0, 10)
+  const range = useAllocationRange(data, periodRange(period, today, from, to))
+  const { env } = range
+  const views = new Map(env?.views.map(row => [row.machine, row]))
+  const interval = ['今晚', '明天', '指定时间段'].includes(period)
+  const myTeams = mine(data)
+  const directory = data.environment?.teams ?? []
+  const groups = data.environment?.groups ?? []
+  const hasAllocations = data.environment?.rules.some(rule => !['note', 'tag'].includes(rule.kind))
+  const defaultScope = myTeams.length && hasAllocations ? 'mine' : 'all'
+  const removed = (scope === 'mine' && !myTeams.length) || (scope?.startsWith('team:') && !directory.some(team => team.name === scope.slice(5)))
+  const perspective = removed ? defaultScope : scope ?? defaultScope
+  const teams = perspective.startsWith('team:') ? [perspective.slice(5)] : myTeams
+  const tags = [...new Set(env?.views.flatMap(row => row.tags))]
+  const selectedGroup = groups.find(item => item.name === group)
+  const inScope = item => {
+    const row = views.get(item.name)
+    if (perspective === 'all') return true
+    if (perspective === 'other') return !row || (interval ? row.windows.some(slot => slot.state !== 'assigned') : row.state !== 'assigned')
+    return interval ? row?.windows.some(slot => assigned(slot, teams)) : assigned(row, teams)
+  }
   const [query, setQuery] = React.useState('')
   const [expanded, setExpanded] = React.useState([])
   const [selection, setSelection] = React.useState([])
@@ -253,8 +373,17 @@ function Board({ snapshot, onReference, openSession }) {
     已隐藏: item => item.hidden,
   }
   const match = text => text.toLowerCase().includes(query.trim().toLowerCase())
-  const shown = (filter === '已隐藏' ? servers : visible).filter(item => tests[filter](item) && (match(item.name) || item.claims.some(claim => match(claim.user) || match(claim.purpose ?? ''))))
-  const total = visible.flatMap(item => item.cards)
+  const filtered = item => (!selectedGroup || selectedGroup.machines.includes(item.name)) &&
+    (!tags.includes(tag) || views.get(item.name)?.tags.includes(tag)) &&
+    (match(item.name) || item.claims.some(claim => match(claim.user) || match(claim.purpose ?? '')))
+  const scoped = visible.filter(inScope)
+  const shown = (filter === '已隐藏' ? servers : scoped).filter(item => tests[filter](item) && filtered(item))
+  const upcoming = !interval && perspective !== 'all' && perspective !== 'other' && filter !== '已隐藏' ? visible.flatMap(item => {
+    if (inScope(item) || !filtered(item) || !tests[filter](item)) return []
+    const slot = views.get(item.name)?.windows.find(window => assigned(window, teams))
+    return slot ? [{ name: item.name, start: slot.start }] : []
+  }).sort((a, b) => Date.parse(a.start) - Date.parse(b.start)) : []
+  const total = scoped.flatMap(item => item.cards)
   const changed = selection.some(resource => {
     const server = servers.find(item => item.name === resource.machine)
     return !server || resource.cards?.some(label => !server.cards.some(item => item.label === label))
@@ -266,24 +395,50 @@ function Board({ snapshot, onReference, openSession }) {
     setFeedback(null)
   }
   return <div className="nw-env">
+    {data.environment && <EnvironmentRules data={data} reload={load} openSession={openSession} />}
     <div className="nw-env-line">
       {['nodes', 'claims', 'history'].map((key, index) => <button className="nw-env-tab" key={key} type="button" aria-pressed={view === key} onClick={() => switchView(key)}>{['资源看板', `当前登记 ${claims.length}`, '使用历史'][index]}</button>)}
       <Status snapshot={snapshot} />
     </div>
     <Notice snapshot={snapshot} />
     {feedback && !(selection.length && view === 'nodes') && <p className={feedback.error ? 'nw-error-text' : 'nw-hint'} role="status">{feedback.error || feedback.text}</p>}
-    {view === 'history' ? <History connectionId={connectionId} machine={historyMachine} onReference={onReference} openSession={openSession} user={user} /> : view === 'claims' ? (
+    {snapshot.error ? null : view === 'history' ? <History connectionId={connectionId} machine={historyMachine} onReference={onReference} openSession={openSession} user={user} /> : view === 'claims' ? (
       <section className="nw-card">{claims.length ? claims.map(item => <ClaimRow key={item.id} item={item} {...actionProps} />) : <Empty title="暂无使用登记" />}</section>
     ) : <>
+      {data.environment && <>
+        <div className="nw-env-line nw-perspective">
+          <button type="button" className="nw-env-tab" aria-pressed={perspective === 'mine'} disabled={!myTeams.length} title={myTeams.join('、') || '未加入团队'} onClick={() => setScope('mine')}>我的环境</button>
+          <button type="button" className="nw-env-tab" aria-pressed={perspective === 'all'} onClick={() => setScope('all')}>全部环境 {visible.length}</button>
+          <select className="nw-input" aria-label="团队视角" value={perspective} onChange={event => setScope(event.target.value)}>
+            {!!myTeams.length && <option value="mine">我的团队 · {myTeams.join('、')}</option>}
+            <option value="all">不按团队过滤</option><option value="other">未分配 / 暂停 / 冲突</option>
+            {directory.map(team => <option key={team.name} value={`team:${team.name}`}>{team.name}</option>)}
+          </select>
+          {!!groups.length && <select className="nw-input" aria-label="环境组" value={selectedGroup?.name ?? ''} onChange={event => setGroup(event.target.value)}>
+            <option value="">全部环境组</option>{groups.map(item => <option key={item.name}>{item.name}</option>)}
+          </select>}
+          <select className="nw-input nw-push" aria-label="查看时间" value={period} onChange={event => setPeriod(event.target.value)}>
+            {['现在', '今晚', '明天', '指定时间', '指定时间段'].map(item => <option key={item}>{item}</option>)}
+          </select>
+          {period.startsWith('指定') && <input className="nw-input" aria-label="起始时间（北京时间）" type="datetime-local" value={from} onChange={event => setFrom(event.target.value)} />}
+          {period === '指定时间段' && <>至<input className="nw-input" aria-label="结束时间（北京时间）" type="datetime-local" value={to} onChange={event => setTo(event.target.value)} /></>}
+        </div>
+        {period !== '现在' && env && <div className="nw-env-line nw-dim">北京时间 {when(env.at)}{interval && ` – ${when(env.until)} · 含时段内曾分配的机器，推荐与关联规则按起始时刻显示`}。仅预览分配；卡状态和登记始终为当前现场。</div>}
+      </>}
+      {range.loading ? <p className="nw-hint">正在读取分配窗口…</p> : range.error ? <p role="alert" className="nw-error-text">{range.error}</p> : <>
       <div className="nw-env-metrics">
-        {[[visible.length, '显示的服务器'], [`${total.filter(card => card.available).length} / ${total.length}`, '可用卡 / 总卡'], [names(claims).length, '团队登记人数'], [visible.flatMap(unknown).length, '未知占用卡']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
+        {[[scoped.length, '视图内服务器'], [`${total.filter(card => card.available).length} / ${total.length}`, '当前空闲未登记 / 总卡'], [names(scoped.flatMap(item => item.claims)).length, '视图内登记人数'], [scoped.flatMap(unknown).length, '未知占用卡']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
       </div>
       <div className="nw-env-line">
-        {Object.keys(tests).map(key => <button type="button" key={key} className="nw-env-filter" aria-pressed={filter === key} onClick={() => setFilter(key)}>{key}{key === '已隐藏' ? ` ${servers.length - visible.length}` : ''}</button>)}
+        {Object.keys(tests).map(key => <button type="button" key={key} className="nw-env-filter" aria-pressed={filter === key} onClick={() => {
+          setFilter(key)
+          try { window.localStorage.setItem(storedFilter, key) } catch { /* private mode */ }
+        }}>{key}{key === '已隐藏' ? ` ${servers.length - visible.length}` : ''}</button>)}
+        {tags.map(value => <button key={value} type="button" className="nw-env-filter" aria-pressed={tag === value} onClick={() => setTag(tag === value ? '' : value)}>推荐 · {value}</button>)}
         <input className="nw-input nw-push" type="search" placeholder="搜索机器、使用者、用途" aria-label="搜索服务器" value={query} onChange={event => setQuery(event.target.value)} />
       </div>
       <div className="nw-env-line nw-dim">
-        <span><i className="nw-env-dot is-available" /> 可用</span><span><i className="nw-env-dot is-claimed" /> 已登记</span>
+        <span><i className="nw-env-dot is-available" /> 当前空闲未登记</span><span><i className="nw-env-dot is-claimed" /> 已登记</span>
         <span><i className="nw-env-dot is-unknown" /> 未知占用</span><span><i className="nw-env-dot is-stale" /> 现场未知</span>
         <span className="nw-push">勾机器选整台，点卡可跨机登记；虚线表示已登记但无负载。</span>
       </div>
@@ -294,6 +449,7 @@ function Board({ snapshot, onReference, openSession }) {
           const missing = unknown(server).map(card => card.label)
           return <ServerNode key={name} server={server} expanded={open} selection={selection.find(item => item.machine === name)} disabled={busy}
             onPick={label => choose(pick(selection, server, label))} onOpen={() => setExpanded(open ? expanded.filter(item => item !== name) : [...expanded, name])}>
+            <Allocation env={env} allocation={views.get(name)} teams={teams} expanded={open} interval={interval} />
             {open && <div className="nw-env-detail">
               {server.claims.map(item => <ClaimRow key={item.id} item={item} {...actionProps} />)}
               {server.cards.filter(card => card.note).map(card => <p className="nw-dim" key={card.label}>卡 {card.label} · {card.note}</p>)}
@@ -310,7 +466,12 @@ function Board({ snapshot, onReference, openSession }) {
         })}
         {!shown.length && <Empty title={servers.length ? '没有匹配的服务器' : '暂无服务器数据'} />}
       </div>
+      {!!upcoming.length && <details className="nw-card"><summary>未来 24 小时内轮到所选团队 · {upcoming.length} 台</summary>
+        {upcoming.map(item => <p key={item.name}>{item.name} · {when(item.start)} 起</p>)}
+      </details>}
+      </>}
       {!!selection.length && <section className="nw-env-draft nw-card">
+        {period !== '现在' && <p className="nw-env-warning">登记立即生效，不是预约所选时间。</p>}
         <div className="nw-env-line"><strong>{user} · 已选 {selection.length} 台</strong><span>{resourcesText(selection)}</span></div>
         {feedback && <p className={feedback.error ? 'nw-error-text' : 'nw-hint'} role="status">{feedback.error || feedback.text}</p>}
         {changed && <p role="alert" className="nw-env-warning">已选资源发生变化，请清空后重选。</p>}

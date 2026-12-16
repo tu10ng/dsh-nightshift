@@ -4,7 +4,7 @@ import { heldText, machinePoolText, machineTokens, occupiedOf, occupiedText, sam
 import { sameScope, scopeText } from '../lib/scope.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
-import { useServers, cardDescription } from './Servers.jsx'
+import { useServers, cardDescription, serverAllocation } from './Servers.jsx'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
 import { ScopeGrid } from './Scope.jsx'
 import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
@@ -197,7 +197,7 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
           <div className="nw-mpick-menu">
             {servers.length ? (
               <>
-                <p className="nw-hint">点机器选整台，点卡选部分；打勾表示授权，绿色表示当前可用。授权不代表已登记。</p>
+                <p className="nw-hint">点机器选整台，点卡选部分；打勾表示授权，绿色表示当前空闲未登记。授权不代表已登记。{servers.some(item => item.allocation) && '悬停分配说明查看未来 24 小时时段（北京时间）。'}</p>
                 <div className="nw-mpick-servers">
                   {servers.map(server => {
                     const selected = value.includes(server.name)
@@ -235,6 +235,7 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
                             })}
                           </span>
                         ) : <span className="nw-dim">查不到卡，只能选整台</span>}
+                        {server.allocation && <span className="nw-dim" title={server.allocation.title}>当前：{server.allocation.text}</span>}
                       </div>
                     )
                   })}
@@ -1053,6 +1054,7 @@ export function NightlyPage({ openSession, sessionLabel }) {
   const now = useNow()
   const snapshot = useServers()
   const servers = snapshot.error ? [] : (snapshot.data?.servers ?? []).filter(server => !server.hidden)
+    .map(server => ({ ...server, allocation: serverAllocation(snapshot.data, server.name) }))
   const [editing, setEditing] = React.useState(false)
   const [opened, setOpened] = React.useState(null)
 

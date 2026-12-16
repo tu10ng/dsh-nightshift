@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { currentRowIds, keyOf, metricChange, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
+import { currentRowIds, degradation, degradationText, keyOf, metricChange, metricText, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
 import { GOAL_LABEL, goalTone } from './labels.js'
 
 /**
@@ -61,10 +61,32 @@ function repeats(lines, at, keys, index) {
 }
 
 /**
- * The grid itself. Rows carried over from an earlier run are dimmed;
- * `sources` adds a column saying where they came from (otherwise only their tooltip does).
+ * One 劣化 cell: the row's metric against the base job's same row (`degrade`,
+ * from `degradationBase`, with `rows` the base's current rows by id).
  */
-export function TableGrid({ goal, lines, folded = false, sources = true }) {
+function DegradationCell({ goal, degrade, line, name }) {
+  const metric = goal.metrics.find(item => item.name === name)
+  if (degrade.self) return <td className="nw-tg-num nw-tg-muted" title={`这个作业是基准（${degrade.what}）`}>基准</td>
+  if (!degrade.base) return <td className="nw-tg-num nw-tg-muted" title={degrade.why}>—</td>
+  const base = degrade.rows?.[line.id]
+  const now = line.row?.values?.[name]
+  const percent = base ? degradation(now, base.values?.[name], metric?.better) : null
+  const title = base
+    ? `${name}：基准「${degrade.base.name}」${metricText(base.values?.[name], metric)}${base.ordinal ? `（作业第 ${base.ordinal} 次执行${base.revision?.commit ? `，代码 ${shortHash(base.revision.commit)}` : ''}）` : ''}，这里 ${metricText(now, metric)}`
+    : `基准「${degrade.base.name}」没测这一行`
+  if (percent === null) return <td className="nw-tg-num nw-tg-muted" title={title}>—</td>
+  const tone = percent > 0.05 ? 'error' : percent < -0.05 ? 'success' : 'muted'
+  return <td className={`nw-tg-num nw-tg-${tone}`} title={`${title}
+正值是劣化，负值是优化`}>{degradationText(percent)}</td>
+}
+
+/**
+ * The grid itself. Rows carried over from an earlier run are dimmed;
+ * `sources` adds a column saying where they came from (otherwise only their
+ * tooltip does). `degrade` adds a 劣化 column for each metric the goal
+ * compares with its group's base job.
+ */
+export function TableGrid({ goal, lines, folded = false, sources = true, degrade = null }) {
   const keys = tableKeys(goal)
   if (folded) {
     return (
@@ -90,6 +112,11 @@ export function TableGrid({ goal, lines, folded = false, sources = true }) {
               {metric.name}{metric.unit ? <span className="nw-tg-unit"> {metric.unit}</span> : null}
             </th>
           ))}
+          {degrade ? goal.degradation.metrics.map(name => (
+            <th key={`d-${name}`} title={degrade.self ? `组里的作业以这个作业为基准（${degrade.what}）` : degrade.base ? `${name}和组里的基准「${degrade.base.name}」（${degrade.what}）逐行比：正值是劣化，负值是优化` : degrade.why}>
+              {goal.degradation.metrics.length > 1 ? `${name}劣化` : '劣化'}
+            </th>
+          )) : null}
           {carried ? <th className="nw-tg-src" /> : null}
         </tr>
       </thead>
@@ -112,6 +139,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true }) {
                 </td>
               )
             })}
+            {degrade ? goal.degradation.metrics.map(name => <DegradationCell key={`d-${name}`} goal={goal} degrade={degrade} line={line} name={name} />) : null}
             {carried ? <td className="nw-tg-src">{line.stale ? `沿用${sourceLabel(line.row)}` : ''}</td> : null}
           </tr>
         ))}

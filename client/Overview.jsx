@@ -2,7 +2,7 @@ import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
 import { currentPicture, foldLatest, isTableGoal, tableHead, tableKeys } from '../lib/table-goal.js'
-import { SERVICE, blanksOf, orderValues } from '../lib/conditions.js'
+import { SERVICE, blanksOf, degradationBase, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
 import { request } from './api.js'
 import { RunView } from './Current.jsx'
@@ -550,6 +550,12 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const everyJob = [...jobs, ...archived]
   const listed = showArchived ? everyJob : jobs
   const rows = listed.map(job => ({ job, latest: latestGoals(job), last: job.runs[0] ?? null }))
+  // A table goal's 劣化: its group's base job and that job's current rows.
+  const latestOf = new Map(rows.map(row => [row.job.id, row.latest]))
+  const degradeOf = (goal, job) => {
+    const found = degradationBase(goal, job, jobs, features)
+    return found?.base && !found.self ? { ...found, rows: latestOf.get(found.base.id)?.[goal.name]?.rows ?? {} } : found
+  }
   const order = tableOrder(listed, features)
   const conditionNames = order.names
   const needle = filters.query.trim().toLowerCase()
@@ -749,7 +755,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                     if (isTableGoal(goal)) {
                       return (
                         <td key={`g-${name}`} className={`nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`}>
-                          <TableGrid goal={goal} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} />
+                          <TableGrid goal={goal} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} degrade={degradeOf(goal, job)} />
                         </td>
                       )
                     }
@@ -1006,7 +1012,19 @@ function Compare({ rows, a, b, onOpenRun, onClear }) {
   )
 }
 
-function Definition({ job }) {
+/** A table goal's 劣化 for a job, in words: which job of its group it is compared with. */
+function DegradationLine({ goal, job, jobs, features }) {
+  const found = degradationBase(goal, job, jobs, features)
+  if (!found) return null
+  const metrics = goal.degradation.metrics.join('、')
+  return (
+    <div className="nw-dim nw-goal-rows">
+      劣化（{metrics}，正值是劣化、负值是优化）：{found.self ? `这个作业是组里的基准（${found.what}）` : found.base ? `和组里的基准「${found.base.name}」逐行比（${found.what}）` : `算不了，${found.why}`}
+    </div>
+  )
+}
+
+function Definition({ job, jobs, features }) {
   const last = lastInputs(job)
   const old = new Set((job.old?.goals ?? []).map(goal => goal.name))
   return (
@@ -1038,6 +1056,7 @@ function Definition({ job }) {
                     {listedRows(goal).length ? `这个作业测的行（${tableKeys(goal).map(column => column.name).join(' · ')}）：${listedRows(goal).join('、')}${goal.open ? '；也接受没列的行' : ''}` : '这个作业没列行，测了什么就记什么'}
                   </div>
                 ) : null}
+                {isTableGoal(goal) && goal.degradation ? <DegradationLine goal={goal} job={job} jobs={jobs} features={features} /> : null}
                 {goal.doc ? (
                   <details className="nw-goal-how">
                     <summary>怎么测</summary>
@@ -1102,7 +1121,7 @@ function RunRows({ runs, onOpen, runBy, showSummary }) {
 const JOB_TABS = [['history', '历史'], ['definition', '定义'], ['runs', '执行记录']]
 
 /** A job's page; an archived one reads the same, but is only taken back, not run. `held`: why it can't be archived now. */
-function JobPage({ job, tab, setTab, onOpenRun, runBy, wiki, rerun, held, archive }) {
+function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, wiki, rerun, held, archive }) {
   return (
     <>
       <section className="nw-card nw-job-head">
@@ -1137,7 +1156,7 @@ function JobPage({ job, tab, setTab, onOpenRun, runBy, wiki, rerun, held, archiv
         ))}
       </nav>
       {tab === 'history' ? <History job={job} onOpenRun={onOpenRun} /> : null}
-      {tab === 'definition' ? <Definition job={job} /> : null}
+      {tab === 'definition' ? <Definition job={job} jobs={jobs} features={features} /> : null}
       {tab === 'runs' ? (job.runs.length ? <RunRows runs={job.runs} onOpen={onOpenRun} runBy={runBy} /> : <Empty title="还没有执行记录" />) : null}
     </>
   )
@@ -1369,7 +1388,7 @@ export function NightshiftOverview(props) {
       ? <RunRows runs={data.other} onOpen={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} showSummary />
       : <Empty title="「其他」里没有执行记录" />
   } else if (job) {
-    main = <JobPage job={job} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} wiki={data.wiki} rerun={rerun} held={data.held?.[job.id] ?? null} archive={archive} />
+    main = <JobPage job={job} jobs={jobs} features={data.features ?? []} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} wiki={data.wiki} rerun={rerun} held={data.held?.[job.id] ?? null} archive={archive} />
   } else if (jobs.length === 0 && archived.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {

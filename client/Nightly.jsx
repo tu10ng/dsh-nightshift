@@ -4,6 +4,7 @@ import { heldText, machinePoolText, machineTokens, occupiedOf, occupiedText, sam
 import { sameScope, scopeText } from '../lib/scope.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
+import { useServers, cardDescription } from './Servers.jsx'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
 import { ScopeGrid } from './Scope.jsx'
 import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
@@ -89,28 +90,6 @@ function useNow() {
     return () => window.clearInterval(timer)
   }, [])
   return now
-}
-
-/** The server strip's query, followed while pending so a night opened just after DSH starts still gets its cards. */
-function useServerCards() {
-  const [servers, setServers] = React.useState([])
-  React.useEffect(() => {
-    let cancelled = false
-    let timer = null
-    const load = async () => {
-      try {
-        const data = await request('/servers')
-        if (cancelled) return
-        if (data.configured && !data.approval) setServers(data.servers.filter(server => !server.hidden))
-        if (data.pending) timer = window.setTimeout(load, 500)
-      } catch {
-        // The picker keeps its typed-machine fallback when the query isn't set up.
-      }
-    }
-    void load()
-    return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer) }
-  }, [])
-  return servers
 }
 
 /** Where a night stands, as one label and tone. */
@@ -205,7 +184,7 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
         const before = base?.includes(name) ? (Array.isArray(baseMachineCards[name]) ? { [name]: baseMachineCards[name] } : {}) : null
         const changed = before === null || !sameMachineCards(cards ? { [name]: cards } : {}, before)
         return (
-          <span key={name} className={`nw-mchip${base && changed ? ' nw-mchip-new' : ''}`} title={`${name}：${cards ? `仅授权卡 ${cards.join('、')}` : '整台可用'}`}>
+          <span key={name} className={`nw-mchip${base && changed ? ' nw-mchip-new' : ''}`} title={`${name}：${cards ? `仅授权卡 ${cards.join('、')}` : '已选整台'}`}>
             <strong>{name}</strong>
             <span className="nw-dim">{cards ? `卡 ${cards.join(',')}` : '整台'}</span>
             {disabled ? null : <button type="button" className="nw-mchip-x" aria-label={`去掉 ${name}`} disabled={saving} onClick={() => toggle(name)}>×</button>}
@@ -218,7 +197,7 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
           <div className="nw-mpick-menu">
             {servers.length ? (
               <>
-                <p className="nw-hint">点机器选整台，点卡只选部分卡；选中了打勾。实心是空闲，空心是占用，两种都可以选。选择时这里不会关闭。</p>
+                <p className="nw-hint">点机器选整台，点卡选部分；打勾表示授权，绿色表示当前可用。授权不代表已登记。</p>
                 <div className="nw-mpick-servers">
                   {servers.map(server => {
                     const selected = value.includes(server.name)
@@ -236,19 +215,20 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
                           />
                           <strong>{server.name}</strong>
                         </label>
-                        {server.cards ? (
-                          <span className="nw-srv-pill" title={selected ? (cards ? `只选了卡 ${cards.join('、')}` : '整台可用') : '点机器选整台，点卡只选部分卡'}>
-                            {server.cards.map((card, index) => {
+                        {server.cards?.length ? (
+                          <span className="nw-srv-pill" title={selected ? (cards ? `只选了卡 ${cards.join('、')}` : '已选整台') : '点机器选整台，点卡只选部分卡'}>
+                            {server.cards.map(card => {
+                              const description = cardDescription(server, card)
                               const picked = selected && (cards === null || cards.includes(card.label))
                               return (
                                 <button
-                                  key={`${card.label}:${index}`}
+                                  key={card.label}
                                   type="button"
-                                  className={`nw-slot nw-mpick-card${card.free ? ' nw-slot-free' : ''}${picked ? ' nw-mpick-card-on' : ''}`}
-                                  aria-label={`${server.name} 卡 ${card.label}，${card.free ? '空闲' : '占用'}，${picked ? '已选' : '未选'}`}
+                                  className={`nw-slot nw-mpick-card${card.available ? ' nw-slot-free' : ''}${picked ? ' nw-mpick-card-on' : ''}`}
+                                  aria-label={`${server.name} 卡 ${card.label}，${description}，${picked ? '已选' : '未选'}`}
                                   aria-pressed={picked}
                                   disabled={saving}
-                                  title={`卡 ${card.label}：${card.free ? '空闲' : '占用'}，${picked ? '已选，点击取消' : '未选，点击选择'}${card.note ? `\n${card.note}` : ''}`}
+                                  title={`卡 ${card.label}：${description}，${picked ? '已选，点击取消' : '未选，点击选择'}${card.note ? `\n${card.note}` : ''}`}
                                   onClick={() => toggleCard(server, card.label)}
                                 >{picked ? '✓' : ''}</button>
                               )
@@ -260,7 +240,7 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
                   })}
                 </div>
               </>
-            ) : <p className="nw-hint">服务器卡片没有设查询命令，直接写机器名称（整台）：</p>}
+            ) : <p className="nw-hint">暂无可显示的服务器，直接写机器名称（整台）：</p>}
             <div className="nw-row">
               <input className="nw-input" value={typed} disabled={saving} placeholder="机器名称，多台用空格或 + 隔开" onChange={event => setTyped(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
               <button type="button" className="nw-btn nw-btn-sm" disabled={saving || !typed.trim()} onClick={add}>添加</button>
@@ -312,7 +292,7 @@ function barName(task, night) {
 function machineTitle(name, counts, given, night) {
   if (Array.isArray(given?.[name])) return `${name} 分到卡 ${given[name].join('、')}`
   if (name in counts) return `${name} 用 ${counts[name]} 张卡，哪几张由 Router 下发时按现场定${Array.isArray(night.machineCards?.[name]) ? `（从今晚授权的 ${night.machineCards[name].join('、')} 里）` : ''}`
-  return `${name} 整台可用`
+  return `${name} 已选整台`
 }
 
 function barTone(state) {
@@ -1071,7 +1051,8 @@ function SettingsLine({ data, onEdit }) {
 export function NightlyPage({ openSession, sessionLabel }) {
   const { data, error, busy, act, actionError, clearError } = useNightly()
   const now = useNow()
-  const servers = useServerCards()
+  const snapshot = useServers()
+  const servers = snapshot.error ? [] : (snapshot.data?.servers ?? []).filter(server => !server.hidden)
   const [editing, setEditing] = React.useState(false)
   const [opened, setOpened] = React.useState(null)
 

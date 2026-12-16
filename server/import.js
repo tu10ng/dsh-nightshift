@@ -2,15 +2,15 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFi
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { cleanId, composeScript, createKnowledgeStore, isShared } from '../lib/knowledge-store.js'
+import { cleanId, composeScript, splitScript, createKnowledgeStore, isShared } from '../lib/knowledge-store.js'
 import { legacyWiki } from '../lib/knowledge-sync.js'
 import { createLedger } from '../lib/ledger.js'
 import { DECLINED, EXECUTIONS, FEATURES, GOALS, JOBS, parseDeclinedPage, parseExecutionPage, parseFeaturePage, parseGoalPage, parseJobPage } from '../lib/ledger-sync.js'
 import { createNightly, NIGHTLY_PAGE } from '../lib/nightly.js'
 import { createPersonal } from '../lib/personal.js'
-import { createServers, SERVERS_PAGE } from '../lib/servers.js'
 import { redactRun } from '../lib/service.js'
 
+const SERVERS_PAGE = '夜班设置/服务器'
 const settings = { 'servers-shared.json': SERVERS_PAGE, 'nightly-shared.json': NIGHTLY_PAGE }
 const definitions = ['features', 'goals', 'jobs', 'declined']
 const counts = () => ({ features: 0, goals: 0, jobs: 0, declined: 0, runs: 0, details: 0, settings: 0, knowledge: 0, scripts: 0, knowledgeVersions: 0, jobVersions: 0 })
@@ -49,9 +49,21 @@ async function* files(root, relative = '') {
 function stores(dir) {
   const ledger = createLedger({ dir, logger, keepAll: true })
   const knowledge = createKnowledgeStore({ dir: path.join(dir, 'knowledge'), logger, materialize: false })
-  const servers = createServers({ dir, logger })
+  // Archive legacy query settings for manual review only. Never install them
+  // as the server's trusted local collector configuration.
+  const file = path.join(dir, 'servers-shared.json')
+  const servers = {
+    owns: id => id === SERVERS_PAGE,
+    async take(id, page) {
+      const data = JSON.parse(splitScript(page.body)?.code ?? 'null')
+      if (!data || typeof data.command !== 'string') throw new Error('旧服务器查询设置不合法')
+      await write(file, JSON.stringify({ command: data.command, timeoutSeconds: data.timeoutSeconds }))
+      return true
+    },
+    async items() { return await exists(file) ? [SERVERS_PAGE] : [] },
+  }
   const nightly = createNightly({ dir, ledger, logger })
-  return { ledger, knowledge, collections: [servers.collection, nightly.collection] }
+  return { ledger, knowledge, collections: [servers, nightly.collection] }
 }
 
 async function takeSetting(collections, id, page) {

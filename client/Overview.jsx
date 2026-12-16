@@ -9,7 +9,7 @@ import { RunView } from './Current.jsx'
 import { KnowledgeBase } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
 import { ScopeGrid, pickable } from './Scope.jsx'
-import { ServerStrip } from './Servers.jsx'
+import { ServerPage, ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { exportJobTable } from './jobTableExport.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
@@ -1276,14 +1276,14 @@ function useSessionLabel(sessions) {
 }
 
 const SECTION_KEY = 'dsh-nightshift.section'
-const SECTIONS = [['jobs', '作业表'], ['nightly', '夜航'], ['knowledge', '知识库']]
+const SECTIONS = [['jobs', '作业表'], ['nightly', '夜航'], ['servers', '服务器'], ['knowledge', '知识库']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
   const [section, setSection] = React.useState(() => {
     try {
       const kept = window.localStorage.getItem(SECTION_KEY)
-      return kept === 'knowledge' || kept === 'nightly' ? kept : 'jobs'
+      return SECTIONS.some(([id]) => id === kept) ? kept : 'jobs'
     } catch {
       return 'jobs'
     }
@@ -1386,7 +1386,7 @@ export function NightshiftOverview(props) {
     setSection('jobs')
   }
 
-  const crumbs = section === 'knowledge' ? [{ label: '知识库', onClick: null }] : section === 'nightly' ? [{ label: '夜航', onClick: null }] : [{ label: '作业表', onClick: place.jobId || place.runId ? () => go({ jobId: null }) : null }]
+  const crumbs = [{ label: SECTIONS.find(([id]) => id === section)[1], onClick: section === 'jobs' && (place.jobId || place.runId) ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
@@ -1431,7 +1431,9 @@ export function NightshiftOverview(props) {
           }}>{label}</button>
         ))}
       </nav>
-      {section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} onReference={openReference} /></div> : section === 'nightly' ? (
+      {section === 'servers' ? (
+        <div className="nw-scroll"><ServerPage onConnect={() => setSection('knowledge')} onReference={openReference} openSession={openSession} /></div>
+      ) : section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} onReference={openReference} /></div> : section === 'nightly' ? (
         <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
       ) : (
       <div className="nw-scroll">
@@ -1442,7 +1444,7 @@ export function NightshiftOverview(props) {
         {jobError ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}
-        {data?.connected && !error && !place.jobId && !place.runId ? <ServerStrip /> : null}
+        {data?.connected && !error && !place.jobId && !place.runId ? <ServerStrip onOpen={() => setSection('servers')} /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} onError={setJobError} /> : null}
         {main}
         {data && !place.jobId && !place.runId ? <DeclinedList declined={data.declined ?? []} features={data.features ?? []} undo={undo} /> : null}

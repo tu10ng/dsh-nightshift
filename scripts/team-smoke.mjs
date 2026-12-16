@@ -2,7 +2,7 @@
 // external machines, user credentials or a running DSH instance.
 import assert from 'node:assert/strict'
 import { createTeamClient } from '../lib/team-client.js'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -27,8 +27,15 @@ async function plugin(id) {
   const routes = new Map(), tools = new Map()
   const register = map => item => { map.set(item.path ?? item.name, item); return () => {} }
   const empty = () => () => {}
-  let context
-  await apply({ logger, connection: {}, tools: { register: register(tools), guard: empty },
+  let context, registry, child, startFailure = false
+  await apply({ logger, connection: {}, tools: { register: register(tools), guard: empty,
+      include(source) { registry = source; return () => {} } },
+    sessionController: { async prompt() {}, async create() { return { sessionId: 'night' } }, async rename() {} },
+    subagents: { startActivation({ childId }) {
+      if (startFailure) throw new Error('mock start failed')
+      child = childId
+      return { result: new Promise(() => {}) }
+    }, interrupt() {} },
     webServer: { register: register(routes) }, effect(fn) { disposers.push(fn()) }, inject() {},
     systemPrompt: { section: empty, context(def) { context = def.text; return () => {} } } })
   const server = createServer((req, res) => routes.get(req.url.split('?')[0]).handler(req, res))
@@ -41,16 +48,26 @@ async function plugin(id) {
     assert.equal(res.status, expected, `${route}: ${JSON.stringify(json)}`)
     return json.data
   }
-  async function tool(name, args = {}) {
-    const result = await tools.get(`nightshift_${name}`).execute(args, { agent })
+  async function tool(name, args = {}, caller = agent) {
+    const key = `nightshift_${name}`
+    const definition = tools.get(key) ?? registry.get(key, caller)
+    const result = await definition.execute(args, { agent: caller })
     assert.ok(result.ok, `${name}: ${result.text}`)
     return result.text
   }
-  return { api, tool, memory: () => context({ agent }) }
+  return { api, tool, memory: () => context({ agent }), visible: () => registry.getAll(agent).map(tool => tool.name),
+    failStart(value) { startFailure = value }, report: args => tool('report', args, { id: child }) }
 }
 let server
 try {
   const options = { dir: path.join(root, 'server'), logger }
+  await mkdir(options.dir)
+  const sample = [{ name: '194', cards: [{ free: false, note: 'busy' }, { free: true, label: 'NPU-1' }] },
+    { name: '192', cards: [{ free: true }] }, { name: '191', error: 'private diagnostic' }]
+  const script = path.join(root, 'collect.cjs')
+  await writeFile(script, `console.log(${JSON.stringify(JSON.stringify(sample))})`)
+  const config = path.join(options.dir, 'collector.json')
+  await writeFile(config, JSON.stringify({ command: `node "${script}"`, intervalSeconds: 30 }))
   server = await createTeamServer(options)
   const url = await listen(server)
   const a = await plugin('alice'), b = await plugin('bob')
@@ -64,17 +81,53 @@ try {
   assert.deepEqual(await connect(b, 'bob'), bob)
   const names = async () => (await b.api('team', { action: 'list' })).map(row => row.user).sort()
   assert.deepEqual(await names(), ['bob', '张三'])
-  const settings = await b.api('servers')
-  assert.ok(settings.canEditShared)
+  assert.deepEqual(a.visible(), [])
   assert.ok((await b.api('nightly')).canEditShared)
-  const shared = { command: '', timeoutSeconds: 15, expectedVersion: settings.sharedVersion }
-  await b.api('servers', { shared })
-  await b.api('servers', { shared }, 409)
+  const post = (action, extra = {}, status) => b.api('servers', { action, connectionId: bob.connectionId, ...extra }, status)
+  await b.api('servers', { shared: { command: 'invalid' } }, 400)
+  await post('claim', { resources: [{ machine: '192' }], connectionId: alice.connectionId }, 409)
+  const snapshot = async () => {
+    for (let i = 0; i < 100; i++) {
+      const view = await b.api('servers')
+      if (!view.pending) return view
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assert.fail('collector timeout')
+  }
+  const initial = await snapshot()
+  assert.equal(initial.stale, false)
+  assert.equal(initial.servers[2].stale, true)
+  assert.doesNotMatch(JSON.stringify(initial), /private diagnostic|collect\.cjs/)
+  assert.ok(initial.servers[0].cards[0].unknown)
+  assert.ok(initial.servers[0].cards[1].available)
+  const resources = [{ machine: '194', cards: ['NPU-1'] }, { machine: '192' }]
+  const { claim } = await post('claim', { resources, purpose: '调试' })
+  await post('hide', { name: '194', hidden: true })
+  assert.ok((await snapshot()).servers[0].hidden)
+  const other = (await a.api('servers')).servers[0]
+  assert.equal(other.hidden, false)
+  assert.equal(other.cards[1].available, false)
+  assert.ok(other.cards[1].free)
+  assert.equal(other.cards[1].claims[0].user, 'bob')
+  const fromAlice = { connectionId: alice.connectionId, action: 'claim', resources: [{ machine: '194' }] }
+  assert.deepEqual((await a.api('servers', fromAlice)).conflicts, [claim])
+  const overlap = await a.api('servers', { ...fromAlice, confirmIds: [claim.id] })
+  await post('release', { id: overlap.claim.id }, 403)
+  await a.api('servers', { connectionId: alice.connectionId, action: 'release', id: overlap.claim.id })
+  assert.equal((await post('history', { machine: '194', user: '张三' })).total, 1)
   const note = '隔离验证'
   const page = await a.api('knowledge', { action: 'save', path: '常驻/test', title: 'Rule', description: note, body: 'first rule', note })
   const edit = { action: 'save', entry: page.id, expected: page.updatedAt, note }
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
+  assert.equal(a.visible().length, 3)
+  assert.deepEqual(b.visible(), [])
+  assert.match(await a.tool('server_status'), /bob/)
+  const single = [{ machine: '194', cards: ['0'] }]
+  await a.tool('server_claim', { resources: single, purpose: '检查现场' })
+  const manual = (await snapshot()).claims.find(row => row.source === 'router')
+  assert.equal(manual.sessionId, 'alice')
+  await a.tool('server_release', { id: manual.id })
   const conditions = [{ name: '服务', value: 'sample' }]
   await a.tool('job_save', { conditions, doc: 'test document', note })
   const job = (await b.api('overview')).jobs[0]
@@ -91,6 +144,20 @@ try {
   const planId = (await a.api('state?sessionId=alice')).plan.id
   await a.api('action', { action: 'confirm', sessionId: 'alice', planId })
   await a.tool('begin')
+  await assert.rejects(a.tool('dispatch', { task_id: 'test', resources }), /重叠/)
+  const dispatch = { task_id: 'test', resources: single }
+  a.failStart(true)
+  await assert.rejects(a.tool('dispatch', dispatch), /mock start failed/)
+  assert.equal((await snapshot()).claims.length, 1)
+  a.failStart(false)
+  await a.tool('dispatch', dispatch)
+  const active = (await snapshot()).claims.find(row => row.source === 'task')
+  assert.equal(active.taskId, 'test')
+  assert.equal(active.planId, planId)
+  assert.equal(active.jobId, job.id)
+  await a.report({ kind: 'done', summary: 'cleaned', details: 'mock' })
+  await a.tool('accept', { task_id: 'test', environmentCleaned: true })
+  assert.equal((await snapshot()).claims.length, 1)
   const changed = await b.api('knowledge', { ...edit, body: 'new rule' })
   await a.api('knowledge', { ...edit, body: 'stale' }, 409)
   assert.match(await a.tool('knowledge_read', { entry: page.id }), /first rule/)
@@ -101,13 +168,46 @@ try {
   await a.api('team', { action: 'configure', url: '', user: '' }, 409)
   await connect(a, '新名字', 409)
   assert.deepEqual(await names(), ['bob', '张三'])
+  // A 夜航 authorizes a pool but does not reserve it. Only the cards named
+  // when dispatching are registered; unrelated cards remain untouched.
+  await b.tool('jobs')
+  await b.tool('feature_save', { name: '机器', input: '机器编号', when: [{ name: '服务', values: ['night'] }], note, reason: note })
+  await b.tool('job_save', { conditions: [{ name: '服务', value: 'night' }, { name: '机器', value: '单机' }], note })
+  const nightJob = (await b.api('overview')).jobs.find(item => item.id !== job.id)
+  await b.api('nightly', { action: 'pending', jobs: [nightJob.id], machines: ['190'], machineCards: { 190: ['0', '3'] }, startAt: '' })
+  await b.api('nightly', { action: 'prepare' })
+  const router = (name, args) => b.tool(name, args, { id: 'night' })
+  await router('plan', { requirement: note, summary: note })
+  await router('task_save', { id: 'night-test', title: note, why: note, job: nightJob.id, goal: note, deliverables: [note], limitMinutes: 3 })
+  await router('schedule', { task: 'night-test', machines: ['190'], cards: { 190: 1 } })
+  await router('plan_done')
+  const nightPlan = (await b.api('state?sessionId=night')).plan.id
+  await b.api('nightly', { action: 'confirm', planId: nightPlan })
+  await router('begin')
+  assert.equal((await snapshot()).claims.length, 1)
+  await assert.rejects(router('dispatch', { task_id: 'night-test', cards: { 190: ['2'] } }), /授权/)
+  await router('dispatch', { task_id: 'night-test', cards: { 190: ['3'] } })
+  const assigned = (await snapshot()).claims.find(item => item.planId === nightPlan)
+  assert.deepEqual(assigned.resources, [{ machine: '190', cards: ['3'] }])
+  await b.report({ kind: 'done', summary: 'keep service', details: 'mock' })
+  await router('accept', { task_id: 'night-test' })
+  assert.ok((await snapshot()).claims.some(item => item.id === assigned.id))
+  await router('server_release', { id: assigned.id })
+  await b.api('action', { action: 'stop', sessionId: 'night' })
   const port = server.address().port
   await close(server)
   await a.api('action', { action: 'stop', sessionId: 'alice' })
+  await writeFile(script, 'process.exitCode = 1')
   server = await createTeamServer(options)
   await listen(server, port)
+  const stale = await snapshot()
+  assert.ok(stale.stale && stale.error && stale.servers[0].cards.length)
+  assert.equal(stale.claims[0].id, claim.id)
+  await post('release', { id: claim.id })
+  assert.equal((await snapshot()).servers[0].cards[1].available, false)
+  assert.equal((await post('history', { user: 'bob', machine: '192' })).total, 1)
   await a.api('overview')
-  const runs = (await b.api('overview')).jobs[0].runs
+  const runs = (await b.api('overview')).jobs.find(item => item.id === job.id).runs
   assert.equal(runs.length, 1)
   assert.equal(runs[0].origin.user, '张三')
   await b.api(`run?runId=${planId}`)
@@ -127,7 +227,7 @@ try {
   assert.deepEqual(await migrated.check(), alice)
   assert.deepEqual(JSON.parse(await readFile(connectionFile, 'utf8')), { version: 2, ...connection })
   assert.deepEqual(JSON.parse(await readFile(membersFile, 'utf8')), { version: 2, id, members })
-  console.log('PASS: name registration, equal settings access, revisions, run isolation, offline stop, restart, retry and migration')
+  console.log('PASS: central collector, overlapping claims, history, Router-only tools, dispatch rollback, nightly card assignment, acceptance, name registration, revisions, run isolation, offline stop, restart, retry and migration')
 } finally {
   for (const dispose of disposers.reverse()) await dispose?.()
   if (server) await close(server)

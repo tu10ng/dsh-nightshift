@@ -60,7 +60,7 @@ async function readRequest(req) {
   return body
 }
 
-const statuses = new Map(Object.entries({ 'identity-changed': 409, 'not-found': 404, conflict: 409,
+const statuses = new Map(Object.entries({ forbidden: 403, 'identity-changed': 409, 'not-found': 404, conflict: 409,
   'version-mismatch': 409, 'too-large': 413, 'invalid-request': 400 }))
 
 export async function teamHttp({ dir, domains, logger }) {
@@ -104,6 +104,6 @@ export async function teamHttp({ dir, domains, logger }) {
     }
   })
   // A caller can disconnect before its write completes. Keep the directory locked until then.
-  server.drain = release => queues.size ? Promise.all(queues.values()).then(release) : release()
+  server.drain = () => Promise.all(queues.values())
   return server
 }

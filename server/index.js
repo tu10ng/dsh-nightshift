@@ -3,6 +3,7 @@ import path from 'node:path'
 import { ledgerDomain } from '../lib/team-ledger.js'
 import { knowledgeDomain } from '../lib/team-knowledge.js'
 import { settingsDomain } from '../lib/team-settings.js'
+import { createResources } from './resources.js'
 import { teamHttp } from './http.js'
 
 function lockDirectory(dir) {
@@ -38,7 +39,18 @@ export async function createTeamServer({ dir = '.nightwatch-server', logger = co
       settings: await settingsDomain(options),
     }
     const server = await teamHttp({ dir, logger, domains })
-    server.once('close', () => { void server.drain(release) })
+    const resources = await createResources(options)
+    domains.servers = resources.dispatch
+    // close(callback) must not report completion until the final checkpoint
+    // and any HTTP writes have released the directory for another process.
+    let drained
+    server.once('close', () => {
+      drained = Promise.all([server.drain(), resources.close()]).finally(release)
+    })
+    const close = server.close.bind(server)
+    server.close = callback => close(error => {
+      if (callback) Promise.resolve(drained).then(() => callback(error), callback)
+    })
     return server
   } catch (error) {
     release()

@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createTeamClient } from '../lib/team-client.js'
+import { createServers } from '../lib/servers.js'
+import { createTools } from '../lib/tools.js'
 import { createTeamServer } from '../server/index.js'
 
 const root = await mkdtemp(path.join(tmpdir(), 'nightwatch-environment-'))
@@ -19,7 +21,7 @@ async function start() {
   return Promise.all(['张三', '李四'].map(async user => {
     const client = await createTeamClient({ dir: path.join(root, user) })
     await client.configure({ url, user })
-    return (action, args) => client.call('servers', action, args)
+    return Object.assign((action, args) => client.call('servers', action, args), { client })
   }))
 }
 async function stop() {
@@ -61,6 +63,44 @@ try {
     initial = await alice('read')
   }
   assert.ok(initial.environment, 'Server must support environment snapshots')
+  assert.deepEqual(initial.topology, { layoutVersion: 0, linksVersion: 0, positions: [], links: [] })
+  const servers = createServers({ dir: root, client: alice.client })
+  const service = { isEntered: id => id === 'router', workerOf: id => id === 'worker', noteRouter() {} }
+  const tools = createTools({ service, servers })
+  const execute = (name, args, id = 'router') => tools.find(t => t.name === `nightshift_server_${name}`).execute(args, { agent: { id } })
+  const { connectionId } = alice.client.view()
+  const a = { machine: '192', x: -17.25, y: 45 }, b = { machine: '194', x: 301, y: 30 }
+  const ucx = { from: '192', to: '194', label: 'UCX', directed: false }
+  const reverse = { ...ucx, from: '194', to: '192' }
+  const cloud = { ...reverse, label: '云边', directed: true }
+  const changes = { connectionId, linksVersion: 0, add: [ucx, cloud] }
+  assert.equal((await execute('links', changes, 'worker')).reason, 'router-only')
+  assert.equal((await execute('links', changes, 'ordinary')).reason, 'not-entered')
+  assert.equal((await execute('links', { ...changes, connectionId: 'other' })).reason, 'identity-changed')
+  const [saved, changed] = await Promise.all([
+    servers.layout({ connectionId, layoutVersion: 0, positions: [a, b] }), execute('links', changes),
+  ])
+  assert.equal(saved.layoutVersion, 1)
+  assert.ok(changed.ok, changed.text)
+  const status = await execute('status', { machines: ['192'] })
+  assert.ok(status.text.includes(`connectionId=${connectionId} linksVersion=1`))
+  assert.ok(status.text.includes('UCX') && status.text.includes('云边'))
+  assert.ok(!(await execute('status', { machines: ['196'] })).text.includes('UCX'))
+  assert.equal((await execute('links', changes)).reason, 'conflict')
+  await assert.rejects(bob('layout', { layoutVersion: 0, positions: [a] }), { code: 'conflict' })
+  for (const positions of [[a, a], [{ ...a, x: null }], [{ ...a, y: '4' }]]) {
+    await assert.rejects(bob('layout', { layoutVersion: 1, positions }), { code: 'invalid-request' })
+  }
+  for (const add of [[ucx, reverse], [{ ...ucx, to: '192' }], [{ ...ucx, directed: 1 }], [{ ...ucx, label: ' ' }]]) {
+    await assert.rejects(bob('links', { linksVersion: 1, add }), { code: 'invalid-request' })
+  }
+  const moved = { ...b, y: -123 }
+  const layout = await bob('layout', { layoutVersion: 1, positions: [moved] })
+  assert.deepEqual(layout.positions, [a, moved])
+  assert.deepEqual(layout.links, [ucx, cloud])
+  const topology = await bob('links', { linksVersion: 1, remove: [reverse] })
+  assert.deepEqual(topology, { layoutVersion: 2, linksVersion: 2, positions: [a, moved], links: [cloud] })
+  assert.deepEqual((await servers.read()).topology, topology)
   const directory = await alice('directory', { version: initial.environment.version, teams, groups })
   const { version } = directory
   const draft = { version, text, rules, summary: '发布机房约定', warnings: [] }
@@ -116,6 +156,7 @@ try {
   await stop()
   const [, restarted] = await start()
   const current = await restarted('read')
+  assert.deepEqual(current.topology, topology)
   assert.equal(current.environment.version, reverted.version)
   assert.equal(current.environment.text, directory.text)
   assert.ok(current.claims.some(row => row.id === claim.id))

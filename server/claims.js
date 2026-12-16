@@ -26,9 +26,10 @@ function uniqueList(values, field, limit, parse) {
 function details(input, user) {
   const resources = uniqueList(input?.resources, '机器', 100, resource => {
     const machine = text(resource?.machine, '机器名', 60)
-    if (resource.cards === undefined) return { machine }
-    const cards = uniqueList(resource.cards, '卡号', 64, value => text(value, '卡号', 20))
-    return { machine, cards }
+    const result = { machine }
+    if (resource.role !== undefined) result.role = text(resource.role, '机器角色', 40)
+    if (resource.cards !== undefined) result.cards = uniqueList(resource.cards, '卡号', 64, value => text(value, '卡号', 20))
+    return result
   })
   const { source } = input
   if (!['manual', 'router', 'task'].includes(source)) throw fail('invalid-request', '登记来源无效')

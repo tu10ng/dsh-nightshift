@@ -120,7 +120,8 @@ try {
   const edit = { action: 'save', entry: page.id, expected: page.updatedAt, note }
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
-  assert.equal(a.visible().length, 5)
+  assert.equal(a.visible().length, 6)
+  assert.ok(a.visible().includes('nightshift_server_links'))
   const directory = await post('directory', { version: 0, teams: [{ name: '开发', members: ['张三'] }], groups: [] })
   const version = directory.version
   const fromPage = (action, fields) => a.api('servers', { action, connectionId: alice.connectionId, version, ...fields })
@@ -200,9 +201,10 @@ try {
   await router('begin')
   assert.equal((await snapshot()).claims.length, 1)
   await assert.rejects(router('dispatch', { task_id: 'night-test', cards: { 190: ['2'] } }), /授权/)
-  await router('dispatch', { task_id: 'night-test', cards: { 190: ['3'] } })
+  await assert.rejects(router('dispatch', { task_id: 'night-test', cards: { 190: ['3'] }, roles: { 191: '边' } }), /未分配/)
+  await router('dispatch', { task_id: 'night-test', cards: { 190: ['3'] }, roles: { 190: '云' } })
   const assigned = (await snapshot()).claims.find(item => item.planId === nightPlan)
-  assert.deepEqual(assigned.resources, [{ machine: '190', cards: ['3'] }])
+  assert.deepEqual(assigned.resources, [{ machine: '190', cards: ['3'], role: '云' }])
   await b.report({ kind: 'done', summary: 'keep service', details: 'mock' })
   await router('accept', { task_id: 'night-test' })
   assert.ok((await snapshot()).claims.some(item => item.id === assigned.id))

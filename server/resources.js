@@ -3,6 +3,7 @@ import { idleTracker } from '../lib/resource-view.js'
 import { createCollector } from './collector.js'
 import { createClaims } from './claims.js'
 import { createEnvironment } from './environment.js'
+import { createTopology } from './topology.js'
 
 const names = (sample, active) => [
   ...sample.servers.map(server => server.name),
@@ -12,6 +13,7 @@ const names = (sample, active) => [
 export async function createResources(options) {
   const claims = await createClaims(options)
   const environment = await createEnvironment(options)
+  const topology = await createTopology(options)
   const tracker = idleTracker()
   const collector = await createCollector({ ...options, onSnapshot: sample => tracker.observe(sample, claims.active()) })
   function dispatch(action, args, user) {
@@ -22,8 +24,11 @@ export async function createResources(options) {
         return {
           ...sample, claims: sample.stale ? active : active.map(tracker.annotate),
           environment: environment.read(names(sample, active), args),
+          topology: topology.read(),
         }
       }
+      case 'layout': return topology.layout(args)
+      case 'links': return topology.update(args)
       case 'environmentHistory':
       case 'environmentRead':
       case 'directory':

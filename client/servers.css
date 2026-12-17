@@ -38,6 +38,9 @@
 .nw-env-dot.is-unknown, .nw-env-slot.is-unknown { --slot: var(--nw-warn); }
 .nw-env-dot.is-stale, .nw-env-slot.is-stale { --slot: var(--nw-dim); }
 .nw-env-dot { background: var(--slot); }
+.nw-server-notices summary { cursor: pointer; color: var(--nw-warn); }
+.nw-server-notices pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 40vh; overflow: auto; }
+.nw-env-node .nw-env-warning { overflow-wrap: anywhere; }
 .nw .nw-env-slot {
   min-width: 30px; padding: 4px 6px; font-size: 12px; font-weight: 600;
   background: color-mix(in srgb, var(--slot) 16%, transparent); border: 1px solid color-mix(in srgb, var(--slot) 60%, transparent);

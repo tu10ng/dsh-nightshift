@@ -4,6 +4,20 @@ import { Button, ConfirmButton, Empty, formatTime } from './ui.jsx'
 import CSS from './servers.css'
 import { Topology } from './Topology.jsx'
 import { EnvironmentRules } from './EnvironmentRules.jsx'
+import { annotateServers } from './server-notices.js'
+
+function HintBadge({ server }) {
+  return server.hints && <small className="nw-env-warning" title={server.hints.join('\n')}> ⚠ {server.hints.length}</small>
+}
+
+function ServerNotices({ notices }) {
+  if (notices?.error) return <p className="nw-env-warning" role="alert">{notices.error}</p>
+  if (!notices?.body) return null
+  return <details className="nw-server-notices">
+    <summary>服务器注意事项 · 查看知识原文（不改变空闲统计）</summary>
+    <pre>{notices.body}</pre>
+  </details>
+}
 
 const FOLD_KEY = 'dsh-nightshift.serversOpen'
 const post = (connectionId, body) => request('/servers', { method: 'POST', body: { connectionId, ...body } })
@@ -30,7 +44,7 @@ export function useServers(paused = false) {
     setState(old => ({ ...old, busy: true }))
     try {
       const data = await request(`/servers${force ? '?force=1' : ''}`)
-      if (sequence.current === id) setState({ data, busy: false })
+      if (sequence.current === id) setState({ data: annotateServers(data), busy: false })
     } catch (error) {
       // Keep the editor mounted during a transient outage; hide all live resources.
       if (sequence.current === id) setState(old => ({ ...old, error: error.message, busy: false }))
@@ -101,6 +115,7 @@ function ServiceTip({ focus, shown }) {
     return sum + (r.cards?.length ?? (server && !server.stale && server.cards.length ? server.cards.length : NaN))
   }, 0)
   return <aside className="nw-service-tip" role="tooltip" style={style}>
+    {focus.hints?.map((line, i) => <div className="nw-env-warning" key={i}>{line}</div>)}
     {rows.map(item => <section key={item.id}>
       <strong><Person user={item.user} /> · {item.purpose || '使用登记'}</strong>
       {item.resources.map(resource => <div key={resource.machine}>{resourcesText([resource])}{!shown.some(s => s.name === resource.machine) && '（视图外）'}</div>)}
@@ -117,7 +132,7 @@ export function ServerCard({ server, card, compact, selected, onPick, disabled }
     if (context && !disabled) context.setTarget(card.claims.length ? { machine: server.name, label: card.label, rect: event.currentTarget.getBoundingClientRect(), board: event.currentTarget.closest('.nw-env').getBoundingClientRect(), node: event.currentTarget.closest('.nw-map-node')?.getBoundingClientRect() } : null)
   }
   const clear = () => context?.setTarget(null)
-  const description = `${server.name} 卡 ${card.label}：${cardDescription(server, card)}`
+  const description = [`${server.name} 卡 ${card.label}：${cardDescription(server, card)}`, ...(card.hints ?? [])].join('\n')
   const title = card.note ? `${description}\n${card.note}` : description
   const tone = server.stale || server.error ? 'stale' : card.available ? 'available' : users.length ? 'claimed' : 'unknown'
   const style = users.length ? { '--owner': personColor(users[0]) } : undefined
@@ -125,7 +140,7 @@ export function ServerCard({ server, card, compact, selected, onPick, disabled }
   return <button type="button" className={`nw-env-slot is-${tone}${!server.stale && card.free && users.length ? ' is-idle' : ''}${context?.focus ? highlighted ? ' service-card' : ' service-dim' : ''}`} style={style}
     onPointerEnter={inspect} onPointerLeave={clear} onFocus={inspect} onBlur={clear} onClickCapture={clear}
     title={context && users.length ? undefined : title} aria-label={description} aria-pressed={selected} onClick={onPick} disabled={disabled}>
-    {card.label}{users.length > 1 && <sup>+{users.length - 1}</sup>}
+    {card.label}{card.hints && <span className="nw-env-warning">⚠</span>}{users.length > 1 && <sup>+{users.length - 1}</sup>}
   </button>
 }
 
@@ -135,14 +150,14 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
   const slots = cards.map(card => <ServerCard key={card.label} server={server} card={card} compact={compact} disabled={disabled}
     selected={Boolean(selection && (!selection.cards || selection.cards.includes(card.label)))} onPick={() => onPick(card.label)} />)
   if (compact) return <button type="button" className="nw-env-mini" onClick={onOpen} title={`${name} · 空闲未登记 ${count} · ${names(claims).join('、') || server.error || '无登记'}${server.allocation ? `\n${server.allocation.title}` : ''}`}>
-    <strong>{name}</strong><span className="nw-srv-pill">{slots.length ? slots : '未知'}</span><span>{count}</span>
+    <strong>{name}<HintBadge server={server} /></strong><span className="nw-srv-pill">{slots.length ? slots : '未知'}</span><span>{count}</span>
   </button>
   return <section className={`nw-env-node${selection ? ' is-picked' : ''}`}>
     <div className="nw-env-row">
       <label className="nw-env-name" title="选择整台机器">
         <input type="checkbox" checked={Boolean(selection && !selection.cards)} aria-label={`${name} 整台`}
           ref={input => { if (input) input.indeterminate = Boolean(selection?.cards) }} disabled={disabled} onChange={() => onPick()} />
-        <strong>{name}</strong>
+        <strong>{name}<HintBadge server={server} /></strong>
       </label>
       <div className="nw-env-slots">{slots.length ? slots : <span className="nw-dim">暂无卡信息</span>}</div>
       <span className="nw-env-count" title="当前现场空闲且无人登记的卡，不代表团队分配">空闲 <strong>{count}</strong></span>
@@ -151,6 +166,7 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
       </div>
       <button type="button" className="nw-link" aria-expanded={expanded} onClick={onOpen}>{expanded ? '收起 ▴' : '详情 ▾'}</button>
     </div>
+    {server.hints?.map((line, i) => <p className="nw-env-warning" key={i}>⚠ {line}</p>)}
     {(server.error || server.stale) && <p className="nw-env-warning">{server.error || '现场数据过期'}{server.updatedAt ? ` · 上次成功 ${stamp(server.updatedAt)}` : ''}</p>}
     {children}
   </section>
@@ -167,7 +183,7 @@ function MapNode({ server, tags, editing, open, onOpen }) {
   const missing = unknown(server).length
   return <div className={`nw-map-body${stale || !count ? ' muted' : ''}`} onClick={editing ? undefined : onOpen}>
     <button type="button" className="nw-map-title" disabled={editing} aria-expanded={open} title={`${name} · 查看详情和登记`}>
-      <strong>{name}</strong><span>{stale ? '现场未知' : `空闲 ${count}/${cards.length}`}</span>
+      <strong>{name}<HintBadge server={server} /></strong><span>{stale ? '现场未知' : `空闲 ${count}/${cards.length}`}</span>
     </button>
     <div className="nw-map-slots">{cards.map(card => <ServerCard key={card.label} server={server} card={card} disabled={editing} />)}</div>
     <div className="nw-map-owners">{owners}{!!missing && <span className="nw-env-warning">未知占用 × {missing}</span>}
@@ -456,7 +472,7 @@ function Board({ snapshot, onReference, openSession }) {
   const hovered = target && shown.find(item => item.name === target.machine)?.cards.find(card => card.label === target.label)
   const ids = new Set(hovered?.claims.map(item => item.id))
   const rows = ids.size ? claims.filter(item => ids.has(item.id)) : []
-  const focus = rows.length ? { ...target, ids, rows, machines: new Set(rows.flatMap(row => row.resources.map(r => r.machine))) } : null
+  const focus = rows.length ? { ...target, ids, rows, hints: hovered.hints, machines: new Set(rows.flatMap(row => row.resources.map(r => r.machine))) } : null
   const upcoming = !interval && perspective !== 'all' && perspective !== 'other' && filter !== '已隐藏' ? visible.flatMap(item => {
     if (inScope(item) || !filtered(item) || !tests[filter](item)) return []
     const slot = views.get(item.name)?.windows.find(window => assigned(window, teams))
@@ -484,6 +500,7 @@ function Board({ snapshot, onReference, openSession }) {
     {snapshot.error ? null : view === 'history' ? <History connectionId={connectionId} machine={historyMachine} onReference={onReference} openSession={openSession} user={user} /> : view === 'claims' ? (
       <section className="nw-card">{claims.length ? claims.map(item => <ClaimRow key={item.id} item={item} {...actionProps} />) : <Empty title="暂无使用登记" />}</section>
     ) : <>
+      <ServerNotices notices={data.notices} />
       {data.environment && <>
         <div className="nw-env-line nw-perspective">
           <button type="button" className="nw-env-tab" aria-pressed={perspective === 'mine'} disabled={!myTeams.length} title={myTeams.join('、') || '未加入团队'} onClick={() => setScope('mine')}>我的环境</button>

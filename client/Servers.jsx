@@ -179,7 +179,7 @@ function MapNode({ server, tags, editing, open, onOpen }) {
 
 export function ServerStrip({ onOpen }) {
   const [open, setOpen] = React.useState(() => {
-    try { return window.localStorage.getItem(FOLD_KEY) !== '0' } catch { return true }
+    try { return window.localStorage.getItem(FOLD_KEY) === '1' } catch { return true }
   })
   const snapshot = useServers(!open)
   const data = snapshot.error ? null : snapshot.data

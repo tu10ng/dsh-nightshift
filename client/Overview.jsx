@@ -420,19 +420,20 @@ function tableOrder(jobs, features) {
 }
 
 const GOAL_FILTERS = [
-  ['all', '全部'],
-  ['fail', '有失败的目标'],
-  ['warn', '有警告的目标'],
-  ['pass', '目标全部通过'],
-  ['none', '有目标还没结果'],
+  ['all', '全部'], ['fail', '失败'], ['warn', '警告'], ['none', '缺结果'], ['pass', '全部通过'],
 ]
 
 function goalMatch(filter, job, latest) {
   const results = job.goals.map(goal => latest[goal.name])
   if (filter === 'fail') return results.some(result => result?.status === 'fail')
   if (filter === 'warn') return results.some(result => result?.status === 'warn')
-  if (filter === 'pass') return results.length > 0 && results.every(result => result?.status === 'pass')
-  if (filter === 'none') return results.some(result => !result)
+  if (filter === 'pass' || filter === 'none') {
+    const missing = job.goals.some((goal, index) => {
+      const result = results[index]
+      return !result || result.status === 'untested' || (isTableGoal(goal) && latestLines(goal, result).some(({ row }) => !row || row.status === 'untested'))
+    })
+    return filter === 'none' ? missing : !missing && results.length > 0 && results.every(result => result.status === 'pass')
+  }
   return true
 }
 
@@ -516,6 +517,21 @@ function PickFilter({ label, values, picked, onChange, open, onOpen }) {
   )
 }
 
+function TableSummary({ goal, result, expand }) {
+  const lines = latestLines(goal, result)
+  const count = status => lines.filter(line => line.row?.status === status).length
+  const stale = lines.filter(line => line.stale).length
+  const issues = ['fail', 'warn', 'untested'].filter(count).map(status => `${count(status)} ${GOAL_LABEL[status]}`)
+  const incomplete = lines.some(line => !line.row)
+  const tone = incomplete && result?.status === 'pass' ? 'muted' : goalTone(result?.status)
+  const label = result ? `${count('pass')}/${lines.length} 通过` : '暂无结果'
+  return <button type="button" className="nw-summary-cell" onClick={expand}
+    title={[label, ...issues, stale && `沿用 ${stale} 行`, `展开「${goal.name}」明细`].filter(Boolean).join(' · ')}>
+    <i className={`nw-gdot nw-tone-${tone}`} />{issues[0] || label}
+    {stale > 0 && <span aria-label="含沿用结果">*</span>}
+  </button>
+}
+
 /**
  * Every job in one table. Rows are jobs; columns are the service, every
  * condition and every goal the shown jobs have, so jobs that share a goal
@@ -559,13 +575,15 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const order = tableOrder(listed, features)
   const conditionNames = order.names
   const needle = filters.query.trim().toLowerCase()
-  const visible = rows.filter(({ job, latest }) => {
+  const matches = rows.filter(({ job, latest }) => {
     if (needle && ![job.old?.name ?? '', ...job.conditions.flatMap(item => [item.name, item.value]), ...job.goals.map(goal => goal.name)].some(value => String(value).toLowerCase().includes(needle))) return false
     for (const [name, values] of Object.entries(filters.conditions)) {
       if (values.length && !values.includes(order.valueOf(job, name))) return false
     }
-    return goalMatch(filters.goal, job, latest)
-  }).sort((a, b) => compareRows(a, b, filters.sort, order))
+    return true
+  })
+  const byStatus = value => matches.filter(({ job, latest }) => goalMatch(value, job, latest))
+  const visible = byStatus(filters.goal).sort((a, b) => compareRows(a, b, filters.sort, order))
   // Folded services and groups show their first row; a fold is kept while some job has that service or group.
   const services = serviceRows(visible, order)
   const groups = services.flatMap(service => service.groups).filter(group => group.rows.length > 1)
@@ -599,7 +617,9 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const goalCols = uniq(visible.flatMap(({ job }) => job.goals.map(goal => goal.name)))
   const tables = new Map(visible.flatMap(({ job }) => job.goals.filter(isTableGoal).map(goal => [goal.name, goal])))
   const tableCols = new Set(tables.keys())
-  const folded = filters.folded ?? []
+  const compact = filters.compact !== false
+  const folded = compact ? [...tableCols] : filters.folded ?? []
+  const expandColumn = name => set({ compact: false, folded: folded.filter(item => item !== name) })
   const layout = useJobColumns({ firstCol, restCols, goalCols, tables, folded, brackets: Number(groups.length > 0) + Number(manyServices.length > 0), visible: visible.length > 0 })
   const filtered = needle || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
 
@@ -615,6 +635,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
     if (await archive.run(list, value)) setPicked(current => current.filter(id => !list.some(job => job.id === id)))
   }
   const allPicked = visibleIds.length > 0 && visibleIds.every(id => picked.includes(id))
+  const hiddenCount = pickedJobs.filter(job => !visibleIds.includes(job.id)).length
   const togglePick = id => setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]))
 
   /** A sortable header: a click sorts by it, again reverses. */
@@ -634,8 +655,50 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
 
   return (
     <>
+      <div className="nw-jt-tools">
+        <div className="nw-results" role="group" aria-label="按目标结果筛选，可同时命中多个类别">
+          {GOAL_FILTERS.map(([value, label]) => (
+            <button type="button" key={value} aria-pressed={filters.goal === value}
+              onClick={() => set({ goal: filters.goal === value ? 'all' : value })}>
+              {value !== 'all' && <i className={`nw-gdot nw-tone-${goalTone(value)}`} />}
+              {label} <strong>{byStatus(value).length}</strong>
+            </button>
+          ))}
+        </div>
+        <div className="nw-jt-actions">
+          <button
+            type="button"
+            className="nw-btn"
+            disabled={visible.length === 0}
+            title={`把${filtered ? '筛选出的' : '显示的'} ${visible.length} 个作业导出成 Excel，按表里的顺序，折叠的也展开：「作业表」一张，每个表格目标各一张${showArchived && archived.length ? '；显示着的已归档作业也在内' : ''}`}
+            onClick={() => exportJobTable({ rows: rowsOf(visible), conditionCols, goalCols, tableCols, valueOf: order.valueOf, degradeOf })}
+          >
+            导出 Excel
+          </button>
+          <button
+            type="button"
+            className="nw-btn"
+            disabled={(!gaps && !broken) || fill.pending}
+            title={broken ? `有 ${broken} 个作业的条件没写全（多半是加某个特性以前建的）：新开一个会话，Router 先和你把它们补齐，再按服务汇总还缺的组合` : gaps ? `按特性的取值排列组合，还有 ${gaps} 个组合没有作业：新开一个会话，Router 按服务汇总给你看；你说要排除的规则（如某种机器只有某个服务用），剩下的它一次补上` : '特性的取值排列组合都有作业了，或是规则排除了'}
+            onClick={fill.run}
+          >
+            {fill.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
+            补充作业{broken ? '（先补齐条件）' : gaps ? `（${gaps}）` : ''}
+          </button>
+          <button
+            type="button"
+            className="nw-btn nw-btn-primary"
+            disabled={pickedLive.length === 0 || creating}
+            title={pickedLive.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里勾选测哪些、选机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
+            onClick={() => onCreateNight(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}
+          >
+            {creating ? <span className="nw-spin" aria-hidden="true" /> : null}
+            创建夜航{pickedLive.length ? `（${pickedLive.length}）` : ''}
+          </button>
+        </div>
+      </div>
       <div className="nw-jt-bar">
-        <input className="nw-input nw-jt-search" type="search" placeholder="搜索条件、目标" value={filters.query} onChange={event => set({ query: event.target.value })} />
+        <input className="nw-input nw-jt-search" type="search" aria-label="搜索条件、目标" placeholder="搜索条件、目标" value={filters.query} onChange={event => set({ query: event.target.value })} />
         {conditionNames.map(name => (
           <PickFilter
             key={name}
@@ -647,39 +710,25 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
             onOpen={open => setOpenFilter(open ? name : null)}
           />
         ))}
-        <select className="nw-input" value={filters.goal} onChange={event => set({ goal: event.target.value })} aria-label="按目标结果筛选">
-          {GOAL_FILTERS.map(([value, label]) => <option key={value} value={value}>{value === 'all' ? '目标：全部' : label}</option>)}
-        </select>
         {filtered ? <button type="button" className="nw-link" onClick={() => set({ query: '', conditions: {}, goal: 'all' })}>清除筛选</button> : null}
         {filters.sort.key !== 'default' ? <button type="button" className="nw-link" title={`按条件一列一列排：同一个服务的作业挨在一起，每列的值按名字排${order.inGroup.length ? `；${order.inGroup.join('、')}最后排` : ''}`} onClick={() => set({ sort: DEFAULT_SORT })}>默认排序</button> : null}
-        {manyServices.length ? <button type="button" className="nw-link" title={`同一个${SERVICE}的作业是一组`} onClick={() => setServiceFolds(allServicesFolded ? foldedServices.filter(key => !manyServices.some(service => service.key === key)) : [...foldedServices, ...manyServices.map(service => service.key)])}>{allServicesFolded ? `${SERVICE}全部展开` : `${SERVICE}全部折叠`}</button> : null}
-        {groups.length ? <button type="button" className="nw-link" title={`别的条件都相同、只差${order.inGroup.join('、')}的作业是一组`} onClick={() => setFolds(allFolded ? foldedGroups.filter(key => !groups.some(group => group.key === key)) : [...foldedGroups, ...groups.map(group => group.key)])}>{allFolded ? '全部展开' : '全部折叠'}</button> : null}
+        {manyServices.length ? <button type="button" className="nw-link" title={`同一个${SERVICE}的作业是一组`} onClick={() => setServiceFolds(allServicesFolded ? foldedServices.filter(key => !manyServices.some(service => service.key === key)) : [...foldedServices, ...manyServices.map(service => service.key)])}>{allServicesFolded ? '展开服务' : '折叠服务'}</button> : null}
+        {groups.length ? <button type="button" className="nw-link" title={`别的条件都相同、只差${order.inGroup.join('、')}的作业是一组`} onClick={() => setFolds(allFolded ? foldedGroups.filter(key => !groups.some(group => group.key === key)) : [...foldedGroups, ...groups.map(group => group.key)])}>{allFolded ? '展开分组' : '折叠分组'}</button> : null}
         {layout.reset ? <button type="button" className="nw-link" onClick={layout.reset}>恢复默认列宽</button> : null}
-        <span className="nw-dim nw-push">显示 {visible.length}/{listed.length} 个作业</span>
-        <button
-          type="button"
-          className="nw-btn"
-          disabled={visible.length === 0}
-          title={`把${filtered ? '筛选出的' : '显示的'} ${visible.length} 个作业导出成 Excel，按表里的顺序，折叠的也展开：「作业表」一张，每个表格目标各一张${showArchived && archived.length ? '；显示着的已归档作业也在内' : ''}`}
-          onClick={() => exportJobTable({ rows: rowsOf(visible), conditionCols, goalCols, tableCols, valueOf: order.valueOf, degradeOf })}
-        >
-          导出 Excel
-        </button>
         {archived.length ? (
           <label className="nw-check nw-dim" title="不再测的作业：定义和历史都在，默认不显示">
             <input type="checkbox" checked={showArchived} onChange={() => setShowArchived(value => !value)} /> 显示已归档（{archived.length}）
           </label>
         ) : null}
-        <button
-          type="button"
-          className="nw-btn"
-          disabled={(!gaps && !broken) || fill.pending}
-          title={broken ? `有 ${broken} 个作业的条件没写全（多半是加某个特性以前建的）：新开一个会话，Router 先和你把它们补齐，再按服务汇总还缺的组合` : gaps ? `按特性的取值排列组合，还有 ${gaps} 个组合没有作业：新开一个会话，Router 按服务汇总给你看；你说要排除的规则（如某种机器只有某个服务用），剩下的它一次补上` : '特性的取值排列组合都有作业了，或是规则排除了'}
-          onClick={fill.run}
-        >
-          {fill.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
-          补充作业{broken ? '（先补齐条件）' : gaps ? `（${gaps}）` : ''}
-        </button>
+        {tableCols.size > 0 && <div className="nw-results nw-density" role="group" aria-label="表格目标显示方式">
+          <button type="button" aria-pressed={compact} onClick={() => set({ compact: true })}>概览</button>
+          <button type="button" aria-pressed={!compact} onClick={() => set({ compact: false, folded: [] })}>明细</button>
+        </div>}
+      </div>
+      {pickedJobs.length > 0 && <div className="nw-jt-batch">
+        <strong>已选 {pickedJobs.length} 个作业</strong>
+        {hiddenCount > 0 && <span>含 {hiddenCount} 个未显示</span>}
+        <button type="button" className="nw-link" onClick={() => setPicked([])}>清空选择</button>
         {pickedArchived.length ? (
           <button type="button" className="nw-btn" disabled={Boolean(archive.pending)} title="放回作业表：又能执行、加进夜航" onClick={() => setArchived(pickedArchived, false)}>
             取消归档（{pickedArchived.length}）
@@ -694,17 +743,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
             </button>
           </span>
         ) : null}
-        <button
-          type="button"
-          className="nw-btn nw-btn-primary"
-          disabled={pickedLive.length === 0 || creating}
-          title={pickedLive.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里勾选测哪些、选机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
-          onClick={() => onCreateNight(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}
-        >
-          {creating ? <span className="nw-spin" aria-hidden="true" /> : null}
-          创建夜航{pickedLive.length ? `（${pickedLive.length}）` : ''}
-        </button>
-      </div>
+      </div>}
       {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
         <div className="nw-table-wrap nw-jt-frame" ref={layout.frame}>
           <table style={{ width: layout.width }} className={`nw-jt${manyServices.length ? ' nw-jt-by-service' : ''}`}>
@@ -715,7 +754,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                 {groups.length ? <th className="nw-jt-grp" aria-label="分组" /> : null}
                 <th className="nw-jt-name" style={layout.first.style} data-frozen={layout.first.style ? '' : undefined}>
                   <span className="nw-jt-name-in">
-                    <input type="checkbox" aria-label="全选显示的作业" checked={allPicked} onChange={() => setPicked(current => (allPicked ? current.filter(id => !visibleIds.includes(id)) : uniq([...current, ...visibleIds])))} />
+                    <input type="checkbox" aria-label="全选显示的作业" ref={node => { if (node) node.indeterminate = !allPicked && visibleIds.some(id => picked.includes(id)) }} checked={allPicked} onChange={() => setPicked(current => (allPicked ? current.filter(id => !visibleIds.includes(id)) : uniq([...current, ...visibleIds])))} />
                     {firstCol ? (
                       <button type="button" className="nw-sort" title="点击排序" onClick={() => set({ sort: { key: `c:${firstCol}`, dir: filters.sort.key === `c:${firstCol}` ? -filters.sort.dir : 1 } })}>
                         {firstCol}<span className="nw-sort-mark" aria-hidden="true">{filters.sort.key === `c:${firstCol}` ? (filters.sort.dir > 0 ? '▲' : '▼') : ''}</span>
@@ -732,7 +771,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                     className: `nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`,
                     title: '表格目标：每个测试集最近一次验收的结果，没在最近一次里测的沿用更早的；点击按结果排序',
                     extra: (
-                      <button type="button" className="nw-jt-fold" title={isFolded ? '展开这一列' : '折叠这一列'} aria-label={isFolded ? `展开「${name}」` : `折叠「${name}」`} onClick={() => set({ folded: isFolded ? folded.filter(item => item !== name) : [...folded, name] })}>
+                      <button type="button" className="nw-jt-fold" title={isFolded ? '展开这一列' : '折叠这一列'} aria-label={isFolded ? `展开「${name}」` : `折叠「${name}」`} onClick={() => isFolded ? expandColumn(name) : set({ folded: [...folded, name] })}>
                         <svg viewBox="0 0 16 16" aria-hidden="true"><path d={isFolded ? 'M6 4l4 4-4 4' : 'M10 4l-4 4 4 4'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
                       </button>
                     ),
@@ -772,7 +811,8 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                     if (isTableGoal(goal)) {
                       return (
                         <td key={`g-${name}`} className={`nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`}>
-                          <TableGrid goal={goal} parts={layout.byKey.get(`g:${name}`).parts} grip={layout.grip} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} degrade={degradeOf(goal, job)} />
+                          {compact ? <TableSummary goal={goal} result={latest[name]} expand={() => expandColumn(name)} /> :
+                            <TableGrid goal={goal} parts={layout.byKey.get(`g:${name}`).parts} grip={layout.grip} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} degrade={degradeOf(goal, job)} />}
                         </td>
                       )
                     }
@@ -796,12 +836,10 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
           </table>
         </div>
       )}
-      {other.length ? (
-        <button type="button" className="nw-ov-other" onClick={onOpenOther}>
-          <strong>其他</strong>
-          <span className="nw-dim">{other.length} 次执行里有没归入作业的任务（临时的零散工作，或作业出现之前的旧记录）›</span>
-        </button>
-      ) : null}
+      <div className="nw-jt-footer">
+        <span>显示 {shown.length} / {listed.length} 个作业{shown.length < visible.length && ` · 折叠 ${visible.length - shown.length} 个`}</span>
+        {other.length > 0 && <button type="button" className="nw-link" onClick={onOpenOther}>未归入作业的执行（{other.length}）›</button>}
+      </div>
     </>
   )
 }
@@ -1247,8 +1285,8 @@ function StopRun({ item, onError }) {
 function Running({ items, jobName, openSession, sessionLabel, onError }) {
   if (items.length === 0) return null
   return (
-    <section className="nw-card nw-ov-running">
-      <div className="nw-card-head"><h3>正在执行</h3><Badge tone="brand">{items.length}</Badge></div>
+    <details className="nw-card nw-ov-running">
+      <summary>正在执行 {items.length} 轮 · 已验收 {items.reduce((sum, item) => sum + item.counts.accepted, 0)}/{items.reduce((sum, item) => sum + item.counts.total, 0)} 项</summary>
       <ul className="nw-ov-list">
         {items.map(item => (
           <li key={item.runId}>
@@ -1262,7 +1300,7 @@ function Running({ items, jobName, openSession, sessionLabel, onError }) {
           </li>
         ))}
       </ul>
-    </section>
+    </details>
   )
 }
 

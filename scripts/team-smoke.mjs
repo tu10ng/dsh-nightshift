@@ -30,7 +30,14 @@ async function plugin(id) {
   let context, registry, child, startFailure = false
   await apply({ logger, connection: {}, tools: { register: register(tools), guard: empty,
       include(source) { registry = source; return () => {} } },
-    sessionController: { async prompt() {}, async create() { return { sessionId: 'night' } }, async rename() {} },
+    workspaceController: {
+      async create(request) {
+        assert.equal(request.path, path.join(root, id, 'nightshift-workspace'))
+        return { workspace: { workspaceId: id }, created: true }
+      },
+      async rename(request) { assert.deepEqual(request, { workspaceId: id, title: '夜班' }) },
+    },
+    sessionController: { async prompt() {}, async create(request) { assert.deepEqual(request, { workspaceId: id }); return { sessionId: 'night' } }, async rename() {} },
     subagents: { startActivation({ childId }) {
       if (startFailure) throw new Error('mock start failed')
       child = childId

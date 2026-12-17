@@ -2,12 +2,17 @@
  * A small .xlsx writer for the page's exports, no library: the workbook's XML
  * parts in a zip stored without compression.
  *
- * A sheet is `{ name, columns, rows }`: `columns` the header texts, `rows`
- * arrays of cells. A cell is a string, a number, null (empty), or
- * `{ value, tone, format }`: `tone` one of error / success / warn / muted
- * colors its text, `format` 'percent' shows a number as a signed percent.
- * Every sheet has its header row bold, frozen and with Excel's filter on it,
- * and columns as wide as their longest text.
+ * A sheet is `{ name, head, rows, merges, frozenColumns, filter }`: `head`
+ * the header rows (bold, shaded, frozen), `rows` the body, both arrays of
+ * cells. A cell is a string, a number, null (empty), or
+ * `{ value, tone, format, edge }`: `tone` one of error / success / warn /
+ * muted colors its text, `format` 'percent' shows a number as a signed
+ * percent, `edge` draws a line above it (a new job's first row). `merges`
+ * joins cells (`{ row, column, rows, columns }`, counted from the first
+ * header row, 0-based), the top-left one's value shown; `frozenColumns`
+ * keeps that many columns on the left while scrolling; `filter` (default on)
+ * puts Excel's filter on the last header row. Columns are as wide as their
+ * longest text, a header spanning several columns not counting.
  */
 
 const TONES = { error: 'FFD92D20', success: 'FF15803D', warn: 'FFB45309', muted: 'FF8A8F98' }
@@ -42,8 +47,8 @@ function sheetNames(sheets) {
 function styleBook() {
   const fonts = ['<font><sz val="11"/><name val="Calibri"/></font>', '<font><b/><sz val="11"/><name val="Calibri"/></font>']
   const fontOf = new Map([['', 0], ['bold', 1]])
-  const xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>']
-  const xfOf = new Map([['||', 0]])
+  const xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>']
+  const xfOf = new Map([['|||', 0]])
   const font = tone => {
     if (!fontOf.has(tone)) {
       fontOf.set(tone, fonts.length)
@@ -52,15 +57,17 @@ function styleBook() {
     return fontOf.get(tone)
   }
   return {
-    /** The style of a header (`head`) or a cell of some tone and format. */
-    of({ head = false, tone = '', format = '' }) {
-      const key = `${head ? 'head' : ''}|${TONES[tone] ? tone : ''}|${format}`
+    /** The style of a header (`head`) or a cell of some tone and format, with a line above it (`edge`). */
+    of({ head = false, tone = '', format = '', edge = false }) {
+      const key = `${head ? 'head' : ''}|${TONES[tone] ? tone : ''}|${format}|${edge ? 'edge' : ''}`
       if (!xfOf.has(key)) {
         const fontId = head ? 1 : TONES[tone] ? font(tone) : 0
         const fillId = head ? 2 : 0
         const numFmtId = format === 'percent' ? 164 : 0
+        const borderId = head ? 2 : edge ? 1 : 0
+        const alignment = head ? '<alignment horizontal="center" vertical="center" wrapText="1"/>' : '<alignment vertical="top"/>'
         xfOf.set(key, xfs.length)
-        xfs.push(`<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="0" xfId="0"${fontId ? ' applyFont="1"' : ''}${fillId ? ' applyFill="1"' : ''}${numFmtId ? ' applyNumberFormat="1"' : ''}/>`)
+        xfs.push(`<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"${fontId ? ' applyFont="1"' : ''}${fillId ? ' applyFill="1"' : ''}${numFmtId ? ' applyNumberFormat="1"' : ''}${borderId ? ' applyBorder="1"' : ''} applyAlignment="1">${alignment}</xf>`)
       }
       return xfOf.get(key)
     },
@@ -70,7 +77,7 @@ function styleBook() {
       `<numFmts count="1"><numFmt numFmtId="164" formatCode="${escapeXml(PERCENT)}"/></numFmts>`,
       `<fonts count="${fonts.length}">${fonts.join('')}</fonts>`,
       '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF0F3"/><bgColor indexed="64"/></patternFill></fill></fills>',
-      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>',
+      '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FFC9CDD4"/></top><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFC9CDD4"/></left><right style="thin"><color rgb="FFC9CDD4"/></right><top style="thin"><color rgb="FFC9CDD4"/></top><bottom style="thin"><color rgb="FFC9CDD4"/></bottom><diagonal/></border></borders>',
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>',
       `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>`,
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>',
@@ -85,33 +92,52 @@ const textWidth = text => [...String(text)].reduce((sum, char) => sum + (char.ch
 function cellXml(ref, cell, styles, head = false) {
   const plain = cell !== null && typeof cell === 'object' ? cell : { value: cell }
   const { value } = plain
-  if (value === null || value === undefined || value === '') return ''
-  const style = styles.of({ head, tone: plain.tone, format: plain.format })
+  const style = styles.of({ head, tone: plain.tone, format: plain.format, edge: plain.edge })
   const s = style ? ` s="${style}"` : ''
+  // An empty cell still draws its header's shading or a job's line.
+  if (value === null || value === undefined || value === '') return style ? `<c r="${ref}"${s}/>` : ''
   if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${s}><v>${value}</v></c>`
   const text = String(value).slice(0, MAX_TEXT)
   return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${escapeXml(text)}</t></is></c>`
 }
 
-function sheetXml({ columns, rows }, styles) {
-  const lines = [columns, ...rows]
-  const widths = columns.map((_, index) => Math.min(60, Math.max(6, ...lines.map(line => {
+const rangeOf = ({ row, column, rows = 1, columns = 1 }) => `${columnName(column)}${row + 1}:${columnName(column + columns - 1)}${row + rows}`
+
+/** The range Excel's filter covers: the last header row down to the last row; null when the sheet has none. */
+function filterRange({ head, rows, filter = true }) {
+  const width = head.at(-1)?.length ?? 0
+  return filter && width ? rangeOf({ row: head.length - 1, column: 0, rows: rows.length + 1, columns: width }) : null
+}
+
+function sheetXml(sheet, styles) {
+  const { head, rows, merges = [], frozenColumns = 0 } = sheet
+  const lines = [...head, ...rows]
+  const width = Math.max(0, ...lines.map(line => line.length))
+  // A cell under a merge across columns doesn't set its column's width.
+  const across = new Set(merges.filter(merge => (merge.columns ?? 1) > 1).map(merge => `${merge.row}:${merge.column}`))
+  const widths = Array.from({ length: width }, (_, index) => Math.min(60, Math.max(6, ...lines.map((line, at) => {
     const cell = line[index]
     const value = cell !== null && typeof cell === 'object' ? cell.value : cell
-    return value === null || value === undefined ? 0 : Math.max(...String(value).split('\n').map(textWidth))
+    if (across.has(`${at}:${index}`) || value === null || value === undefined) return 0
+    return Math.max(...String(value).split('\n').map(textWidth))
   })) + 2))
-  const last = `${columnName(Math.max(columns.length - 1, 0))}${lines.length}`
+  const last = `${columnName(Math.max(width - 1, 0))}${Math.max(lines.length, 1)}`
+  const filter = filterRange(sheet)
+  const pane = frozenColumns
+    ? `<pane xSplit="${frozenColumns}" ySplit="${head.length}" topLeftCell="${columnName(frozenColumns)}${head.length + 1}" activePane="bottomRight" state="frozen"/>`
+    : `<pane ySplit="${head.length}" topLeftCell="A${head.length + 1}" activePane="bottomLeft" state="frozen"/>`
   return [
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
     `<dimension ref="A1:${last}"/>`,
-    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
+    `<sheetViews><sheetView workbookViewId="0">${head.length ? pane : ''}</sheetView></sheetViews>`,
     '<sheetFormatPr defaultRowHeight="15"/>',
-    columns.length ? `<cols>${widths.map((width, index) => `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join('')}</cols>` : '',
+    width ? `<cols>${widths.map((size, index) => `<col min="${index + 1}" max="${index + 1}" width="${size}" customWidth="1"/>`).join('')}</cols>` : '',
     '<sheetData>',
-    ...lines.map((line, at) => `<row r="${at + 1}">${line.map((cell, index) => cellXml(`${columnName(index)}${at + 1}`, cell, styles, at === 0)).join('')}</row>`),
+    ...lines.map((line, at) => `<row r="${at + 1}">${line.map((cell, index) => cellXml(`${columnName(index)}${at + 1}`, cell, styles, at < head.length)).join('')}</row>`),
     '</sheetData>',
-    columns.length ? `<autoFilter ref="A1:${last}"/>` : '',
+    filter ? `<autoFilter ref="${filter}"/>` : '',
+    merges.length ? `<mergeCells count="${merges.length}">${merges.map(merge => `<mergeCell ref="${rangeOf(merge)}"/>`).join('')}</mergeCells>` : '',
     '</worksheet>',
   ].join('')
 }
@@ -189,7 +215,10 @@ export function xlsxParts(sheets) {
   // The sheets first: they ask for the styles they use.
   const sheetFiles = sheets.map((sheet, index) => ({ name: `xl/worksheets/sheet${index + 1}.xml`, text: sheetXml(sheet, styles) }))
   // Excel's filter on each sheet's header row is a hidden defined name.
-  const filters = sheets.map((sheet, index) => (sheet.columns.length ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">'${escapeXml(names[index].replace(/'/g, "''"))}'!$A$1:$${columnName(sheet.columns.length - 1)}$${sheet.rows.length + 1}</definedName>` : '')).join('')
+  const filters = sheets.map((sheet, index) => {
+    const range = filterRange(sheet)
+    return range ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">'${escapeXml(names[index].replace(/'/g, "''"))}'!${range.replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')}</definedName>` : ''
+  }).join('')
   return zip([
     {
       name: '[Content_Types].xml',

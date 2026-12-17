@@ -159,8 +159,8 @@ Rules enforced by the Host:
 - 提前结束 records `earlyFinishRequestedAt` on the running plan once and tells the Router like any framework event. It changes no task and refuses nothing: the Router wraps up (skips what wasn't dispatched, follows each running Worker up to clean up and report, reviews, finishes). From then on `owedOf` (status, the closing hint, the stall reminder) has nothing to dispatch, every pending task to skip, and the running tasks whose Worker wasn't followed up since to wrap up; status names the reviews holding a `done` wrap-up report. Hard stop remains the direct `cancelled` / interrupted path.
 - `dispatch` needs a running run, a `pending` task, and every dependency `accepted`. `restart` replaces a task's Worker that has died.
 - A report is validated as a whole: an unknown step id or a bad status rejects all of it.
-- A Worker that ends without reporting a result gets a synthetic result made from its final answer.
-- `nightshift_followup` to a running Worker interrupts its current step first (DSH's subagent interrupt: a command it waits on in the foreground is killed with its process tree, a background job runs on, the context and the activation stay), then delivers the message, which wakes it at once; the message says the command was stopped by the framework. A Worker waiting for its result's review isn't interrupted.
+- Workers collect background jobs and check readiness before leaving. At `agent/turn-stopping` a running Worker without a terminal report gets up to two corrective steps without progress. An unreported activation exit, including after cold resume, records a synthetic failure for review, never success.
+- `nightshift_followup` steers the original Worker at its next step or resumes its Session. Early finish and explicit `interrupt=true` interrupt a running foreground command first.
 - An entry is changed whole (`body`) or in places (`edits`, not both, for an existing entry): each `{ old, new }` in turn, `old` an exact piece of the body found exactly once, as given or with this machine's personal values turned back into the entry's marks (the Router reads them filled in), `new` taking its place with its values turned back the same way. An `old` found nowhere (the entry changed since it was read) or more than once refuses the whole save, so a colleague's edit is never written over. A script entry's code block can be edited so too; a `file` given wins.
 - Every knowledge-base save needs a `note`; it is appended to the entry's change log (latest 20), and the version it replaces is kept in `.history/` so it can be read back by `version`.
 - Every step has a time limit (`limitMinutes`, set by the Router) and the Router's note on where it came from (`limitBasis`: a knowledge-base entry, an earlier run's timing, or a guess for never-measured work, which it keeps tight); a task's own limit defaults to the sum of its steps'. The basis is shown on hover and repeated in the deadline alert. A step's clock runs from the report that marks it running to the one that ends it; a task's from dispatch to its first result. Every 30 s the Host compares that with the deadline (start + limit, or the Router's latest `extend` of this attempt) and tells the Router once per deadline. It never derives limits itself.
@@ -169,7 +169,7 @@ Rules enforced by the Host:
 
 ## Messages to the Router
 
-They are queued into the Router Session as ordinary messages that start with `【夜班】`. Each one states a fact and leaves the response to the Router:
+Router and Worker cannot use `wait_agent`. When only waiting for Workers remains the Router ends its turn. Runtime notices use `steer` to wake an idle Router or reach a busy one together at the next step. They arrive as messages that start with `【夜班】`. Each one states a fact and leaves the response to the Router:
 
 - the user clicked 开始执行 (the plan's summary and task count);
 - task X submitted result vN (kind, summary);

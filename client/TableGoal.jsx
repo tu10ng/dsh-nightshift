@@ -85,7 +85,7 @@ function DegradationCell({ goal, degrade, line, name }) {
  * tooltip does). `degrade` adds a 劣化 column for each metric the goal
  * compares with its group's base job.
  */
-export function TableGrid({ goal, lines, folded = false, sources = true, degrade = null }) {
+export function TableGrid({ goal, lines, folded = false, sources = true, degrade = null, parts, grip }) {
   const keys = tableKeys(goal)
   if (folded) {
     return (
@@ -99,21 +99,25 @@ export function TableGrid({ goal, lines, folded = false, sources = true, degrade
   const carried = sources && lines.some(line => line.stale)
   return (
     <table className="nw-tg">
+      {parts ? <colgroup>{parts.map(part => <col key={part.key} style={{ width: part.width }} />)}</colgroup> : null}
       <thead>
         <tr>
           {keys.map((column, index) => (
             <th key={column.name} className={`nw-tg-key${index === keys.length - 1 ? ' nw-tg-key-last' : ''}`}>
               {index === 0 ? <i className="nw-gdot nw-tg-hdot" /> : null}{column.name}
+              {parts && grip(parts[index])}
             </th>
           ))}
-          {goal.metrics.map(metric => (
+          {goal.metrics.map((metric, index) => (
             <th key={metric.name} title={metric.better ? `越${metric.better === 'lower' ? '低' : '高'}越好` : ''}>
               {metric.name}{metric.unit ? <span className="nw-tg-unit"> {metric.unit}</span> : null}
+              {parts && grip(parts[keys.length + index])}
             </th>
           ))}
-          {degrade ? goal.degradation.metrics.map(name => (
+          {degrade ? goal.degradation.metrics.map((name, index) => (
             <th key={`d-${name}`} title={degrade.self ? `组里的作业以这个作业为基准（${degrade.what}）` : degrade.base ? `${name}和组里的基准「${degrade.base.name}」（${degrade.what}）逐行比：正值是劣化，负值是优化${goal.degradation.threshold ? `；${thresholdText(goal.degradation)}` : ''}` : degrade.why}>
               {goal.degradation.metrics.length > 1 ? `${name}劣化` : '劣化'}
+              {parts && grip(parts[keys.length + goal.metrics.length + index])}
             </th>
           )) : null}
           {carried ? <th className="nw-tg-src" /> : null}

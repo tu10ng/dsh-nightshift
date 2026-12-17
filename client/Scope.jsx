@@ -73,25 +73,27 @@ function RowPicks({ goals, goal, value, onChange, off, lastGoal }) {
  * everything; without `onChange` it only shows what is tested. A click shows
  * at once and holds while `disabled` (the page saving it); then `value` again.
  */
-export function ScopeGrid({ goals = [], value: saved, onChange: save = null, disabled = false }) {
+export function ScopeGrid({ goals = [], value: saved, onChange: save = null, disabled = false, wrap = false }) {
   const [value, setValue] = React.useState(saved)
   const settled = JSON.stringify(saved ?? null)
   React.useEffect(() => { if (!disabled) setValue(saved) }, [settled, disabled])
   const onChange = save && (next => { setValue(next); save(next) })
   const off = disabled || !onChange
   const picked = scopedGoals(goals, value)
+  const groups = wrap ? goals.map(goal => [goal]) : [goals]
   return (
-    <div className="nw-sg">
-      <div className="nw-sg-wrap">
+    <div className={`nw-sg${wrap ? ' nw-sg-flow' : ''}`}>
+      {groups.map(group => (
+      <div key={wrap ? group[0].name : 'all'} className="nw-sg-wrap">
         <table className="nw-sg-table">
           <thead>
             <tr>
-              {goals.map(goal => <th key={goal.name} className={inScope(value, goal.name) ? '' : 'nw-sg-off'} title={goal.note ? `${goal.name}：${goal.note}` : goal.name}>{goal.name}</th>)}
+              {group.map(goal => <th key={goal.name} className={inScope(value, goal.name) ? '' : 'nw-sg-off'} title={goal.note ? `${goal.name}：${goal.note}` : goal.name}>{goal.name}</th>)}
             </tr>
           </thead>
           <tbody>
             <tr>
-              {goals.map(goal => {
+              {group.map(goal => {
                 const on = inScope(value, goal.name)
                 const lastGoal = picked.length === 1 && picked[0].name === goal.name
                 if (isTableGoal(goal) && listedRows(goal).length) {
@@ -108,6 +110,7 @@ export function ScopeGrid({ goals = [], value: saved, onChange: save = null, dis
           </tbody>
         </table>
       </div>
+      ))}
       {value && !off ? <button type="button" className="nw-link" onClick={() => onChange(null)}>全部都测</button> : null}
     </div>
   )

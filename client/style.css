@@ -272,7 +272,22 @@
 .nw-jt .nw-jt-goals { border-left: 1px solid var(--nw-line-2); }
 /* A table goal column is a block of its own: the same line on both sides, so its fold chevron reads as its own. */
 .nw-jt .nw-jt-tg, .nw-jt .nw-jt-tg + :not(.nw-jt-tg) { border-left: 1px solid var(--nw-line-2); }
-.nw-jt-name { position: sticky; left: 0; z-index: 1; min-width: 180px; max-width: 280px; background: var(--nw-bg); }
+.nw-jt-frame { flex: 0 1 auto; min-height: min(260px, 60%); max-height: 100%; overflow: auto; isolation: isolate; }
+.nw-jt, .nw-jt table.nw-tg { table-layout: fixed; }
+.nw-jt table.nw-tg { width: 100%; }
+.nw-jt > thead > tr > th { position: sticky; top: 0; z-index: 2; box-shadow: inset 0 -1px var(--nw-line-2); }
+.nw-jt > thead > tr > th:is([data-frozen], .nw-jt-grp) { z-index: 3; }
+.nw-jt > tbody > tr > [data-frozen] { z-index: 1; background: var(--nw-bg); }
+.nw-jt > tbody > tr:hover > * { background: color-mix(in srgb, var(--nw-brand) 7%, var(--nw-bg)); }
+.nw-jt > tbody > tr.nw-jt-archived > [data-frozen] { opacity: 1; color: var(--nw-dim); }
+.nw-jt :is(th, td), .nw-jt .nw-jt-old { overflow: hidden; text-overflow: ellipsis; }
+.nw-jt .nw-sort, .nw-jt .nw-gval { min-width: 0; max-width: 100%; overflow: hidden; }
+.nw-jt table.nw-tg thead th { position: relative; padding-right: 10px; }
+.nw-grip { position: absolute; inset: 0 0 0 auto; width: 8px; cursor: col-resize; touch-action: none; user-select: none; }
+.nw-grip::after { content: ''; position: absolute; inset: 18% 2px 18% auto; width: 1px; background: var(--nw-line-2); }
+.nw-grip:is(:hover, :active, :focus-visible)::after { inset-block: 0; width: 2px; background: var(--nw-brand); }
+.nw-jt.nw-measuring, .nw-jt.nw-measuring table.nw-tg { width: max-content !important; table-layout: auto; }
+.nw-measuring col { width: auto !important; }
 .nw-jt thead .nw-jt-name { background: var(--nw-layer); }
 .nw-jt tbody th.nw-jt-name { font-weight: 400; }
 .nw-jt-old { margin-top: 2px; font-size: 11px; white-space: nowrap; }
@@ -283,10 +298,7 @@
 /* 组内对比 groups: a bracket left of the name spanning the group, ⊟ / ⊞ on it. */
 .nw-jt-grp { position: sticky; left: 0; z-index: 1; width: 28px; min-width: 28px; max-width: 28px; padding: 0 !important; background: var(--nw-bg); }
 .nw-jt thead .nw-jt-grp { background: var(--nw-layer); }
-.nw-jt-grouped .nw-jt-name { left: 28px; }
-/* The service's bracket is the far left one; the groups' and the name move over. Its ⊟ sits at the top: a service can be tall. */
-.nw-jt-by-service .nw-jt-grp:not(.nw-jt-grp-svc), .nw-jt-by-service .nw-jt-name { left: 28px; }
-.nw-jt-by-service.nw-jt-grouped .nw-jt-name { left: 56px; }
+.nw-jt-by-service .nw-jt-grp:not(.nw-jt-grp-svc) { left: 28px; }
 .nw-jt-grp-svc.nw-jt-grp-open .nw-jt-grp-btn { top: 14px; transform: none; }
 .nw-jt-grp-svc .nw-jt-bracket { top: 18px; }
 .nw-jt-in-group > th, .nw-jt-in-group > td { border-bottom-style: dashed; }
@@ -299,7 +311,7 @@
 .nw-jt-cond { color: var(--nw-text); white-space: nowrap; }
 .nw-jt-na { background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--nw-line) 60%, transparent) 5px 6px); }
 .nw-jt-last { white-space: nowrap; }
-.nw-jt-act { width: 1%; text-align: right; white-space: nowrap; }
+.nw-jt td.nw-jt-act { text-align: right; white-space: nowrap; }
 .nw-jt tbody tr.nw-jt-picked > * { background: color-mix(in srgb, var(--nw-brand) 12%, var(--nw-bg)); }
 /* An archived job, shown when asked for: greyed. */
 .nw-jt tbody tr.nw-jt-archived > :not(.nw-jt-grp) { opacity: 0.55; }
@@ -328,6 +340,14 @@
 /* 重新执行's form: what this execution is given */
 .nw-modal-back { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, 0.32); }
 .nw-modal { display: flex; flex-direction: column; gap: 10px; width: min(520px, 100%); max-height: 100%; overflow: auto; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
+.nw-modal:has(.nw-rerun-job) { width: min(1060px, 100%); padding: clamp(12px, 2vw, 22px); overflow-wrap: anywhere; }
+.nw-modal > .nw-rerun-job { flex: none; min-width: 0; }
+.nw-rerun-job legend { max-width: 100%; }
+.nw-rerun-job .nw-sg-flow { flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.nw-sg-flow .nw-sg-wrap { background: var(--nw-bg); }
+.nw-sg-flow table.nw-sg-table { width: 100%; }
+.nw-sg-flow table.nw-sg-table > * > tr > *, .nw-sg-flow table.nw-sg-tg .nw-tg-key { white-space: normal; overflow-wrap: anywhere; }
+.nw-sg-flow .nw-sg-rows { max-width: 100%; }
 .nw-rerun-job { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 8px 10px; border: 1px solid var(--nw-line); border-radius: 8px; }
 .nw-rerun-job legend { padding: 0 4px; font-size: 12px; font-weight: 600; }
 .nw-rerun-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
@@ -434,7 +454,7 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-jt td.nw-jt-tg { padding: 4px 8px; vertical-align: top; }
 .nw-jt td.nw-jt-tg .nw-tg tr > * { background: transparent; }
 /* The fold control sits on the column's right edge, the boundary it moves. */
-.nw-jt thead th.nw-jt-tg { position: relative; padding-right: 30px; }
+.nw-jt thead th.nw-jt-tg { padding-right: 30px; }
 .nw-jt-fold { position: absolute; top: 50%; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--nw-dim); cursor: pointer; transform: translateY(-50%); }
 .nw-jt-fold:hover { background: var(--nw-line); color: var(--nw-brand); }
 .nw-jt-fold svg { width: 12px; height: 12px; }

@@ -576,6 +576,12 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 /* 夜航: the jobs that run and those that don't */
 .nw-night-section { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .nw-night-section-title { font-size: 12px; font-weight: 600; }
+.nw-night-picks { flex-wrap: wrap; }
+.nw-night-picks .nw-night-section-title { margin-right: auto; }
+.nw-night-picks .nw-night-addjob { width: auto; max-width: min(100%, 280px); margin-left: 0; }
+.nw-night-prs > .nw-night-list { margin-top: 6px; }
+.nw-night-prs { overflow-x: auto; }
+.nw-night-why { overflow-wrap: anywhere; }
 .nw-night-addjob { min-height: 26px; margin-left: auto; border-color: var(--nw-brand); font-size: 12px; font-weight: 600; cursor: pointer; }
 .nw-night-addjob:disabled { border-color: var(--nw-line-2); font-weight: 400; cursor: default; }
 .nw-night-list { display: flex; flex-direction: column; margin: 0; padding: 0; border: 1px solid var(--nw-line); border-radius: 8px; list-style: none; }

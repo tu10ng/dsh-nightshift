@@ -54,9 +54,20 @@ function useNightly() {
   const [error, setError] = React.useState(null)
   const [busy, setBusy] = React.useState(null)
   const [actionError, setActionError] = React.useState(null)
-  const load = React.useCallback(() => request('/nightly').then(next => { setData(next); setError(null) }, cause => setError(cause.message)), [])
+  // A slow query can outlive cancellation. Ignore old responses, including polls
+  // started before an edit, so they cannot put a stale list back on screen.
+  const revision = React.useRef(0)
+  const load = React.useCallback(async () => {
+    const version = revision.current
+    try {
+      const next = await request('/nightly')
+      if (version === revision.current) { setData(next); setError(null) }
+    } catch (cause) {
+      if (version === revision.current) setError(cause.message)
+    }
+  }, [])
   const night = data?.night
-  const lively = Boolean(data?.preparing || (night && (night.updating || (night.stage === 'ready' && night.startedAt) || ['discuss', 'writing', 'running', 'accepting'].includes(night.stage))))
+  const lively = Boolean(busy === 'analyze' || data?.analyzing || data?.preparing || (night && (night.updating || (night.stage === 'ready' && night.startedAt) || ['discuss', 'writing', 'running', 'accepting'].includes(night.stage))))
   React.useEffect(() => {
     void load()
   }, [load])
@@ -66,17 +77,22 @@ function useNightly() {
   }, [load, lively])
   /** POST to /nightly; the reply is the new view (a 试运行 returns its own result instead). */
   const act = React.useCallback(async (key, body, { keep = false } = {}) => {
+    const version = ++revision.current
     setBusy(key)
     setActionError(null)
     try {
       const reply = await request('/nightly', { method: 'POST', body })
+      if (version !== revision.current) return null
       if (!keep) setData(reply)
       return reply
     } catch (cause) {
-      setActionError(cause.message)
+      if (version === revision.current) setActionError(cause.message)
       return null
     } finally {
-      setBusy(null)
+      if (version === revision.current) {
+        revision.current++
+        setBusy(null)
+      }
     }
   }, [])
   return { data, error, busy, act, actionError, clearError: () => setActionError(null), reload: load }
@@ -457,6 +473,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
         const minutes = task.typicalMinutes ?? task.limitMinutes
         const took = state?.startedAt && state.endedAt ? (state.endedAt - state.startedAt) / 60_000 : null
         const out = task.job ? dropping.get(task.job.id) : null
+        const decision = night.analysis?.decisions.find(item => item.id === task.job?.id)
         const up = movable(task) && !adjust.busy ? moved(task, -1) : null
         const down = movable(task) && !adjust.busy ? moved(task, 1) : null
         return (
@@ -471,6 +488,7 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
                 {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
               </div>
               {task.why ? <div className="nw-night-why">{task.why}</div> : null}
+              <Decision decision={decision} prs={night.analysis?.prs} showWhy={decision?.why !== task.why} />
               {task.job && !out ? (
                 <ScopeRow
                   goals={task.job.goals}
@@ -590,8 +608,10 @@ function adjustText(night, jobs = []) {
 
 function PrList({ prs }) {
   if (!prs) return null
-  if (prs.error) return <p className="nw-night-prs-error">PR 查询没有结果：{prs.error}。名单上的作业都当作受影响，全部跑。</p>
+  if (prs.error) return <p className="nw-night-prs-error">PR 查询失败：{prs.error}。分析时将名单上的作业都视为可能受影响，实际以作业单为准。</p>
   return (
+    <>
+    {prs.warning ? <p className="nw-night-prs-error">{prs.warning}</p> : null}
     <details className="nw-night-prs">
       <summary>参考了 {prs.list.length} 个 PR <span className="nw-dim">（{new Date(prs.since).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} 以来合入的）</span></summary>
       {prs.list.length ? (
@@ -600,7 +620,7 @@ function PrList({ prs }) {
           <tbody>
             {prs.list.map(pr => (
               <tr key={`${pr.repo}#${pr.number}`}>
-                <td className="nw-mono">{pr.url ? <a className="nw-link" href={pr.url} target="_blank" rel="noreferrer">{pr.repo ? `${pr.repo}` : ''}#{pr.number}</a> : `#${pr.number}`}</td>
+                <td className="nw-mono"><PrLink pr={pr} /></td>
                 <td>{pr.title}</td>
                 <td>{pr.author}</td>
                 <td>{pr.base}</td>
@@ -611,6 +631,50 @@ function PrList({ prs }) {
           </tbody>
         </table>
       ) : <p className="nw-hint">这段时间没有合入的 PR。</p>}
+    </details>
+    </>
+  )
+}
+
+/** Keep the analysis snapshot distinct from later manual changes to the list. */
+function Decision({ decision, prs, showWhy = true }) {
+  if (!decision) return null
+  const numbers = decision.prNumbers ?? []
+  return (
+    <div className="nw-night-why">
+      {showWhy ? <div>{decision.run ? '建议测试' : '建议不测'}：{decision.why}</div> : null}
+      {numbers.length ? <div className="nw-night-line">相关 PR：{numbers.map(number => {
+        const matches = prs?.list?.filter(pr => Number(pr.number) === number) ?? []
+        return matches.length ? matches.map(pr => <PrLink key={`${pr.repo}#${number}`} pr={pr} />) : <span key={number}>#{number}</span>
+      })}</div> : null}
+      {decision.baseline ? <div>测试基线：{decision.baseline}</div> : null}
+    </div>
+  )
+}
+
+function PrLink({ pr }) {
+  const label = `${pr.repo || ''}#${pr.number}`
+  return /^https?:\/\//i.test(pr.url) ? <a className="nw-link" href={pr.url} title={pr.title} target="_blank" rel="noreferrer">{label}</a> : <span>{label}</span>
+}
+
+function Unselected({ analysis, selected, add, disabled }) {
+  if (!analysis) return null
+  const remaining = analysis.decisions.filter(item => !selected.has(item.id))
+  if (!remaining.length) return null
+  return (
+    <details className="nw-night-prs">
+      <summary>{add ? '' : '生成计划时'}未选中 {remaining.length} 个作业 · 查看原因</summary>
+      <ul className="nw-night-list nw-night-off">
+        {remaining.map(item => (
+          <li key={item.id} className="nw-night-row">
+            <div className="nw-night-main">
+              <div className="nw-night-line"><strong>{item.name}</strong>{analysis.excluded.includes(item.id) ? <Badge>你去掉的</Badge> : null}</div>
+              <Decision decision={item} prs={analysis.prs} />
+            </div>
+            {add ? <button className="nw-btn nw-btn-sm" type="button" disabled={disabled} onClick={() => add(item.id)}>加上</button> : null}
+          </li>
+        ))}
+      </ul>
     </details>
   )
 }
@@ -637,7 +701,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
   const editable = current && !expired && !night.dropped && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
   const addable = editable || (current && !night.dropped && running && !expired && !earlyRequested)
   const abandonable = current && !night.dropped && ['discuss', 'writing', 'review', 'ready'].includes(night.stage) && (!night.startedAt || expired)
-  const added = night.list.filter(item => item.mode === 'picked').length
+  const selected = new Set((night.list ?? []).map(item => item.id))
   const origin = night.run?.startedAt ?? Math.max(now, night.startAt ?? 0)
   const done = night.stage === 'done' || night.stage === 'stopped'
   const changes = adjustText(night, data?.jobs)
@@ -681,7 +745,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         <div className="nw-alert nw-alert-warn" role="alert"><span>{running ? '计划还没照你的调整改好' : '还不能确认'}：{night.problems.join('；')}。</span></div>
       ) : null}
       {night.stage === 'discuss' || (night.stage === 'writing' && plan.tasks.length === 0 && !night.updating) ? (
-        <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> Router 正在出计划：{[night.prs ? `对照 ${night.prs.list?.length ?? 0} 个 PR 判断名单上的作业跑哪些` : '', added ? `排上你加的 ${added} 个作业` : ''].filter(Boolean).join('，')}…</p>
+        <p className="nw-night-wait"><span className="nw-spin" aria-hidden="true" /> Router 正在按作业单排班、生成计划…</p>
       ) : null}
       {plan ? (
         <>
@@ -696,7 +760,8 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
           <NotRunList night={night} addable={addable} adjust={adjust} />
         </>
       ) : null}
-      <PrList prs={night.prs} />
+      <Unselected analysis={night.analysis} selected={selected} />
+      <PrList prs={night.analysis?.prs ?? night.prs} />
       {night.run?.finalReport ? (
         <details className="nw-night-report" open={current}>
           <summary>最终报告</summary>
@@ -761,11 +826,10 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
 
 /**
  * The next night, not made yet, edited in place: the machines, when it runs,
- * and the jobs the user added, each with its other inputs and what it tests
- * (a checkbox under each goal); on the runner the list joins them
- * when it is made. Every change is saved at once; 现在生成 makes it.
+ * and one editable list of jobs, recommended by the Router or added by hand.
+ * Only 现在生成 needs machines; analysis can start before they are picked.
  */
-function NextNight({ data, act, busy, now, servers }) {
+function NextNight({ data, act, busy, now, servers, openSession }) {
   const pending = data.pending
   const save = patch => act('pending', { action: 'pending', ...patch })
   const jobs = pending.jobs.map(item => ({ ...item, job: data.jobs.find(job => job.id === item.id) })).filter(item => item.job)
@@ -782,7 +846,7 @@ function NextNight({ data, act, busy, now, servers }) {
           <button type="button" role="radio" aria-checked={!value} className={value ? '' : 'nw-on'} disabled={working} onClick={() => save({ [key]: '' })}>{off}</button>
           <button type="button" role="radio" aria-checked={Boolean(value)} className={value ? 'nw-on' : ''} disabled={working} onClick={() => save({ [key]: value || fallback })}>定时</button>
         </span>
-        {value ? <input key={value} type="datetime-local" className="nw-input" style={{ width: 'auto' }} defaultValue={dated(value).replace(' ', 'T')} aria-label={label} disabled={data.preparing} onBlur={event => {
+        {value ? <input key={value} type="datetime-local" className="nw-input" style={{ width: 'auto' }} defaultValue={dated(value).replace(' ', 'T')} aria-label={label} disabled={data.preparing || analyzing} onBlur={event => {
           const at = Date.parse(event.target.value)
           if (!Number.isFinite(at)) event.target.value = dated(value).replace(' ', 'T')
           else if (at !== value) save({ [key]: at })
@@ -791,13 +855,17 @@ function NextNight({ data, act, busy, now, servers }) {
     )
   }
   const feature = data.shared.machineFeature
-  const working = Boolean(busy) || data.preparing
-  const others = data.jobs.filter(job => !pending.jobs.some(item => item.id === job.id))
-  // The list's jobs still there: an archived or merged one drops out of the night.
-  const live = data.isRunner ? data.shared.jobs.filter(item => data.jobs.some(job => job.id === item.id)) : []
-  const listed = live.length
-  const always = live.filter(item => item.mode === 'always').length
-  const empty = listed + jobs.length === 0
+  const analysis = pending.analysis
+  const analyzing = Boolean(data.analyzing) || busy === 'analyze'
+  const working = Boolean(busy) || data.preparing || analyzing
+  const selected = new Set(jobs.map(item => item.id))
+  const others = data.jobs.filter(job => !selected.has(job.id))
+  const add = id => setJobs([...jobs, { id, inputs: null, scope: null }])
+  const listed = data.shared.jobs.filter(item => data.jobs.some(job => job.id === item.id)).length
+  const decisions = new Map(analysis?.decisions.map(item => [item.id, item]))
+  const recommended = jobs.filter(item => item.automatic).length
+  const always = jobs.filter(item => item.automatic && decisions.get(item.id)?.mode === 'always').length
+  const empty = jobs.length === 0
   return (
     <section className="nw-card nw-night nw-night-current">
       <div className="nw-night-head">
@@ -807,24 +875,43 @@ function NextNight({ data, act, busy, now, servers }) {
             {data.next.prepareAt ? `${dated(data.next.prepareAt)} 自动生成（还有 ${until(data.next.prepareAt, now)}）` : data.isRunner ? '今天不再自动生成' : '在这台电脑上跑，点「现在生成」'}
           </span>
         </div>
-        <span className="nw-night-status nw-tone-muted">{data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}{data.preparing ? '正在生成' : '还没生成'}</span>
+        <span className="nw-night-status nw-tone-muted" role="status">{analyzing || data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}{analyzing ? '正在分析 PR' : data.preparing ? '正在生成计划' : '还没生成计划'}</span>
       </div>
       <StepStrip step={0} done={false} />
-      <MachinePicker value={pending.machines} machineCards={pending.machineCards} servers={servers} onChange={({ machines, machineCards }) => save({ machines, machineCards })} label="机器和卡" disabled={data.preparing} saving={Boolean(busy)} />
+      <MachinePicker value={pending.machines} machineCards={pending.machineCards} servers={servers} onChange={({ machines, machineCards }) => save({ machines, machineCards })} label="机器和卡" disabled={data.preparing || analyzing} saving={Boolean(busy)} />
       {picker('startAt', '开跑时间', '确认后马上跑', data.next.startAt ?? (Math.floor(now / 60000) + 30) * 60000)}
       {picker('deadlineAt', '截止时间', '不限', (Math.floor(start / 60000) + 480) * 60000)}
       {invalidTime ? <p role="alert" className="nw-warn-text">{invalidTime}</p> : pending.deadlineAt ? <p className="nw-hint">可执行约 {until(pending.deadlineAt, start)} · 到点自动提前结束，停止下发并通知执行中的任务收尾。</p> : null}
-      {listed ? <p className="nw-hint">名单上 {listed} 个作业（{always} 个每晚必跑）：生成时查它们上次测过以后合入的 PR，由 Router 判断跑哪些，排在作业单前面；下面加的作业都跑。</p> : null}
-      <div className="nw-night-section">
+      <div className="nw-night-section nw-night-picks">
         <span className="nw-night-section-title">作业单 <span className="nw-dim">{jobs.length}</span></span>
-        <select className="nw-input nw-night-addjob" value="" disabled={working || others.length === 0} aria-label="加一个作业" onChange={event => { if (event.target.value) setJobs([...jobs, { id: event.target.value, inputs: null, scope: null }]) }}>
+        <button type="button" className="nw-btn nw-btn-sm" disabled={working || !listed || Boolean(data.approval)} title="从夜航名单中选出受影响和必跑的作业，保留手动调整，不生成执行计划" onClick={() => act('analyze', { action: 'analyze' })}>
+          {analyzing ? '正在分析 PR…' : analysis ? '重新分析 PR' : '按 PR 生成作业单'}
+        </button>
+        <select className="nw-input nw-night-addjob" value="" disabled={working || others.length === 0} aria-label="加一个作业" onChange={event => { if (event.target.value) add(event.target.value) }}>
           <option value="">{others.length ? '+ 加作业…' : '所有作业都加上了'}</option>
           {others.map(job => <option key={job.id} value={job.id}>{jobText(job)}</option>)}
         </select>
       </div>
-      {jobs.length === 0 ? <p className="nw-hint">{listed ? '没加作业：只跑名单上受影响的。' : '还没有作业：'}用右边的「+ 加作业」加，或者在作业表勾选后点「创建夜航」。</p> : (
+      {analyzing ? (
+        <div className="nw-adjust nw-adjust-busy">
+          <span>{data.analyzing?.auto ? '定时夜航' : '本次夜航'}正在分析名单上的 {listed} 个作业{analysis ? '，下方仍是上次的结果' : ''}…</span>
+          {data.analyzing?.sessionId && openSession ? <button type="button" className="nw-link" onClick={() => openSession(data.analyzing.sessionId)}>打开分析会话 ↗</button> : null}
+          {data.analyzing ? <button type="button" className="nw-btn nw-btn-sm" disabled={Boolean(busy) && busy !== 'analyze'} onClick={() => act('cancel-analysis', { action: 'cancel-analysis', sessionId: data.analyzing.sessionId })}>取消分析</button> : null}
+        </div>
+      ) : !listed ? <p className="nw-hint">在夜航设置里添加参加分析的作业，也可以直接手动加作业。</p>
+        : data.approval ? <p className="nw-warn-text">请先在上方授权本机运行 PR 查询命令。</p>
+        : !data.shared.prCommand ? <p className="nw-warn-text">未设置 PR 查询命令。按 PR 生成时，名单上的 {listed} 个作业都会视为可能受影响。</p>
+        : !analysis ? <p className="nw-hint">按 PR 从名单的 {listed} 个作业中选出受影响和必跑的作业。可以先分析，再选机器。</p> : null}
+      {data.analysisError ? <p role="alert" className="nw-error-text">{data.analysisError}</p> : null}
+      {analysis ? (
+        <>
+          <div className="nw-hint">{dated(analysis.at)} 分析 · 推荐 {recommended - always} 个 · 必跑 {always} 个 · 手动添加 {jobs.length - recommended} 个</div>
+          <PrList prs={analysis.prs} />
+        </>
+      ) : null}
+      {empty ? (!analyzing && analysis ? <p className="nw-hint" role="status">{analysis.decisions.some(item => item.run) ? '已去掉所有推荐作业。' : '本次没有需要测试的作业。'}无需生成计划，也可以手动加作业。</p> : null) : (
         <ul className="nw-night-list">
-          {jobs.map(({ id, job, inputs, scope }, index) => {
+          {jobs.map(({ id, job, inputs, scope, automatic }, index) => {
             const asked = (job.inputs ?? []).filter(item => item.name !== feature)
             return (
               <li key={id} className="nw-night-row">
@@ -833,14 +920,16 @@ function NextNight({ data, act, busy, now, servers }) {
                   <div className="nw-night-line">
                     <strong>{job.name}</strong>
                     {besideName(job) ? <span className="nw-dim">{besideName(job)}</span> : null}
+                    {analysis ? <Badge tone={automatic ? 'brand' : 'muted'}>{automatic ? decisions.get(id)?.mode === 'always' ? '必跑' : 'PR 推荐' : '手动添加'}</Badge> : null}
                     {job.inputs?.some(item => item.name === feature) ? <span className="nw-dim">· {feature}和卡由 Router 从上面的授权范围里分</span> : null}
                   </div>
+                  <Decision decision={decisions.get(id)} prs={analysis?.prs} />
                   {asked.length ? (
                     <div className="nw-draft-inputs">
                       {asked.map(item => (
                         <label key={item.name} className="nw-draft-input" title={`条件 ${item.name} = ${item.condition}\n填法：${item.input}`}>
                           <span className="nw-dim">{item.name}</span>
-                          <input className="nw-input" defaultValue={inputs?.[item.name] ?? ''} placeholder="留空由 Router 按上一次的填" onBlur={event => {
+                          <input key={inputs?.[item.name] ?? ''} className="nw-input" disabled={working} defaultValue={inputs?.[item.name] ?? ''} placeholder="留空由 Router 按上一次的填" onBlur={event => {
                             const value = event.target.value.trim()
                             if (value !== (inputs?.[item.name] ?? '')) setJob(id, { inputs: { ...inputs, [item.name]: value } })
                           }} />
@@ -864,15 +953,16 @@ function NextNight({ data, act, busy, now, servers }) {
           })}
         </ul>
       )}
+      <Unselected analysis={analysis} selected={selected} add={add} disabled={working} />
       <div className="nw-row nw-night-actions">
         <button type="button" className="nw-btn nw-btn-primary" disabled={working || Boolean(invalidTime) || empty || pending.machines.length === 0} title={empty ? '先加作业' : pending.machines.length === 0 ? '先选机器' : 'Router 把这些作业排到今晚授权的机器和卡上，出好计划后在这里确认'} onClick={() => act('prepare', { action: 'prepare' })}>
           {busy === 'prepare' || data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}
           现在生成
         </button>
-        {pending.machines.length === 0 ? <span className="nw-dim">先选机器</span> : null}
+        {!empty ? <span className="nw-dim">{pending.machines.length === 0 ? '先选机器' : '只按当前作业单生成计划，不再查 PR。'}</span> : null}
         {pending.edited ? (
           <span className="nw-push">
-            <ConfirmButton small question="清掉加的作业，机器和时间回到夜航设置？" confirmLabel="清空" busy={busy === 'pending-reset'} onConfirm={() => act('pending-reset', { action: 'pending', reset: true })}>清空</ConfirmButton>
+            <ConfirmButton small disabled={working} question="清空作业单和分析结果，机器和时间回到夜航设置？" confirmLabel="清空" busy={busy === 'pending-reset'} onConfirm={() => act('pending-reset', { action: 'pending', reset: true })}>清空</ConfirmButton>
           </span>
         ) : null}
       </div>
@@ -893,7 +983,7 @@ function PastNights({ nights, onOpen, now }) {
               <button type="button" className="nw-night-pastrow" onClick={() => onOpen(night.sessionId)}>
                 <strong>{dayLabel(night.date)} {hhmm(night.at)}</strong>
                 <Badge tone={status.tone}>{status.label}</Badge>
-                <span className="nw-dim">{night.plan ? `跑 ${night.plan.tasks.length} 个${night.plan.notRun.length ? ` · 不跑 ${night.plan.notRun.length} 个` : ''}` : '没有计划'}{night.prs?.list ? ` · 参考 ${night.prs.list.length} 个 PR` : ''}</span>
+                <span className="nw-dim">{night.plan ? `跑 ${night.plan.tasks.length} 个${night.plan.notRun.length ? ` · 不跑 ${night.plan.notRun.length} 个` : ''}` : '没有计划'}{(night.analysis?.prs ?? night.prs)?.list ? ` · 参考 ${(night.analysis?.prs ?? night.prs).list.length} 个 PR` : ''}</span>
                 <span className="nw-push nw-dim">查看 ›</span>
               </button>
             </li>
@@ -913,7 +1003,7 @@ function Approval({ approval, act, busy }) {
       <p><strong>{approval.first ? '团队已设置夜航的 PR 查询命令' : '夜航的 PR 查询命令改了'}</strong>。它会在这台电脑上运行，确认后夜航才用它查 PR：</p>
       <pre className="nw-srv-command">{approval.command}</pre>
       <div className="nw-row">
-        <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={Boolean(busy)} onClick={() => act('approve', { approve: approval.command })}>运行</button>
+        <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={Boolean(busy)} onClick={() => act('approve', { approve: approval.command })}>授权在本机运行</button>
       </div>
     </div>
   )
@@ -954,7 +1044,7 @@ function Settings({ data, act, busy, servers, onClose }) {
         <div className="nw-set-value">
           <strong>{form.runner || '还没指定'}</strong>
           {form.runner !== data.me ? <button type="button" className="nw-btn nw-btn-sm" onClick={() => set({ runner: data.me })}>设为这台电脑（{data.me}）</button> : <span className="nw-dim">就是这台电脑</span>}
-          <p className="nw-hint">团队只有这一台电脑生成和开跑夜航，夜里要开着 DSH。</p>
+          <p className="nw-hint">只有执行机按时自动分析 PR 并生成计划，夜里要开着 DSH。手动按 PR 生成作业单不需要指定执行机。</p>
         </div>
       </div>
 
@@ -1017,14 +1107,14 @@ function Settings({ data, act, busy, servers, onClose }) {
               )
             })}
           </ul>
-          <p className="nw-hint">「有改动才跑」的作业，只在它上次测过以后有相关的 PR 合入时才跑，由 Router 对照 PR 改的文件和作业文档判断；拿不准的也跑。</p>
+          <p className="nw-hint">手动分析和定时夜航共用这份名单。「有改动才跑」按目标和表格行上次有效测试的版本判断；有相关改动、还没测过或拿不准的都选上。</p>
         </div>
       </div>
 
       <div className="nw-set-row">
         <span className="nw-set-label">PR 查询</span>
         <div className="nw-set-value">
-          <textarea className="nw-input nw-mono nw-set-command" rows={2} value={form.prCommand} placeholder={'gh pr list -R 组织/仓库 --state merged --search "merged:>={since}" --limit 200 --json number,title,author,mergedAt,baseRefName,url,mergeCommit,files'} onChange={event => set({ prCommand: event.target.value })} />
+          <textarea className="nw-input nw-mono nw-set-command" rows={2} value={form.prCommand} placeholder={'gh pr list -R 组织/仓库 --state merged --search "merged:>={since}" --limit 200 --json number,title,author,mergedAt,baseRefName,url,mergeCommit,changedFiles,files'} onChange={event => set({ prCommand: event.target.value })} />
           <div className="nw-row">
             <label className="nw-set-inline">超时 <input className="nw-input nw-srv-timeout" type="number" min={5} max={600} value={form.prTimeoutSeconds} onChange={event => set({ prTimeoutSeconds: Number(event.target.value) })} /> 秒</label>
             <button type="button" className="nw-btn nw-btn-sm" disabled={!form.prCommand.trim() || tried?.pending} onClick={tryCommand}>{tried?.pending ? <span className="nw-spin" aria-hidden="true" /> : null}试运行（最近 7 天）</button>
@@ -1075,7 +1165,7 @@ export function NightlyPage({ openSession, sessionLabel }) {
   const [opened, setOpened] = React.useState(null)
 
   if (!data) return error ? <p className="nw-error-text">{error}</p> : <p className="nw-hint">正在读取…</p>
-  const ready = data.configured && data.shared.runner
+  const ready = data.configured
   const night = opened ? data.nights.find(item => item.sessionId === opened) : null
   const cardProps = { data, act, busy, now, openSession, sessionLabel, servers }
 
@@ -1099,15 +1189,15 @@ export function NightlyPage({ openSession, sessionLabel }) {
             </>
           )}
           {!ready && !editing ? (
-            <Empty title="夜航：每晚挑受影响的作业自动跑">
-              选好要夜航的作业和一台执行机。每天傍晚，执行机查出这些作业上次测过以后合入的 PR，Router 判断哪些作业受影响、排到今晚的机器上；你看一眼、改一改、确认，到点自动开跑，第二天早上看结果。
+            <Empty title="夜航：按 PR 选择要测试的作业">
+              在夜航设置里选好名单、填入 PR 查询命令，就能手动分析。需要每天自动生成计划时，再指定执行机和生成时间。
               <span className="nw-row nw-center"><button type="button" className="nw-btn nw-btn-primary" onClick={() => setEditing(true)}>{data.canEditShared ? '设置夜航' : '查看夜航设置'}</button></span>
             </Empty>
           ) : null}
-          {ready && !data.isRunner ? (
+          {ready && data.shared.runner && data.shared.prepareAt && !data.isRunner ? (
             <section className="nw-card nw-night-elsewhere">
-              <strong>每晚按名单的夜航由 {data.runner} 执行。</strong>
-              <span className="nw-dim">它的计划在那台电脑的夜班页面上确认；跑完的结果会同步到作业表。这台电脑上的夜航只跑你加的作业。可在夜航设置中更换执行机。</span>
+              <strong>定时夜航由 {data.shared.runner} 生成，请在那台电脑上确认计划。</strong>
+              <span className="nw-dim">你也可以在本机按 PR 生成作业单，手动生成和确认计划。</span>
             </section>
           ) : null}
           <PastNights nights={data.nights} onOpen={setOpened} now={now} />

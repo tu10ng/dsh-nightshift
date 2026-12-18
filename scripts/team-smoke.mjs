@@ -27,7 +27,7 @@ async function plugin(id) {
   const routes = new Map(), tools = new Map()
   const register = map => item => { map.set(item.path ?? item.name, item); return () => {} }
   const empty = () => () => {}
-  let context, registry, child, startFailure = false
+  let context, registry, child, startFailure = false, created = 0
   await apply({ logger, connection: {}, tools: { register: register(tools), guard: empty,
       include(source) { registry = source; return () => {} } },
     workspaceController: {
@@ -37,7 +37,7 @@ async function plugin(id) {
       },
       async rename(request) { assert.deepEqual(request, { workspaceId: id, title: '夜班' }) },
     },
-    sessionController: { async prompt() {}, async create(request) { assert.deepEqual(request, { workspaceId: id }); return { sessionId: 'night' } }, async rename() {} },
+    sessionController: { async prompt() {}, async create(request) { assert.deepEqual(request, { workspaceId: id }); return { sessionId: id === 'bob' && ++created === 1 ? 'analysis' : 'night' } }, async rename() {} },
     subagents: { startActivation({ childId }) {
       if (startFailure) throw new Error('mock start failed')
       child = childId
@@ -206,7 +206,25 @@ try {
   await b.tool('feature_save', { name: '机器', input: '机器编号', when: [{ name: '服务', values: ['night'] }], note, reason: note })
   await b.tool('job_save', { conditions: [{ name: '服务', value: 'night' }, { name: '机器', value: '单机' }], note })
   const nightJob = (await b.api('overview')).jobs.find(item => item.id !== job.id)
-  await b.api('nightly', { action: 'pending', jobs: [nightJob.id], machines: ['190'], machineCards: { 190: ['0', '3'] }, startAt: '' })
+  // Manual PR selection needs neither a runner nor machines. Use a local fixture, never GitHub.
+  const settings = await b.api('nightly')
+  const query = path.join(root, 'prs.cjs')
+  const prs = [{ number: 17, mergedAt: new Date().toISOString(), files: Array.from({ length: 105 }, (_, i) => `src/${i}`) }]
+  await writeFile(query, `console.log(${JSON.stringify(JSON.stringify(prs))})`)
+  await b.api('nightly', { shared: { expectedVersion: settings.sharedVersion, jobs: [{ id: nightJob.id }], prCommand: `node "${query}"` } })
+  const analyzing = await b.api('nightly', { action: 'analyze' })
+  assert.equal(analyzing.analyzing.sessionId, 'analysis')
+  assert.equal(analyzing.isRunner, false)
+  const analyze = (name, args) => b.tool(name, args, { id: 'analysis' })
+  assert.equal(JSON.parse(await analyze('impact_files', { index: 1, offset: 100 })).files.length, 5)
+  const decisions = [{ job: nightJob.id, run: true, why: 'PR #17', prNumbers: [17] }]
+  await analyze('impact_done', { decisions })
+  await assert.rejects(analyze('impact_done', { decisions }), /已提交/)
+  const order = await b.api('nightly')
+  assert.equal(order.live, false)
+  assert.equal(order.pending.jobs[0].automatic, true)
+  assert.equal(order.pending.analysis.decisions[0].why, 'PR #17')
+  await b.api('nightly', { action: 'pending', machines: ['190'], machineCards: { 190: ['0', '3'] }, startAt: '' })
   await b.api('nightly', { action: 'prepare' })
   const router = (name, args) => b.tool(name, args, { id: 'night' })
   await router('plan', { requirement: note, summary: note })

@@ -90,10 +90,9 @@ function merge(previous, rows, updatedAt) {
 }
 
 export async function createCollector({ dir, logger = console, onSnapshot }) {
-  const settings = await localSettings(dir)
-  const { command, intervalSeconds, timeoutSeconds } = settings
+  let settings = await localSettings(dir)
   const file = path.join(dir, 'collector-snapshot.json')
-  const controller = new AbortController()
+  let controller, checking, requested = false, due = false
   let servers = [], updatedAt = null, attemptedAt = null, error = settings.error
   let running, timer, closing, dirty = false, savedAt = 0, ready = false
   let lastStarted = -Infinity, savedUpdate = null
@@ -121,19 +120,20 @@ export async function createCollector({ dir, logger = console, onSnapshot }) {
   }
 
   function read(force = false) {
-    if (force) refresh()
+    if (force) reload(true)
+    const { command, intervalSeconds, timeoutSeconds } = settings
     const stale = !ready || !updatedAt || Boolean(error) ||
       Date.now() - Date.parse(updatedAt) > (2 * intervalSeconds + timeoutSeconds) * 1000
     return {
-      configured: Boolean(command), intervalSeconds, timeoutSeconds, pending: Boolean(running),
+      configured: Boolean(command), intervalSeconds, timeoutSeconds, pending: Boolean(running || checking || due),
       updatedAt, attemptedAt, error, stale,
       servers: stale ? servers.map(node => ({ ...node, stale: true })) : servers,
     }
   }
 
-  async function collect() {
-    const result = await query(command, timeoutSeconds, controller.signal).catch(() => ({ error: '无法启动采集命令' }))
-    if (controller.signal.aborted) return
+  async function collect({ command, timeoutSeconds }, signal) {
+    const result = await query(command, timeoutSeconds, signal).catch(() => ({ error: '无法启动采集命令' }))
+    if (signal.aborted) return
     error = result.error || ''
     if (!error) {
       updatedAt = now()
@@ -150,35 +150,71 @@ export async function createCollector({ dir, logger = console, onSnapshot }) {
     await checkpoint()
   }
 
-  function refresh(periodic = false) {
-    if (!command || running || controller.signal.aborted) return
+  // Serialize file reads and coalesce concurrent requests. A force request
+  // arriving during a read gets one more pass, so it sees the latest save.
+  function reload(force = false) {
+    if (closing) return
+    requested ||= force
+    if (checking) return
+    checking = (async () => {
+      do {
+        const manual = requested
+        requested = false
+        const next = await localSettings(dir)
+        if (closing) return
+        if (next.command !== settings.command || next.intervalSeconds !== settings.intervalSeconds ||
+          next.timeoutSeconds !== settings.timeoutSeconds || next.error !== settings.error) {
+          controller?.abort()
+          settings = next
+          error = next.error
+          ready = false
+          due = Boolean(next.command)
+          clearTimeout(timer)
+          timer = null
+        }
+        refresh(manual)
+      } while (requested)
+    })().finally(() => { checking = null })
+  }
+
+  function refresh(manual = false) {
+    if (!settings.command || running || closing) return
     const start = performance.now()
-    if (start - lastStarted < 5000) {
-      // Timers can fire fractionally early. Don't lose a whole polling cycle.
-      if (periodic) schedule(Math.ceil(5000 - (start - lastStarted)))
+    const elapsed = start - lastStarted
+    if (!manual && !due && timer) return
+    const delay = (manual || due ? 5000 : settings.intervalSeconds * 1000) - elapsed
+    if (delay > 0) {
+      if (manual) due = true
+      if (manual || !timer) schedule(Math.ceil(delay))
       return
     }
+    due = false
     lastStarted = start
-    schedule(intervalSeconds * 1000)
+    schedule(settings.intervalSeconds * 1000)
     attemptedAt = now()
-    running = collect().catch(() => { error = '采集处理失败' }).finally(() => {
+    controller = new AbortController()
+    running = collect(settings, controller.signal).catch(() => { error = '采集处理失败' }).finally(() => {
       running = null
-      if (!timer && !controller.signal.aborted) schedule(0)
+      if (!timer && settings.command && !closing) schedule(0)
     })
   }
   function schedule(delay) {
     clearTimeout(timer)
     timer = setTimeout(() => {
       timer = null
-      refresh(true)
+      reload()
     }, delay)
     timer.unref()
   }
+  // Keep checking even without a valid command, or with a long interval.
+  const poll = setInterval(reload, 2000)
+  poll.unref()
   refresh()
   function close() {
+    clearInterval(poll)
     clearTimeout(timer)
-    controller.abort()
-    closing ??= Promise.resolve(running).then(() => checkpoint(true))
+    controller?.abort()
+    closing ??= Promise.all([checking, running]).then(() => checkpoint(true))
     return closing
   }
   return { read, close }

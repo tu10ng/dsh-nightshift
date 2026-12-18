@@ -9,7 +9,6 @@ const stamp = value => value ? date.format(new Date(value)) : ''
 const label = { base: '长期分配', schedule: '分时分配', transfer: '临时转交', share: '临时共享', pause: '暂停使用', tag: '用途推荐', note: '使用说明' }
 const post = (connectionId, action, args = {}) => request('/servers', { method: 'POST', body: { connectionId, action, ...args } })
 const join = values => values?.join('、') || ''
-const split = value => [...new Set(value.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean))]
 const directory = env => ({ teams: env.teams, groups: env.groups })
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 function read(key) { try { return window.localStorage.getItem(key) } catch { return null } }
@@ -35,8 +34,8 @@ function Configuration({ env }) {
 
 function DirectorySummary({ env }) {
   return <div className="nw-rule-scroll">
-    {env.teams.map(team => <div className="nw-rule-item" key={team.name}><strong>{team.name}</strong> · {join(team.members) || '暂无成员'} {team.contact && ` · 联系人：${team.contact}`} {team.description}</div>)}
-    {env.groups.map(group => <div className="nw-rule-item" key={group.name}><strong>{group.name}</strong> · {join(group.machines) || '暂无机器'} {group.description}</div>)}
+    {env.teams.map(team => <div className="nw-rule-item" key={team.name}><strong>{team.name}</strong> · {join(team.members) || '暂无成员'}</div>)}
+    {env.groups.map(group => <div className="nw-rule-item" key={group.name}><strong>{group.name}</strong> · {join(group.machines) || '暂无机器'}</div>)}
     {!env.teams.length && !env.groups.length && '暂无团队和环境组'}
   </div>
 }
@@ -94,22 +93,53 @@ function Preview({ result: { before, after }, claims }) {
   </>
 }
 
-function DirectoryFields({ value, change, user, servers, disabled }) {
+function Choices({ team, options, selected, user, change }) {
+  const [search, setSearch] = React.useState('')
+  const label = team ? '成员' : '机器'
+  const names = [...new Set([...options, ...selected])]
+  const query = search.trim().toLowerCase()
+  const visible = names.filter(name => name.toLowerCase().includes(query))
+  return <div className="nw-rule-choices" role="group" aria-label={label}>
+    <div className="nw-env-line"><span>{label} · 已选 {selected.length}</span>
+      {(names.length > 10 || search) && <input type="search" className="nw-input" placeholder={`搜索${label}`} aria-label={`搜索${label}`} value={search} onChange={event => setSearch(event.target.value)} />}
+    </div>
+    <div className="nw-rule-options">
+      {visible.map(name => <label key={name}><input type="checkbox" checked={selected.includes(name)} onChange={event => change(event.target.checked ? [...selected, name] : selected.filter(item => item !== name))} />
+        {name}{team && name === user && '（我）'}{!options.includes(name) && (team ? '（未登记）' : '（未采集）')}
+      </label>)}
+      {!visible.length && <span>{query ? '没有匹配项' : team ? '暂无已登记成员' : '暂无已采集机器'}</span>}
+    </div>
+  </div>
+}
+
+function DirectoryFields({ value, change, user, servers, connectionId, disabled }) {
+  const [members, setMembers] = React.useState(null)
+  const [attempt, retry] = React.useReducer(n => n + 1, 0)
+  React.useEffect(() => {
+    let active = true
+    post(connectionId, 'directoryMembers').then(result => {
+      if (active) setMembers(result)
+    }).catch(error => { if (active) setMembers({ error: error.message }) })
+    return () => { active = false }
+  }, [connectionId, attempt])
   return <fieldset className="nw-rule-fields" disabled={disabled}>
-    <p className="nw-dim">团队用于切换视角，不限制操作。成员请填写连接团队服务时的名字（我：{user}）。多个成员或机器用逗号、顿号分隔。</p>
+    <div className="nw-env-line nw-dim">团队用于切换视角，不限制操作。
+      {!members ? '正在获取成员…' : <><span role="status">{members.error || ''}</span><Button small onClick={retry}>刷新成员</Button></>}
+    </div>
     {['teams', 'groups'].map(key => {
       const team = key === 'teams', title = team ? '团队' : '环境组', list = team ? 'members' : 'machines'
+      const options = team ? members?.users ?? [user] : servers.map(server => server.name)
       const rows = value[key]
       const update = next => change({ ...value, [key]: next })
       return <React.Fragment key={key}>
         <div className="nw-env-line"><strong>{title} · {rows.length}</strong>
-          <Button small onClick={() => update([...rows, { name: '', [list]: '', description: '', ...(team ? { contact: '' } : {}) }])}>＋ 新增{title}</Button></div>
-        {!team && servers.length > 0 && <span className="nw-dim">已采集：{join(servers.map(server => server.name))}</span>}
+          <Button small onClick={() => update([...rows, { name: '', [list]: [] }])}>＋ 新增{title}</Button></div>
         {rows.map((row, index) => {
-          const field = (name, caption) => <label>{caption}<input className="nw-input" value={row[name] || ''} onChange={event => update(rows.map((entry, i) => index === i ? { ...row, [name]: event.target.value } : entry))} /></label>
+          const patch = fields => update(rows.map((entry, i) => index === i ? { ...entry, ...fields } : entry))
           return <div className="nw-rule-row" key={index}>
-            {field('name', `${title}名称`)}{field(list, team ? '成员' : '机器名')}{team && field('contact', '联系人')}{field('description', '说明')}
-            <Button small tone="danger" onClick={() => update(rows.filter((_, i) => i !== index))}>移除</Button>
+            <label>{title}名称<input className="nw-input" value={row.name} onChange={event => patch({ name: event.target.value })} /></label>
+            <Choices team={team} user={user} options={options} selected={row[list]} change={items => patch({ [list]: items })} />
+            <Button small tone="danger" onClick={() => update(rows.filter((_, i) => i !== index))}>移除{title}</Button>
           </div>
         })}
       </React.Fragment>
@@ -117,11 +147,9 @@ function DirectoryFields({ value, change, user, servers, disabled }) {
   </fieldset>
 }
 
-function directoryDraft(env) {
-  return { teams: env.teams.map(t => ({ ...t, members: join(t.members) })), groups: env.groups.map(g => ({ ...g, machines: join(g.machines) })) }
-}
 function directoryPayload(value) {
-  return { teams: value.teams.map(t => ({ ...t, name: t.name.trim(), members: split(t.members) })), groups: value.groups.map(g => ({ ...g, name: g.name.trim(), machines: split(g.machines) })) }
+  const trimName = row => ({ ...row, name: row.name.trim() })
+  return { teams: value.teams.map(trimName), groups: value.groups.map(trimName) }
 }
 
 // Locate by exact text, not by rendered DOM text: formatting, tables and lists can hide Markdown punctuation.
@@ -221,7 +249,7 @@ function RulesPanel({ data, reload, openSession, scope: key }) {
     reset(); toggle(true); setMessage(`已发布到团队 · 版本 ${result.version}`); void reload()
   }
   const start = kind => {
-    reset(); toggle(true); setEdit({ kind, base: env, text: env.text, directory: directoryDraft(env) })
+    reset(); toggle(true); setEdit({ kind, base: env, text: env.text, directory: directory(env) })
   }
   const cancelWaiting = () => {
     const { requestId } = waiting
@@ -291,10 +319,10 @@ function RulesPanel({ data, reload, openSession, scope: key }) {
           </>}
         </div>
       </> : edit?.kind === 'directory' && <>
-        <DirectoryFields value={edit.directory} user={user} servers={data.servers} disabled={working} change={directory => setEdit({ ...edit, directory })} />
+        <DirectoryFields connectionId={connectionId} value={edit.directory} user={user} servers={data.servers} disabled={working} change={directory => setEdit({ ...edit, directory })} />
         <div className="nw-env-line"><span className="nw-dim">保存后立即同步给所有人。已被规则引用的名称请先在原文中调整。</span>
           <Button small className="nw-push" disabled={working} onClick={reset}>取消</Button>
-          <Button tone="primary" disabled={working || stale || same(edit.directory, directoryDraft(edit.base))} busy={busy === 'directory'} onClick={() => run('directory', { version: edit.base.version, ...directoryPayload(edit.directory) }, saved)}>保存团队与环境组</Button>
+          <Button tone="primary" disabled={working || stale || same(edit.directory, directory(edit.base))} busy={busy === 'directory'} onClick={() => run('directory', { version: edit.base.version, ...directoryPayload(edit.directory) }, saved)}>保存团队与环境组</Button>
         </div>
       </>}
     </>}

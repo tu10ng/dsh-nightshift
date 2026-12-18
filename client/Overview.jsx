@@ -600,7 +600,8 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const tables = new Map(visible.flatMap(({ job }) => job.goals.filter(isTableGoal).map(goal => [goal.name, goal])))
   const tableCols = new Set(tables.keys())
   const folded = filters.folded ?? []
-  const layout = useJobColumns({ firstCol, restCols, goalCols, tables, folded, brackets: Number(groups.length > 0) + Number(manyServices.length > 0), visible: visible.length > 0 })
+  const layout = useJobColumns({ firstCol, restCols, goalCols, tables, folded, brackets: Number(groups.length > 0) + Number(manyServices.length > 0), visible: visible.length > 0 },
+    [jobs, archived, showArchived, filters, running, features])
   const filtered = needle || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
 
   const visibleIds = shown.map(({ job }) => job.id)

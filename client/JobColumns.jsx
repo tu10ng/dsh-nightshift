@@ -12,26 +12,34 @@ function restore() {
   } catch { return {} }
 }
 
-// Temporarily let the browser measure untruncated contents. Rows can have
-// different numbers of leading group cells, so count from the right.
-function fit(handle, column) {
-  const table = handle.closest('.nw-jt')
-  const header = handle.parentElement
-  const index = header.cellIndex
+// Measure all columns in one browser layout. Count from the right because
+// row-spanning group cells are absent from subsequent rows.
+function measure(table, columns) {
+  const sizes = {}
+  const headers = table.tHead.rows[0].cells
   table.classList.add('nw-measuring')
   try {
-    if (!column.parts && !header.closest('.nw-tg')) return header.offsetWidth
-    const fromEnd = table.tHead.rows[0].cells.length - header.closest('.nw-jt-tg').cellIndex
-    const sizes = column.parts?.map(part => part.min) ?? []
-    for (const row of table.tBodies[0].rows) {
-      const grid = row.cells[row.cells.length - fromEnd].querySelector('.nw-tg')
-      if (!grid) continue
-      for (const cell of grid.tHead.rows[0].cells) {
-        sizes[cell.cellIndex] = Math.max(sizes[cell.cellIndex] ?? 0, cell.offsetWidth + 1)
+    columns.forEach((column, index) => {
+      const fromEnd = columns.length - index + 1 // trailing actions
+      const header = headers[headers.length - fromEnd]
+      const width = Math.ceil(header.getBoundingClientRect().width)
+      if (!column.parts) {
+        sizes[column.key] = width
+        return
       }
-    }
-    if (!column.parts) return sizes[index]
-    sizes[sizes.length - 1] += Math.max(0, header.offsetWidth - 17 - sizes.reduce((a, b) => a + b, 0))
+      const parts = column.parts
+      for (const part of parts) sizes[part.key] = part.min
+      for (const row of table.tBodies[0].rows) {
+        const grid = row.cells[row.cells.length - fromEnd].querySelector('.nw-tg')
+        if (!grid) continue
+        for (const cell of grid.tHead.rows[0].cells) {
+          const key = parts[cell.cellIndex].key
+          sizes[key] = Math.max(sizes[key], Math.ceil(cell.getBoundingClientRect().width))
+        }
+      }
+      const content = parts.reduce((sum, part) => sum + sizes[part.key], 0)
+      sizes[parts.at(-1).key] += Math.max(0, width - 17 - content)
+    })
     return sizes
   } finally { table.classList.remove('nw-measuring') }
 }
@@ -54,11 +62,12 @@ function Grip({ column, change }) {
       if (drag && event.currentTarget.hasPointerCapture(event.pointerId)) drag.change(drag.width + event.clientX - drag.x)
     }}
     onLostPointerCapture={() => { start.current = null }}
-    onDoubleClick={event => change(fit(event.currentTarget, column))} />
+    onDoubleClick={() => change(column.parts ? column.parts.map(part => part.natural) : column.natural)} />
 }
 
-export function useJobColumns({ firstCol, restCols, goalCols, tables, folded, brackets, visible }) {
+export function useJobColumns({ firstCol, restCols, goalCols, tables, folded, brackets, visible }, contentDependencies) {
   const [widths, setWidths] = React.useState(restore)
+  const [sizes, setSizes] = React.useState({})
   const frame = React.useRef(null)
   const [available, setAvailable] = React.useState(0)
   React.useLayoutEffect(() => {
@@ -72,12 +81,14 @@ export function useJobColumns({ firstCol, restCols, goalCols, tables, folded, br
     try { localStorage.setItem(storageKey, JSON.stringify(widths)) } catch { /* local storage unavailable */ }
   }, [widths])
 
-  function make(key, label, initial, min = 58) {
-    const column = { key, label, min }
-    column.width = Number.isFinite(widths[key]) ? clamp(column, widths[key]) : initial
-    return column
+  function make(key, label, min = 36, max = 2000) {
+    const natural = Math.max(min, sizes[key] ?? min)
+    const width = Number.isFinite(widths[key]) ? clamp({ min }, widths[key]) : Math.min(max, natural)
+    return { key, label, min, natural, width }
   }
-  const conditions = [firstCol, ...restCols].map((name, index) => make(`c:${name ?? ''}`, name ?? '作业', index ? 104 : 180, index ? 58 : 100))
+  const conditions = [firstCol, ...restCols].map((name, index) => index
+    ? make(`c:${name}`, name)
+    : make(`c:${name ?? ''}`, name ?? '作业', 100, 280))
   let left = brackets * 28
   let edge
   for (const column of conditions) {
@@ -90,18 +101,22 @@ export function useJobColumns({ firstCol, restCols, goalCols, tables, folded, br
 
   const goals = goalCols.map(name => {
     const goal = tables.get(name)
-    if (!goal) return make(`g:${name}`, name, 142)
-    if (folded.includes(name)) return make(`fold:${name}`, name, 112, 74)
-    const part = (kind, label, size) => make(JSON.stringify([name, kind, label]), label, size, 46)
+    if (!goal) return make(`g:${name}`, name)
+    if (folded.includes(name)) return make(`fold:${name}`, name, 54)
+    const part = (kind, label) => make(JSON.stringify([name, kind, label]), label, 28)
     const parts = [
-      ...tableKeys(goal).map(key => part('key', key.name, Math.max(84, key.name.length * 12 + 28))),
-      ...goal.metrics.map(metric => part('metric', metric.name, Math.max(102, (metric.name.length + (metric.unit?.length ?? 0)) * 9 + 20))),
-      ...(goal.degradation?.metrics ?? []).map(label => part('delta', label, 88)),
+      ...tableKeys(goal).map(key => part('key', key.name)),
+      ...goal.metrics.map(metric => part('metric', metric.name)),
+      ...(goal.degradation?.metrics ?? []).map(label => part('delta', label)),
     ]
     // The grid has 8px padding on either side and a 1px separator.
-    return { key: `g:${name}`, label: name, parts, width: total(parts) + 17, min: parts.length * 46 + 17 }
+    return { key: `g:${name}`, label: name, parts, width: total(parts) + 17, min: parts.length * 28 + 17 }
   })
-  const columns = [...conditions, ...goals, make('last', '最近执行', 146)]
+  const columns = [...conditions, ...goals, make('last', '最近执行')]
+  // Width changes during a drag must not trigger another natural layout.
+  React.useLayoutEffect(() => {
+    if (visible && available) setSizes(measure(frame.current.querySelector('.nw-jt'), columns))
+  }, [visible, available, ...contentDependencies])
   const byKey = new Map(columns.map(column => [column.key.startsWith('fold:') ? `g:${column.label}` : column.key, column]))
   function grip(column) {
     const change = width => {

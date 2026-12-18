@@ -33,7 +33,7 @@ export function KnowledgeRelations({ page, onOpen, onReference }) {
       {sources.map(item => <div className="nw-origin" key={item.version}>
         <span className="nw-dim">{new Date(item.version).toLocaleString('zh-CN')} · {item.author}</span>
         <button className="nw-related" disabled={!onReference} title={`${item.runId} / ${item.taskId}`} onClick={() => onReference('run', item.runId, item.taskId)}>{item.taskTitle || item.taskId} ↗</button>
-        <p>{item.note}</p>{item.lesson && <blockquote>{item.lesson}</blockquote>}
+        {item.lesson && <blockquote>{item.lesson}</blockquote>}
       </div>)}
     </section>
   </div>

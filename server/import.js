@@ -158,8 +158,7 @@ async function fromWiki(config, dir, expected) {
   const pages = await wiki.list()
   const rows = []
   const seen = new Set()
-  const note = '从旧 Wiki 导入'
-  const options = { note, check: current => !current }
+  const options = { note: '从旧 Wiki 导入', check: current => !current }
   const rank = item => order.indexOf(item.path.split('/')[0])
   for (const item of [...pages].sort((a, b) => rank(a) - rank(b))) {
     const id = item.path
@@ -194,7 +193,7 @@ async function fromWiki(config, dir, expected) {
         await takeSetting(collections, id, page)
         expected.settings++
       } else {
-        if (!await knowledge.sync.take(id, page, `${note}（${item.updatedAt}，${page.authorName || '未知'}）`, null)) throw new Error('条目重复')
+        if (!await knowledge.sync.take(id, page, null)) throw new Error('条目重复')
         expected.knowledge++
         if (id.startsWith('scripts/')) expected.scripts++
       }

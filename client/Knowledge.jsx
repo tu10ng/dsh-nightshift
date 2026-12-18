@@ -128,7 +128,7 @@ function Library({ full, entries, reload, onReference, openSession, query, conne
     } finally { setBusy(false) }
   }
   const save = ({ script, ...fields }) => change({ ...fields, action: 'save', path: fields.path.trim(), title: fields.title.trim() })
-  const restore = (item, version, expected) => change({ action: 'restore', entry: item.id, expected, version, note: `恢复至 ${version}` })
+  const restore = (item, version, expected) => change({ action: 'restore', entry: item.id, expected, version })
   const begin = initial => { setError(''); setEditor(initial); top() }
   const edit = () => {
     const { id, title, description, body, code, script, updatedAt } = page
@@ -169,7 +169,7 @@ function Library({ full, entries, reload, onReference, openSession, query, conne
                 {full && <button disabled={busy || !page.changes?.length} aria-pressed={panel === 'history'} onClick={() => toggle('history')}>历史 ({page.changes?.length ?? 0})</button>}
                 {!panel && /\{\s*个人\s*:/.test([page.body, page.description, page.code].join('\n')) && <Button small aria-pressed={personalMode} onClick={() => setPersonalMode(!personalMode)}>{personalMode ? '返回团队原文' : '我的配置'}</Button>}
                 {full && <Button small className="nw-push" tone="primary" disabled={busy} onClick={edit}>编辑</Button>}
-                {full && panel === 'history' && <ConfirmButton key={page.id} small tone="danger" busy={busy} question={`从团队删除「${page.title}」？`} confirmLabel="删除" onConfirm={() => change({ action: 'delete', entry: page.id, expected: page.updatedAt, note: `删除 ${page.id}` })}>删除</ConfirmButton>}
+                {full && panel === 'history' && <ConfirmButton key={page.id} small tone="danger" busy={busy} question={`从团队删除「${page.title}」？`} confirmLabel="删除" onConfirm={() => change({ action: 'delete', entry: page.id, expected: page.updatedAt })}>删除</ConfirmButton>}
               </div>
             </div>
             {find && <div className="nw-row nw-reader-find"><span>正文匹配 {match + 1} / {count}</span><Button small onClick={() => setMatch((match + count - 1) % count)}>上一处</Button><Button small onClick={() => setMatch((match + 1) % count)}>下一处</Button></div>}

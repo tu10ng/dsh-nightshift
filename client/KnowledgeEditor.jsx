@@ -67,7 +67,7 @@ export function History({ page, onRestore, busy, onReference, personal, onOpen, 
     }, cause => { if (active) setResult({ from, to, error: cause.message }) })
     return () => { active = false }
   }, [from, to, page])
-  const options = changes.map(change => <option key={change.at} value={change.at}>{date(change.at)} · {change.author} {change.note}</option>)
+  const options = changes.map(change => <option key={change.at} value={change.at}>{date(change.at)} · {change.author}</option>)
   return <section className="nw-revisions">
     <style>{CSS}</style>
     <div className="nw-row">
@@ -83,9 +83,9 @@ export function History({ page, onRestore, busy, onReference, personal, onOpen, 
       <Difference before={result.before} after={result.after} />
       <details><summary>查看所选版本全文</summary><Article page={result.before} personal={personal} onReference={onReference} onOpen={onOpen} links={links} /></details>
     </React.Fragment>}
-    <strong>更新记录</strong>
-    <ol>{changes.map(({ at, author, note, source }) => <li key={at} aria-current={at === from ? 'true' : undefined}>
-      <button className="nw-link" type="button" onClick={() => setFrom(at)}>{date(at)}</button> {author} · {note}
+    <strong>版本历史</strong>
+    <ol>{changes.map(({ at, author, source }) => <li key={at} aria-current={at === from ? 'true' : undefined}>
+      <button className="nw-link" type="button" onClick={() => setFrom(at)}>{date(at)}</button> {author}
       {source && <div>来源：<button type="button" className="nw-link" disabled={!onReference} onClick={() => onReference('run', source.runId, source.taskId)}>{source.runId} / {source.taskId}</button>{source.lesson && <p>{source.lesson}</p>}</div>}
     </li>)}</ol>
   </section>
@@ -171,8 +171,8 @@ export function Editor({ initial, busy, onSave, onCancel, connectionId, personal
   const update = (name, value) => setDraft(previous => ({ ...previous, [name]: value }))
   const source = draft.source ?? {}
   const pending = Boolean(latest && latest.updatedAt !== draft.expected)
-  const missing = ['path', 'title', 'description', 'body', ...(draft.script ? ['code'] : []), 'note'].filter(name => !draft[name]?.trim())
-  const problem = missing.length ? `还需填写：${missing.map(name => ({ path: '路径', note: '更新记录', ...fields })[name]).join('、')}`
+  const missing = ['path', 'title', 'description', 'body', ...(draft.script ? ['code'] : [])].filter(name => !draft[name]?.trim())
+  const problem = missing.length ? `还需填写：${missing.map(name => ({ path: '路径', ...fields })[name]).join('、')}`
     : draft.path.trim().startsWith('scripts/') !== Boolean(draft.script) ? '脚本必须且只能在 scripts/ 下'
       : draft.source && (!source.runId?.trim() || !source.taskId?.trim()) ? '请补全来源的执行和任务 ID，或清除来源'
         : pending ? '请先核对团队最新版本' : ''
@@ -249,7 +249,6 @@ export function Editor({ initial, busy, onSave, onCancel, connectionId, personal
         <TextEditor label={draft.script ? '使用方法 · Markdown' : '正文 · Markdown'} language="markdown" value={draft.body} disabled={busy} onChange={text => update('body', text)} />
         <span className="nw-hint">关联：[[条目路径]] · [作业名](job:ID) · [执行记录](run:ID)</span>
         {draft.script && <TextEditor label="源码" language={draft.title?.split('.').pop().toLowerCase()} value={draft.code} disabled={busy} onChange={text => update('code', text)} />}
-        {field('note', '更新记录', '本次改了什么、为什么')}
         <details><summary>本次修改的执行来源{draft.source ? ` · ${source.runId ?? ''} / ${source.taskId ?? ''}` : '（可选）'}</summary>
           <label>执行 ID / 任务 ID<input className="nw-input" placeholder="从历史任务卡「复制来源」后粘贴 runId/taskId" value={(source.runId ?? '') + (source.taskId == null ? '' : '/' + source.taskId)} onChange={updateSource} /></label>
           {draft.source && <label>经验原文（可选）<textarea className="nw-input" rows={2} value={source.lesson ?? ''} onChange={event => update('source', { ...source, lesson: event.target.value || undefined })} /></label>}

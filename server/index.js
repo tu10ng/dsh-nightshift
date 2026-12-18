@@ -1,4 +1,4 @@
-import { mkdirSync, openSync, writeFileSync, closeSync, unlinkSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import path from 'node:path'
 import { ledgerDomain } from '../lib/team-ledger.js'
 import { knowledgeDomain } from '../lib/team-knowledge.js'
@@ -6,15 +6,47 @@ import { settingsDomain } from '../lib/team-settings.js'
 import { createResources } from './resources.js'
 import { teamHttp } from './http.js'
 
-function lockDirectory(dir) {
+function checkOwner(file) {
+  let owner
+  try {
+    owner = readFileSync(file, 'utf8').trim()
+  } catch (error) {
+    if (error.code === 'ENOENT') return false
+    throw error
+  }
+  const pid = Number(owner)
+  if (/^[1-9]\d*$/.test(owner) && pid <= 0x7fffffff) {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      if (error.code === 'ESRCH') return true
+      throw new Error(`无法确认进程 ${pid} 是否已退出（${error.code}），保留锁：${file}`)
+    }
+    throw new Error(`团队目录已上锁：${file}。进程 ${pid} 仍在运行，请先停止原服务。`)
+  }
+  throw new Error(`团队目录已上锁：${file}。锁内 PID 无效，请确认没有实例使用该目录后再手动清理。`)
+}
+
+async function lockDirectory(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const file = path.join(dir, '.server.lock')
-  let fd
+  const claim = () => writeFileSync(file, `${process.pid}\n`, { flag: 'wx', mode: 0o600 })
   try {
-    fd = openSync(file, 'wx', 0o600)
+    claim()
   } catch (error) {
     if (error.code !== 'EEXIST') throw error
-    throw new Error(`团队目录已上锁：${file}。仅在确认记录的进程已退出后才能手动清理锁。`)
+    // Only recovery needs serialization. SQLite's OS lock dies with the process.
+    // Recheck under the lock so a second contender cannot unlink the winner's PID.
+    checkOwner(file)
+    const { DatabaseSync } = await import('node:sqlite')
+    const guard = new DatabaseSync(`${file}.recovery`)
+    try {
+      guard.exec('PRAGMA busy_timeout = 2000; BEGIN IMMEDIATE')
+      if (checkOwner(file)) unlinkSync(file)
+      claim()
+    } finally {
+      guard.close()
+    }
   }
   let released = false
   function release() {
@@ -24,13 +56,12 @@ function lockDirectory(dir) {
     unlinkSync(file)
   }
   process.once('exit', release)
-  try { writeFileSync(fd, `${process.pid}\n`) } finally { closeSync(fd) }
   return release
 }
 
 export async function createTeamServer({ dir = '.nightwatch-server', logger = console } = {}) {
   dir = path.resolve(dir)
-  const release = lockDirectory(dir)
+  const release = await lockDirectory(dir)
   try {
     const options = { dir, logger }
     const ledger = await ledgerDomain(options)

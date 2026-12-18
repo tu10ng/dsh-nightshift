@@ -369,7 +369,7 @@ function Timeline({ tasks, run, night, origin, now }) {
       <p className="nw-hint">
         {run?.status === 'finished' || run?.status === 'stopped'
           ? `${dated(run.startedAt)} 开始，${run.endedAt ? `${dated(run.endedAt)} 结束` : ''}`
-          : `${schedule.overrun.length ? `预计在截止前跑不完：${schedule.overrun.map(({ task }) => task.job?.name ?? task.title).join('、')}。` : schedule.bars.length ? `预计 ${dated(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}${stuck.length ? `排不下（别人占着的去掉以后不够用，等 Router 重排）：${stuck.map(item => `${item.task.job?.name ?? item.task.title}（${item.why}）`).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
+          : `${schedule.bars.length ? `预计 ${dated(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}${stuck.length ? `排不下（别人占着的去掉以后不够用，等 Router 重排）：${stuck.map(item => `${item.task.job?.name ?? item.task.title}（${item.why}）`).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
       </p>
     </div>
   )
@@ -749,7 +749,6 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       ) : null}
       {plan ? (
         <>
-          {night.deadlineAt && !done && !expired ? <p className="nw-dim">排班起点 {dated(origin)} · {dated(night.deadlineAt)} 截止</p> : null}
           <Timeline tasks={plan.tasks} run={night.run} night={night} origin={origin} now={now} />
           <div className="nw-night-section">
             <span className="nw-night-section-title">要跑 <span className="nw-dim">{plan.tasks.length}</span></span>

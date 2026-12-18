@@ -23,7 +23,21 @@ const FOLD_KEY = 'dsh-nightshift.serversOpen'
 const post = (connectionId, body) => request('/servers', { method: 'POST', body: { connectionId, ...body } })
 const stamp = iso => formatTime(Date.parse(iso)) || '—'
 const resourcesText = resources => resources.map(({ machine, cards, role }) => `${role ? `${role} · ` : ''}${machine} · ${cards ? `卡 ${cards.join(', ')}` : '整台'}`).join('  /  ')
-const available = server => server.cards.filter(card => card.available).length
+const liveState = (server, card) => server.stale || server.error ? 'stale' : card.free ? 'free' : 'busy'
+const freeCount = server => server.cards.filter(card => liveState(server, card) === 'free').length
+const resourceOn = (item, server) => item.resources.find(r => r.machine === server.name)
+const cardClaims = (server, card) => server.claims.filter(item => resourceOn(item, server)?.cards?.includes(card.label))
+const claimText = item => [item.user, item.purpose, item.startedAt && stamp(item.startedAt)].filter(Boolean).join(' · ')
+const Viewer = React.createContext(null)
+
+function MachineClaims({ server }) {
+  const viewer = React.useContext(Viewer)
+  const whole = server.claims.filter(item => !resourceOn(item, server)?.cards)
+  if (!whole.length) return null
+  return <small className={`nw-machine-claim${whole.some(item => item.user === viewer) ? ' is-mine' : ''}`} title={whole.map(claimText).join('\n')}>
+    {names(whole).map(user => user === viewer ? '我' : user).join('、')} · 整机登记
+  </small>
+}
 const unknown = server => server.cards.filter(card => card.unknown && !server.stale)
 const names = claims => [...new Set(claims.map(item => item.user))]
 const source = { manual: '手动', router: '夜班', task: '任务' }
@@ -90,9 +104,10 @@ function Person({ user, claims }) {
   return <span className={`nw-env-person${focus && claims ? match ? ' service-user' : ' service-dim' : ''}`}>{user}</span>
 }
 
-export function cardDescription(server, card) {
-  const status = server.stale || server.error ? '现场未知' : card.available ? '可用' : card.free ? '现场空闲，已登记' : card.unknown ? '未知占用' : '有负载'
-  return [status, ...card.claims.map(item => `${item.user}${item.purpose ? ` · ${item.purpose}` : ''}`)].join('；')
+const liveLabel = (server, card) => ({ stale: '现场未知', free: '现场空闲', busy: '有负载' })[liveState(server, card)]
+
+export function cardDescription(server, card, registrations = card.claims) {
+  return [liveLabel(server, card), ...registrations.map(item => `登记：${claimText(item)}`)].join('；')
 }
 
 const CardFocus = React.createContext(null)
@@ -108,28 +123,32 @@ function ServiceTip({ focus, shown }) {
     return sum + (r.cards?.length ?? (server && !server.stale && server.cards.length ? server.cards.length : NaN))
   }, 0)
   return <aside className="nw-service-tip" role="tooltip" style={style}>
+    <strong>{focus.machine} · 卡 {focus.label} · {focus.status}</strong>
     {focus.hints?.map((line, i) => <div className="nw-env-warning" key={i}>{line}</div>)}
     {rows.map(item => <section key={item.id}>
       <strong><Person user={item.user} /> · {item.purpose || '使用登记'}</strong>
       {item.resources.map(resource => <div key={resource.machine}>{resourcesText([resource])}{!shown.some(s => s.name === resource.machine) && '（视图外）'}</div>)}
-      <span className="nw-dim">{item.resources.length} 台 · {count(item) > 0 && `${count(item)} 张卡 · `}已登记 {elapsed(item.startedAt)}</span>
+      <span className="nw-dim">{item.resources.length} 台 · {count(item) > 0 && `${count(item)} 张卡 · `}{stamp(item.startedAt)} 登记 · {elapsed(item.startedAt)}</span>
     </section>)}
   </aside>
 }
 
 export function ServerCard({ server, card, compact, selected, onPick, disabled }) {
   const context = React.useContext(CardFocus)
-  const users = names(card.claims)
-  const highlighted = context?.focus && card.claims.some(item => context.focus.ids.has(item.id))
+  const viewer = React.useContext(Viewer)
+  const registrations = cardClaims(server, card)
+  const users = names(registrations)
+  const marker = !users.length ? '' : users.includes(viewer) ? ' has-claim is-mine' : ' has-claim'
+  const highlighted = context?.focus && registrations.some(item => context.focus.ids.has(item.id))
   const inspect = event => {
-    if (context && !disabled) context.setTarget(card.claims.length ? { machine: server.name, label: card.label, rect: event.currentTarget.getBoundingClientRect(), board: event.currentTarget.closest('.nw-env').getBoundingClientRect(), node: event.currentTarget.closest('.nw-map-node')?.getBoundingClientRect() } : null)
+    if (context && !disabled) context.setTarget(registrations.length ? { machine: server.name, label: card.label, rect: event.currentTarget.getBoundingClientRect(), board: event.currentTarget.closest('.nw-env').getBoundingClientRect(), node: event.currentTarget.closest('.nw-map-node')?.getBoundingClientRect() } : null)
   }
   const clear = () => context?.setTarget(null)
-  const description = [`${server.name} 卡 ${card.label}：${cardDescription(server, card)}`, ...(card.hints ?? [])].join('\n')
+  const description = [`${server.name} 卡 ${card.label}：${cardDescription(server, card, registrations)}`, ...(card.hints ?? [])].join('\n')
   const title = card.note ? `${description}\n${card.note}` : description
-  const tone = server.stale || server.error ? 'stale' : card.available ? 'available' : users.length ? 'claimed' : 'unknown'
-  if (compact) return <i className={`nw-env-dot is-${tone}`} title={title} aria-label={description} />
-  return <button type="button" className={`nw-env-slot is-${tone}${!server.stale && card.free && users.length ? ' is-idle' : ''}${context?.focus ? highlighted ? ' service-card' : ' service-dim' : ''}`}
+  const tone = liveState(server, card)
+  if (compact) return <i className={`nw-env-dot is-${tone}${marker}`} title={title} aria-label={description} />
+  return <button type="button" className={`nw-env-slot is-${tone}${marker}${context?.focus ? highlighted ? ' service-card' : ' service-dim' : ''}`}
     onPointerEnter={inspect} onPointerLeave={clear} onFocus={inspect} onBlur={clear} onClickCapture={clear}
     title={context && users.length ? undefined : title} aria-label={description} aria-pressed={selected} onClick={onPick} disabled={disabled}>
     {card.label}{card.hints && <span>⚠︎</span>}{users.length > 1 && <sup>+{users.length - 1}</sup>}
@@ -138,22 +157,22 @@ export function ServerCard({ server, card, compact, selected, onPick, disabled }
 
 export function ServerNode({ server, compact, selection, expanded, onPick, onOpen, disabled, children }) {
   const { name, cards, claims } = server
-  const count = server.stale || server.error || !cards.length ? '—' : `${available(server)}/${cards.length}`
+  const count = server.stale || server.error || !cards.length ? '—' : `${freeCount(server)}/${cards.length}`
   const slots = cards.map(card => <ServerCard key={card.label} server={server} card={card} compact={compact} disabled={disabled}
     selected={Boolean(selection && (!selection.cards || selection.cards.includes(card.label)))} onPick={() => onPick(card.label)} />)
-  if (compact) return <button type="button" className="nw-env-mini" onClick={onOpen} title={`${name} · 空闲未登记 ${count} · ${names(claims).join('、') || server.error || '无登记'}${server.allocation ? `\n${server.allocation.title}` : ''}`}>
-    <strong>{name}<HintBadge server={server} /></strong><span className="nw-srv-pill">{slots.length ? slots : '未知'}</span><span>{count}</span>
+  if (compact) return <button type="button" className="nw-env-mini" onClick={onOpen} title={`${name} · 现场空闲 ${count} · ${names(claims).join('、') || server.error || '无登记'}${server.allocation ? `\n${server.allocation.title}` : ''}`}>
+    <strong>{name}<HintBadge server={server} /></strong><MachineClaims server={server} /><span className="nw-srv-pill">{slots.length ? slots : '未知'}</span><span>{count}</span>
   </button>
   return <section className={`nw-env-node${selection ? ' is-picked' : ''}`}>
     <div className="nw-env-row">
       <label className="nw-env-name" title="选择整台机器">
         <input type="checkbox" checked={Boolean(selection && !selection.cards)} aria-label={`${name} 整台`}
           ref={input => { if (input) input.indeterminate = Boolean(selection?.cards) }} disabled={disabled} onChange={() => onPick()} />
-        <strong>{name}<HintBadge server={server} /></strong>
+        <strong>{name}<HintBadge server={server} /></strong><MachineClaims server={server} />
       </label>
       <div className="nw-env-slots">{slots.length ? slots : <span className="nw-dim">暂无卡信息</span>}</div>
-      <span className="nw-env-count" title="当前现场空闲且无人登记的卡，不代表团队分配">空闲 <strong>{count}</strong></span>
-      <div className="nw-env-users">{names(claims).map(user => <Person key={user} user={user} claims={claims} />)}
+      <span className="nw-env-count" title="按现场负载统计，登记不扣减空闲卡">空闲 <strong>{count}</strong></span>
+      <div className="nw-env-users">{names(claims.filter(item => resourceOn(item, server)?.cards)).map(user => <Person key={user} user={user} claims={claims} />)}
         {unknown(server).length > 0 && <span className="nw-dim">未知占用 × {unknown(server).length}</span>}
       </div>
       <button type="button" className="nw-link" aria-expanded={expanded} onClick={onOpen}>{expanded ? '收起 ▴' : '详情 ▾'}</button>
@@ -167,15 +186,15 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
 function MapNode({ server, tags, editing, open, onOpen }) {
   const { name, cards, claims } = server
   const stale = server.stale || server.error || !cards.length
-  const count = available(server)
-  const owners = claims.map(item => {
-    const resource = item.resources.find(r => r.machine === name)
-    return <span key={item.id}><Person user={item.user} claims={[item]} /> · {resource.role && `${resource.role} · `}{resource.cards?.join(', ') ?? '整台'}</span>
+  const count = freeCount(server)
+  const owners = claims.filter(item => resourceOn(item, server)?.cards).map(item => {
+    const resource = resourceOn(item, server)
+    return <span key={item.id}><Person user={item.user} claims={[item]} /> · {resource.role && `${resource.role} · `}{resource.cards.join(', ')}</span>
   })
   const missing = unknown(server).length
   return <div className={`nw-map-body${stale || !count ? ' muted' : ''}`} onClick={editing ? undefined : onOpen}>
     <button type="button" className="nw-map-title" disabled={editing} aria-expanded={open} title={`${name} · 查看详情和登记`}>
-      <strong>{name}<HintBadge server={server} /></strong><span>{stale ? '现场未知' : `空闲 ${count}/${cards.length}`}</span>
+      <strong>{name}<HintBadge server={server} /></strong><MachineClaims server={server} /><span>{stale ? '现场未知' : `空闲 ${count}/${cards.length}`}</span>
     </button>
     <div className="nw-map-slots">{cards.map(card => <ServerCard key={card.label} server={server} card={card} disabled={editing} />)}</div>
     <div className="nw-map-owners">{owners}{!!missing && <span className="nw-dim">未知占用 × {missing}</span>}
@@ -204,12 +223,12 @@ export function ServerStrip({ onOpen }) {
     <div className="nw-srvs-head">
       <button type="button" className="nw-link nw-srvs-toggle" aria-expanded={open} onClick={toggle}>{open ? '▾' : '▸'} 服务器</button>
       {open && scoped && <span className="nw-dim" title={teams.join('、')}>我的环境</span>}
-      {open && visible.length > 0 && <span className="nw-dim">空闲未登记 {visible.reduce((sum, item) => sum + available(item), 0)} 张卡</span>}
+      {open && visible.length > 0 && <span className="nw-dim">现场空闲 {visible.reduce((sum, item) => sum + freeCount(item), 0)} 张卡</span>}
       {open && <Status snapshot={snapshot} />}
       <button type="button" className="nw-link" onClick={onOpen}>查看看板 →</button>
     </div>
     {open && <><Notice snapshot={snapshot} />
-      <div className="nw-srv-grid">{visible.map(server => <ServerNode key={server.name} server={server} compact onOpen={onOpen} />)}</div>
+      <Viewer.Provider value={data?.user}><div className="nw-srv-grid">{visible.map(server => <ServerNode key={server.name} server={server} compact onOpen={onOpen} />)}</div></Viewer.Provider>
       {!!data?.servers.length && !visible.length && <p className="nw-hint">{scoped ? '我的环境暂无显示的机器，可在看板查看全部。' : '所有机器已隐藏，可在看板中恢复。'}</p>}
     </>}
   </section>
@@ -379,7 +398,10 @@ function Board({ snapshot, onReference, openSession }) {
   const [historyMachine, setHistoryMachine] = React.useState('')
   const storedFilter = `dsh-nightshift.serversFilter.${connectionId}.${user}`
   const [filter, setFilter] = React.useState(() => {
-    try { return ['有可用卡', '整机可用'].find(key => key === window.localStorage.getItem(storedFilter)) ?? '全部' } catch { return '全部' }
+    try {
+      const saved = window.localStorage.getItem(storedFilter)
+      return ['有空闲卡', '整机空闲'].find(key => key === saved?.replace('可用', '空闲')) ?? '全部'
+    } catch { return '全部' }
   })
   const [scope, setScope] = React.useState(null)
   const [period, setPeriod] = React.useState('现在')
@@ -439,9 +461,9 @@ function Board({ snapshot, onReference, openSession }) {
   const visible = servers.filter(item => !item.hidden)
   const tests = {
     全部: () => true,
-    有可用卡: item => available(item) > 0,
-    整机可用: item => item.cards.length && available(item) === item.cards.length && !item.claims.length,
-    我在用: item => item.claims.some(claim => claim.user === user),
+    有空闲卡: item => freeCount(item) > 0,
+    整机空闲: item => item.cards.length && freeCount(item) === item.cards.length,
+    我的登记: item => item.claims.some(claim => claim.user === user),
     未知占用: item => unknown(item).length > 0,
     已隐藏: item => item.hidden,
   }
@@ -458,10 +480,11 @@ function Board({ snapshot, onReference, openSession }) {
     window.addEventListener('resize', clear)
     return () => { window.removeEventListener('scroll', clear, true); window.removeEventListener('resize', clear) }
   }, [target])
-  const hovered = target && shown.find(item => item.name === target.machine)?.cards.find(card => card.label === target.label)
-  const ids = new Set(hovered?.claims.map(item => item.id))
-  const rows = ids.size ? claims.filter(item => ids.has(item.id)) : []
-  const focus = rows.length ? { ...target, ids, rows, hints: hovered.hints, machines: new Set(rows.flatMap(row => row.resources.map(r => r.machine))) } : null
+  const hoveredServer = target && shown.find(item => item.name === target.machine)
+  const hovered = hoveredServer?.cards.find(card => card.label === target.label)
+  const rows = hovered ? cardClaims(hoveredServer, hovered) : []
+  const ids = new Set(rows.map(item => item.id))
+  const focus = rows.length ? { ...target, ids, rows, status: liveLabel(hoveredServer, hovered), hints: hovered.hints, machines: new Set(rows.flatMap(row => row.resources.map(r => r.machine))) } : null
   const upcoming = !interval && perspective !== 'all' && perspective !== 'other' && filter !== '已隐藏' ? visible.flatMap(item => {
     if (inScope(item) || !filtered(item) || !tests[filter](item)) return []
     const slot = views.get(item.name)?.windows.find(window => assigned(window, teams))
@@ -509,7 +532,7 @@ function Board({ snapshot, onReference, openSession }) {
       </>}
       {range.loading ? <p className="nw-hint">正在读取分配窗口…</p> : range.error ? <p role="alert" className="nw-error-text">{range.error}</p> : <>
       <div className="nw-env-metrics">
-        {[[scoped.length, '视图内服务器'], [`${total.filter(card => card.available).length} / ${total.length}`, '当前空闲未登记 / 总卡'], [names(scoped.flatMap(item => item.claims)).length, '视图内登记人数'], [scoped.flatMap(unknown).length, '未知占用卡']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
+        {[[scoped.length, '视图内服务器'], [`${scoped.reduce((sum, server) => sum + freeCount(server), 0)} / ${total.length}`, '现场空闲 / 总卡'], [names(scoped.flatMap(item => item.claims)).length, '视图内登记人数'], [scoped.flatMap(unknown).length, '未知占用卡']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
       </div>
       <div className="nw-env-line">
         {Object.keys(tests).map(key => <button type="button" key={key} className="nw-env-filter" aria-pressed={filter === key} onClick={() => {
@@ -520,12 +543,13 @@ function Board({ snapshot, onReference, openSession }) {
         <input className="nw-input nw-push" type="search" placeholder="搜索机器、使用者、用途" aria-label="搜索服务器" value={query} onChange={event => setQuery(event.target.value)} />
       </div>
       <div className="nw-env-line nw-dim">
-        <span><i className="nw-env-dot is-available" /> 当前空闲未登记</span><span><i className="nw-env-dot is-claimed" /> 已登记或占用</span>
+        <span><i className="nw-env-dot is-free" /> 现场空闲</span><span><i className="nw-env-dot is-busy" /> 有负载</span>
         <span><i className="nw-env-dot is-stale" /> 现场未知</span>
+        <span><i className="nw-claim-key is-mine" /> 我的登记</span><span><i className="nw-claim-key" /> 他人登记</span>
         {data.topology && <div className="nw-env-line nw-push">{['列表', '拓扑'].map((label, index) => <button key={label} className="nw-env-tab" type="button" aria-pressed={map === Boolean(index)} onClick={() => showMap(Boolean(index))}>{label}</button>)}</div>}
-        <span>{topology ? '点击机器查看详情和登记' : '勾机器选整台，点卡可跨机登记；虚线表示已登记但无负载。'}</span>
+        <span>{topology ? '点击机器查看详情和登记' : '勾机器选整台，点卡可跨机登记。'}</span>
       </div>
-      <CardFocus.Provider value={{ focus, setTarget }}>
+      <Viewer.Provider value={user}><CardFocus.Provider value={{ focus, setTarget }}>
       {focus && <ServiceTip focus={focus} shown={shown} />}
       {topology && <Topology service={focus} machines={servers.map(item => item.name)} shown={shown} topology={topology}
         save={async body => { try { await post(connectionId, body) } finally { await load() } }}
@@ -555,7 +579,7 @@ function Board({ snapshot, onReference, openSession }) {
         })}
         {!shown.length && <Empty title={servers.length ? '没有匹配的服务器' : '暂无服务器数据'} />}
       </div>
-      </CardFocus.Provider>
+      </CardFocus.Provider></Viewer.Provider>
       {!!upcoming.length && <details className="nw-card"><summary>未来 24 小时内轮到所选团队 · {upcoming.length} 台</summary>
         {upcoming.map(item => <p key={item.name}>{item.name} · {when(item.start)} 起</p>)}
       </details>}

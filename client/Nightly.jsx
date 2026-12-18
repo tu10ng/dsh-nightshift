@@ -112,7 +112,7 @@ function nightStatus(night, now) {
     case 'ready':
       if (night.startedAt) return { label: '正在开始', tone: 'brand', step: 2, spin: true }
       if (night.missed) return { label: '错过了开跑时间', tone: 'warn', step: 2 }
-      return { label: night.startAt ? `已确认 · ${hhmm(night.startAt)} 开跑${night.startAt > now ? `（还有 ${until(night.startAt, now)}）` : ''}` : '已确认 · 等你点开始', tone: 'success', step: 2 }
+      return { label: night.startAt ? `已确认 · ${dated(night.startAt)} 开跑${night.startAt > now ? `（还有 ${until(night.startAt, now)}）` : ''}` : '已确认 · 等你点开始', tone: 'success', step: 2 }
     case 'running':
     case 'accepting': return { label: early ? `提前结束收尾中 ${counts.accepted + counts.skipped}/${counts.total}` : `执行中 ${counts.accepted + counts.skipped}/${counts.total}`, tone: 'brand', step: 2, spin: true }
     case 'stopped': return { label: '已停止', tone: 'muted', step: 3 }
@@ -322,7 +322,7 @@ function Timeline({ tasks, run, night, origin, now }) {
     <div className="nw-tl">
       <div className="nw-tl-axis">
         <span />
-        <div className="nw-tl-track">{ticks.map(at => <span key={at} className="nw-tl-tick" style={{ left: x(at) }}>{hhmm(at)}</span>)}</div>
+        <div className="nw-tl-track">{ticks.map(at => <span key={at} className="nw-tl-tick" style={{ left: x(at) }} title={dated(at)}>{hhmm(at)}</span>)}</div>
       </div>
       {lanes.map(lane => {
         const inside = lane.machine === null || night.machines.includes(lane.machine)
@@ -341,7 +341,7 @@ function Timeline({ tasks, run, night, origin, now }) {
                   key={bar.task.id}
                   className={`nw-tl-bar nw-tl-${barTone(bar.state)}`}
                   style={{ left: x(bar.start), width: `max(${((bar.end - bar.start) / span) * 100}%, 4px)`, top: 2 + index * ROW }}
-                  title={`${bar.task.job?.name ?? bar.task.title}\n${hhmm(bar.start)}–${hhmm(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}\n${Object.keys(bar.use).map(name => `${name}：${Array.isArray(bar.state?.cards?.[name]) ? `卡 ${bar.state.cards[name].join('、')}` : bar.use[name] === null ? '整台' : `${bar.use[name]} 张卡（下发时定哪几张）`}`).join('\n') || '不占机器'}`}
+                  title={`${bar.task.job?.name ?? bar.task.title}\n${dated(bar.start)}–${dated(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}\n${Object.keys(bar.use).map(name => `${name}：${Array.isArray(bar.state?.cards?.[name]) ? `卡 ${bar.state.cards[name].join('、')}` : bar.use[name] === null ? '整台' : `${bar.use[name]} 张卡（下发时定哪几张）`}`).join('\n') || '不占机器'}`}
                 >
                   {barName(bar.task, night)}
                 </span>
@@ -352,8 +352,8 @@ function Timeline({ tasks, run, night, origin, now }) {
       })}
       <p className="nw-hint">
         {run?.status === 'finished' || run?.status === 'stopped'
-          ? `${hhmm(run.startedAt)} 开始，${run.endedAt ? `${hhmm(run.endedAt)} 结束` : ''}`
-          : `${schedule.bars.length ? `预计 ${hhmm(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}${stuck.length ? `排不下（别人占着的去掉以后不够用，等 Router 重排）：${stuck.map(item => `${item.task.job?.name ?? item.task.title}（${item.why}）`).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
+          ? `${dated(run.startedAt)} 开始，${run.endedAt ? `${dated(run.endedAt)} 结束` : ''}`
+          : `${schedule.overrun.length ? `预计在截止前跑不完：${schedule.overrun.map(({ task }) => task.job?.name ?? task.title).join('、')}。` : schedule.bars.length ? `预计 ${dated(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}${stuck.length ? `排不下（别人占着的去掉以后不够用，等 Router 重排）：${stuck.map(item => `${item.task.job?.name ?? item.task.title}（${item.why}）`).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
       </p>
     </div>
   )
@@ -623,19 +623,25 @@ function PrList({ prs }) {
  * Router has made them, then confirmed. `current` for the night of now (going, or just done), which is
  * `editable` before it starts and `addable` (jobs only) while it runs too.
  */
+function dated(at) {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hhmm(at)}`
+}
+
 function NightCard({ night, data, act, busy, now, openSession, sessionLabel, servers, current }) {
   const status = nightStatus(night, now)
   const plan = night.plan
   const running = night.run?.status === 'running'
   const earlyRequested = Boolean(plan?.earlyFinishRequestedAt)
-  const editable = current && !night.dropped && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
-  const addable = editable || (current && !night.dropped && running)
-  const abandonable = current && !night.dropped && ['discuss', 'writing', 'review', 'ready'].includes(night.stage) && !night.startedAt
+  const expired = Boolean(night.deadlineAt && now >= night.deadlineAt)
+  const editable = current && !expired && !night.dropped && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
+  const addable = editable || (current && !night.dropped && running && !expired && !earlyRequested)
+  const abandonable = current && !night.dropped && ['discuss', 'writing', 'review', 'ready'].includes(night.stage) && (!night.startedAt || expired)
   const added = night.list.filter(item => item.mode === 'picked').length
-  const origin = night.run?.startedAt ?? night.startAt ?? now
+  const origin = night.run?.startedAt ?? Math.max(now, night.startAt ?? 0)
   const done = night.stage === 'done' || night.stage === 'stopped'
   const changes = adjustText(night, data?.jobs)
-  const blocked = night.pending ? '先把调整交给 Router，或者撤销调整' : night.updating ? 'Router 还在按你的调整改计划' : night.problems.length ? '先解决上面的问题' : ''
+  const blocked = expired ? '已过截止时间' : night.pending ? '先把调整交给 Router，或者撤销调整' : night.updating ? 'Router 还在按你的调整改计划' : night.problems.length ? '先解决上面的问题' : ''
   // A night without a time starts once confirmed; one past its time is offered the same.
   const startsNow = night.late || !night.startAt
   const adjust = {
@@ -651,7 +657,8 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
           <h3>夜航 · {dayLabel(night.date)} {hhmm(night.at)}</h3>
           <span className="nw-dim">
             {night.by === 'auto' ? `${hhmm(night.at)} 自动生成` : `${hhmm(night.at)} 手动生成`}
-            {night.startAt ? ` · ${hhmm(night.startAt)} 开跑` : ' · 确认后马上跑'}
+            {night.startAt ? ` · ${dated(night.startAt)} 开跑` : ' · 确认后马上跑'}
+            {night.deadlineAt ? ` · ${dated(night.deadlineAt)} 截止` : ''}
           </span>
         </div>
         <span className={`nw-night-status nw-tone-${status.tone}`}>{status.spin ? <span className="nw-spin" aria-hidden="true" /> : null}{status.label}</span>
@@ -669,6 +676,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         onChange={({ machines, machineCards }) => act('adjust:machines', { action: 'adjust', machines, machineCards })}
       />
       <Occupied night={night} />
+      {expired && abandonable ? <p className="nw-warn-text">已过截止时间，不能开跑。放弃后可重新设置时间。</p> : null}
       {night.problems.length && !night.updating ? (
         <div className="nw-alert nw-alert-warn" role="alert"><span>{running ? '计划还没照你的调整改好' : '还不能确认'}：{night.problems.join('；')}。</span></div>
       ) : null}
@@ -677,6 +685,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       ) : null}
       {plan ? (
         <>
+          {night.deadlineAt && !done && !expired ? <p className="nw-dim">排班起点 {dated(origin)} · {dated(night.deadlineAt)} 截止</p> : null}
           <Timeline tasks={plan.tasks} run={night.run} night={night} origin={origin} now={now} />
           <div className="nw-night-section">
             <span className="nw-night-section-title">要跑 <span className="nw-dim">{plan.tasks.length}</span></span>
@@ -762,9 +771,25 @@ function NextNight({ data, act, busy, now, servers }) {
   const jobs = pending.jobs.map(item => ({ ...item, job: data.jobs.find(job => job.id === item.id) })).filter(item => item.job)
   const setJobs = next => save({ jobs: next.map(({ id, inputs, scope }) => ({ id, inputs, scope })) })
   const setJob = (id, patch) => setJobs(jobs.map(item => (item.id === id ? { ...item, ...patch } : item)))
-  const [time, setTime] = React.useState(pending.startAt || data.shared.startAt || '22:00')
-  React.useEffect(() => { if (pending.startAt) setTime(pending.startAt) }, [pending.startAt])
-  const timed = Boolean(pending.startAt)
+  const start = pending.startAt ?? now
+  const invalidTime = pending.startAt && start <= now ? '开跑时间已过' : pending.deadlineAt && pending.deadlineAt <= start ? '截止时间必须晚于开跑时间和当前时间' : ''
+  const picker = (key, label, off, fallback) => {
+    const value = pending[key]
+    return (
+      <div className="nw-create-when">
+        <span className="nw-mpick-label">{label}</span>
+        <span className="nw-seg" role="radiogroup" aria-label={label}>
+          <button type="button" role="radio" aria-checked={!value} className={value ? '' : 'nw-on'} disabled={working} onClick={() => save({ [key]: '' })}>{off}</button>
+          <button type="button" role="radio" aria-checked={Boolean(value)} className={value ? 'nw-on' : ''} disabled={working} onClick={() => save({ [key]: value || fallback })}>定时</button>
+        </span>
+        {value ? <input key={value} type="datetime-local" className="nw-input" style={{ width: 'auto' }} defaultValue={dated(value).replace(' ', 'T')} aria-label={label} disabled={data.preparing} onBlur={event => {
+          const at = Date.parse(event.target.value)
+          if (!Number.isFinite(at)) event.target.value = dated(value).replace(' ', 'T')
+          else if (at !== value) save({ [key]: at })
+        }} /> : null}
+      </div>
+    )
+  }
   const feature = data.shared.machineFeature
   const working = Boolean(busy) || data.preparing
   const others = data.jobs.filter(job => !pending.jobs.some(item => item.id === job.id))
@@ -779,26 +804,16 @@ function NextNight({ data, act, busy, now, servers }) {
         <div className="nw-night-title">
           <h3>下一次夜航</h3>
           <span className="nw-dim">
-            {data.next.prepareAt ? `${hhmm(data.next.prepareAt)} 自动生成（还有 ${until(data.next.prepareAt, now)}）` : data.isRunner ? '今天不再自动生成' : '在这台电脑上跑，点「现在生成」'}
+            {data.next.prepareAt ? `${dated(data.next.prepareAt)} 自动生成（还有 ${until(data.next.prepareAt, now)}）` : data.isRunner ? '今天不再自动生成' : '在这台电脑上跑，点「现在生成」'}
           </span>
         </div>
         <span className="nw-night-status nw-tone-muted">{data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}{data.preparing ? '正在生成' : '还没生成'}</span>
       </div>
       <StepStrip step={0} done={false} />
       <MachinePicker value={pending.machines} machineCards={pending.machineCards} servers={servers} onChange={({ machines, machineCards }) => save({ machines, machineCards })} label="机器和卡" disabled={data.preparing} saving={Boolean(busy)} />
-      <div className="nw-create-when">
-        <span className="nw-mpick-label">什么时候跑</span>
-        <span className="nw-seg" role="radiogroup" aria-label="什么时候跑">
-          <button type="button" role="radio" aria-checked={!timed} className={timed ? '' : 'nw-on'} disabled={working} onClick={() => save({ startAt: '' })}>确认后马上跑</button>
-          <button type="button" role="radio" aria-checked={timed} className={timed ? 'nw-on' : ''} disabled={working} onClick={() => save({ startAt: time })}>定时</button>
-        </span>
-        {timed ? (
-          <>
-            <input type="time" className="nw-input nw-create-time" value={time} aria-label="开跑时间" onChange={event => setTime(event.target.value)} onBlur={() => { if (time && time !== pending.startAt) save({ startAt: time }) }} />
-            <span className="nw-dim">确认后到 {pending.startAt} 自动开始{pending.startAt <= hhmm(now) ? '（明天）' : ''}</span>
-          </>
-        ) : null}
-      </div>
+      {picker('startAt', '开跑时间', '确认后马上跑', data.next.startAt ?? (Math.floor(now / 60000) + 30) * 60000)}
+      {picker('deadlineAt', '截止时间', '不限', (Math.floor(start / 60000) + 480) * 60000)}
+      {invalidTime ? <p role="alert" className="nw-warn-text">{invalidTime}</p> : pending.deadlineAt ? <p className="nw-hint">可执行约 {until(pending.deadlineAt, start)} · 到点自动提前结束，停止下发并通知执行中的任务收尾。</p> : null}
       {listed ? <p className="nw-hint">名单上 {listed} 个作业（{always} 个每晚必跑）：生成时查它们上次测过以后合入的 PR，由 Router 判断跑哪些，排在作业单前面；下面加的作业都跑。</p> : null}
       <div className="nw-night-section">
         <span className="nw-night-section-title">作业单 <span className="nw-dim">{jobs.length}</span></span>
@@ -850,7 +865,7 @@ function NextNight({ data, act, busy, now, servers }) {
         </ul>
       )}
       <div className="nw-row nw-night-actions">
-        <button type="button" className="nw-btn nw-btn-primary" disabled={working || empty || pending.machines.length === 0} title={empty ? '先加作业' : pending.machines.length === 0 ? '先选机器' : 'Router 把这些作业排到今晚授权的机器和卡上，出好计划后在这里确认'} onClick={() => act('prepare', { action: 'prepare' })}>
+        <button type="button" className="nw-btn nw-btn-primary" disabled={working || Boolean(invalidTime) || empty || pending.machines.length === 0} title={empty ? '先加作业' : pending.machines.length === 0 ? '先选机器' : 'Router 把这些作业排到今晚授权的机器和卡上，出好计划后在这里确认'} onClick={() => act('prepare', { action: 'prepare' })}>
           {busy === 'prepare' || data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}
           现在生成
         </button>
@@ -947,6 +962,7 @@ function Settings({ data, act, busy, servers, onClose }) {
         <span className="nw-set-label">时间</span>
         <div className="nw-set-value">
           <label className="nw-set-inline">每天 <input className="nw-input" type="time" value={form.prepareAt} onChange={event => set({ prepareAt: event.target.value })} /> 生成今晚的计划</label>
+          <label className="nw-set-inline">截止 <input className="nw-input" type="time" value={form.deadlineAt ?? ''} onChange={event => set({ deadlineAt: event.target.value })} />（开跑后首次到点，留空不限）</label>
           <label className="nw-set-inline">确认后 <input className="nw-input" type="time" value={form.startAt} onChange={event => set({ startAt: event.target.value })} /> 开跑</label>
           <p className="nw-hint">执行机的本地时间；清空就不自动做，在这里手动点。开跑早于生成时间就是第二天。</p>
         </div>
@@ -1040,7 +1056,7 @@ function SettingsLine({ data, onEdit }) {
     <section className="nw-card nw-night-setline">
       <span className="nw-dim">夜航设置</span>
       <span>执行机 <strong>{shared.runner || '未指定'}</strong></span>
-      <span>{shared.prepareAt || '—'} 生成 · {shared.startAt || '—'} 开跑</span>
+      <span>{shared.prepareAt || '—'} 生成 · {shared.startAt || '—'} 开跑 · {shared.deadlineAt || '不限'} 截止</span>
       <span>名单 {shared.jobs.length} 个作业</span>
       <span>默认资源 {machinePoolText(shared.machines, shared.machineCards) || '无'}</span>
       <span>{shared.prCommand ? 'PR 查询已设' : <span className="nw-warn-text">没设 PR 查询</span>}</span>

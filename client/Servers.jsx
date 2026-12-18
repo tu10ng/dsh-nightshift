@@ -84,17 +84,10 @@ function Notice({ snapshot: { data, error } }) {
 
 // A node is identified by its machine name, a card by its local label. Neither
 // identifier depends on collection order, selection order or layout coordinates.
-function personColor(user) {
-  let code = 0
-  for (const char of user) code = (Math.imul(code, 31) + char.codePointAt(0)) >>> 0
-  // Reserve green for available cards and amber for unknown load.
-  return `hsl(${(code * 137.508) % 165 + 195} 68% 56%)`
-}
-
 function Person({ user, claims }) {
   const focus = React.useContext(CardFocus)?.focus
   const match = focus && claims?.some(item => item.user === user && focus.ids.has(item.id))
-  return <span className={`nw-env-person${focus && claims ? match ? ' service-user' : ' service-dim' : ''}`}><i style={{ background: personColor(user) }} />{user}</span>
+  return <span className={`nw-env-person${focus && claims ? match ? ' service-user' : ' service-dim' : ''}`}>{user}</span>
 }
 
 export function cardDescription(server, card) {
@@ -135,12 +128,11 @@ export function ServerCard({ server, card, compact, selected, onPick, disabled }
   const description = [`${server.name} 卡 ${card.label}：${cardDescription(server, card)}`, ...(card.hints ?? [])].join('\n')
   const title = card.note ? `${description}\n${card.note}` : description
   const tone = server.stale || server.error ? 'stale' : card.available ? 'available' : users.length ? 'claimed' : 'unknown'
-  const style = users.length ? { '--owner': personColor(users[0]) } : undefined
-  if (compact) return <i className={`nw-env-dot is-${tone}`} style={style} title={title} aria-label={description} />
-  return <button type="button" className={`nw-env-slot is-${tone}${!server.stale && card.free && users.length ? ' is-idle' : ''}${context?.focus ? highlighted ? ' service-card' : ' service-dim' : ''}`} style={style}
+  if (compact) return <i className={`nw-env-dot is-${tone}`} title={title} aria-label={description} />
+  return <button type="button" className={`nw-env-slot is-${tone}${!server.stale && card.free && users.length ? ' is-idle' : ''}${context?.focus ? highlighted ? ' service-card' : ' service-dim' : ''}`}
     onPointerEnter={inspect} onPointerLeave={clear} onFocus={inspect} onBlur={clear} onClickCapture={clear}
     title={context && users.length ? undefined : title} aria-label={description} aria-pressed={selected} onClick={onPick} disabled={disabled}>
-    {card.label}{card.hints && <span className="nw-env-warning">⚠</span>}{users.length > 1 && <sup>+{users.length - 1}</sup>}
+    {card.label}{card.hints && <span>⚠︎</span>}{users.length > 1 && <sup>+{users.length - 1}</sup>}
   </button>
 }
 
@@ -162,7 +154,7 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
       <div className="nw-env-slots">{slots.length ? slots : <span className="nw-dim">暂无卡信息</span>}</div>
       <span className="nw-env-count" title="当前现场空闲且无人登记的卡，不代表团队分配">空闲 <strong>{count}</strong></span>
       <div className="nw-env-users">{names(claims).map(user => <Person key={user} user={user} claims={claims} />)}
-        {unknown(server).length > 0 && <span className="nw-env-warning">未知占用 × {unknown(server).length}</span>}
+        {unknown(server).length > 0 && <span className="nw-dim">未知占用 × {unknown(server).length}</span>}
       </div>
       <button type="button" className="nw-link" aria-expanded={expanded} onClick={onOpen}>{expanded ? '收起 ▴' : '详情 ▾'}</button>
     </div>
@@ -186,7 +178,7 @@ function MapNode({ server, tags, editing, open, onOpen }) {
       <strong>{name}<HintBadge server={server} /></strong><span>{stale ? '现场未知' : `空闲 ${count}/${cards.length}`}</span>
     </button>
     <div className="nw-map-slots">{cards.map(card => <ServerCard key={card.label} server={server} card={card} disabled={editing} />)}</div>
-    <div className="nw-map-owners">{owners}{!!missing && <span className="nw-env-warning">未知占用 × {missing}</span>}
+    <div className="nw-map-owners">{owners}{!!missing && <span className="nw-dim">未知占用 × {missing}</span>}
       {!owners.length && !missing && <span>{stale ? server.error || '暂无现场数据' : '全部空闲'}</span>}
       {tags?.map(tag => <span className="nw-allocation-tag" key={tag}>{tag}</span>)}
     </div>
@@ -528,8 +520,8 @@ function Board({ snapshot, onReference, openSession }) {
         <input className="nw-input nw-push" type="search" placeholder="搜索机器、使用者、用途" aria-label="搜索服务器" value={query} onChange={event => setQuery(event.target.value)} />
       </div>
       <div className="nw-env-line nw-dim">
-        <span><i className="nw-env-dot is-available" /> 当前空闲未登记</span><span><i className="nw-env-dot is-claimed" /> 已登记</span>
-        <span><i className="nw-env-dot is-unknown" /> 未知占用</span><span><i className="nw-env-dot is-stale" /> 现场未知</span>
+        <span><i className="nw-env-dot is-available" /> 当前空闲未登记</span><span><i className="nw-env-dot is-claimed" /> 已登记或占用</span>
+        <span><i className="nw-env-dot is-stale" /> 现场未知</span>
         {data.topology && <div className="nw-env-line nw-push">{['列表', '拓扑'].map((label, index) => <button key={label} className="nw-env-tab" type="button" aria-pressed={map === Boolean(index)} onClick={() => showMap(Boolean(index))}>{label}</button>)}</div>}
         <span>{topology ? '点击机器查看详情和登记' : '勾机器选整台，点卡可跨机登记；虚线表示已登记但无负载。'}</span>
       </div>

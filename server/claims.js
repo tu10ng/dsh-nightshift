@@ -97,7 +97,20 @@ export async function createClaims({ dir }) {
     if (!Array.isArray(confirmed) || confirmed.some(id => typeof id !== 'string' || !id.trim())) {
       throw fail('invalid-request', 'confirmIds 须为登记 ID 数组')
     }
-    if (next.source === 'task') {
+    let replacing
+    if (args.replaceId !== undefined) {
+      if (next.source !== 'task' || !next.sessionId || args.previousCardsCleaned !== true || confirmed.length) {
+        throw fail('invalid-request', '换卡前须确认旧卡已清理，不支持共用登记')
+      }
+      const id = text(args.replaceId, '原登记 ID')
+      replacing = current.find(row => row.id === id && row.source === 'task' && row.user === next.user &&
+        row.sessionId === next.sessionId && row.planId === next.planId && row.taskId === next.taskId)
+      if (!replacing) throw fail('conflict', '原登记已变更，请核对当前使用登记')
+      if (next.resources.length !== replacing.resources.length || next.resources.some(resource => {
+        const prior = replacing.resources.find(item => item.machine === resource.machine)
+        return !prior || prior.cards?.length !== resource.cards?.length || prior.role !== resource.role
+      })) throw fail('invalid-request', '换卡不能改变机器、角色或卡数')
+    } else if (next.source === 'task') {
       const previous = current.find(row => row.source === 'task' && row.user === next.user &&
         row.planId === next.planId && row.taskId === next.taskId)
       if (previous) {
@@ -105,11 +118,14 @@ export async function createClaims({ dir }) {
         return { claim: previous, reused: true }
       }
     }
-    const conflicts = current.filter(row => overlaps(row.resources, next.resources))
+    const conflicts = current.filter(row => row !== replacing && overlaps(row.resources, next.resources))
     const ids = new Set(confirmed)
     if (conflicts.some(row => !ids.has(row.id))) return { conflicts }
     const row = { id: randomUUID(), ...next, startedAt: new Date().toISOString() }
-    await save([row, ...rows])
+    // Never free old cards before checking the entire new allocation.
+    await save(replacing
+      ? [row, { ...replacing, endedAt: row.startedAt }, ...rows.filter(item => item !== replacing)]
+      : [row, ...rows])
     return next.source === 'task' ? { claim: row, reused: false } : { claim: row }
   }
 

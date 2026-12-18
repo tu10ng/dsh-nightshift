@@ -8,7 +8,7 @@
 .nw-rules .nw-md-h:not(:first-child) { margin-top: 10px; }
 .nw-rules .nw-rule-editor.nw-input { width: 100%; min-height: 210px; height: 35vh; padding: 10px; resize: vertical; line-height: 1.7; font: inherit; }
 .nw-rule-fields { min-width: 0; padding: 0; margin: 0; border: none; }
-.nw-rule-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 3fr) auto; gap: 10px; align-items: start; border-bottom: 1px solid var(--nw-line); padding-bottom: 8px; }
+.nw-rule-row { display: grid; grid-template-columns: minmax(120px, 1fr) repeat(2, minmax(0, 2fr)) auto; gap: 10px; align-items: start; border-bottom: 1px solid var(--nw-line); padding-bottom: 8px; }
 .nw-rule-choices { min-width: 0; font-size: 12px; color: var(--nw-dim); }
 .nw-rule-options { display: flex; flex-wrap: wrap; gap: 4px 8px; max-height: 144px; overflow: auto; margin-top: 4px; }
 .nw-rule-row .nw-rule-options label { display: flex; align-items: center; gap: 5px; padding: 4px 7px; cursor: pointer; color: var(--nw-text); border-radius: 5px; background: var(--nw-bg); }

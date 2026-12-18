@@ -3,7 +3,7 @@ import { fail } from '../lib/model.js'
 const DAY = 86_400_000
 const SHANGHAI = 8 * 3_600_000
 const iso = time => new Date(time).toISOString()
-const fields = new Set(['id', 'source', 'machines', 'groups', 'kind', 'teams', 'tags', 'note', 'start', 'end', 'days', 'from', 'to'])
+const fields = new Set(['id', 'source', 'machines', 'kind', 'teams', 'tags', 'note', 'start', 'end', 'days', 'from', 'to'])
 const assignments = ['base', 'schedule', 'transfer', 'share']
 const kinds = [...assignments, 'pause', 'tag', 'note']
 const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/
@@ -21,10 +21,9 @@ function instant(value, label) {
 }
 
 // Validation covers the shared document, never whether a user can operate a machine.
-export function validateRules({ text, teams, groups, rules }) {
+export function validateRules({ text, teams, rules }) {
   check(typeof text === 'string' && Array.isArray(rules) && rules.length <= 1000, '规则须提供原文及最多 1000 项解析结果')
   const teamNames = new Set(teams.map(team => team.name))
-  const groupNames = new Set(groups.map(group => group.name))
   const ids = new Set()
   for (const [i, rule] of rules.entries()) {
     check(validName(rule?.id) && !ids.has(rule.id), `第 ${i + 1} 条规则 ID 无效或重复`)
@@ -34,11 +33,10 @@ export function validateRules({ text, teams, groups, rules }) {
     check(kinds.includes(rule.kind), `${label} 类型无效`)
     check(typeof rule.source === 'string' && rule.source.trim() && text.includes(rule.source), `${label} source 须逐字引用规则原文`)
     check(typeof rule.note === 'string', `${label} note 须为字符串`)
-    for (const key of ['machines', 'groups', 'teams', 'tags']) {
+    for (const key of ['machines', 'teams', 'tags']) {
       const list = rule[key]
       check(Array.isArray(list) && list.every(validName) && new Set(list).size === list.length, `${label} ${key} 须为不重复的名称数组`)
     }
-    for (const group of rule.groups) check(groupNames.has(group), `${label} 找不到环境组 ${group}`)
     for (const team of rule.teams) check(teamNames.has(team), `${label} 找不到团队 ${team}`)
     if (assignments.includes(rule.kind)) check(rule.teams.length, `${label} 缺少分配团队`)
     if (rule.kind === 'tag') check(rule.tags.length, `${label} 缺少推荐标签`)
@@ -91,16 +89,17 @@ function change(counts, key, delta) {
   else counts.delete(key)
 }
 
-function allocation({ pause, transfer, share, schedule, base }) {
+function allocation({ pause, transfer, share, schedule, base }, direct) {
   const layer = transfer.size ? transfer : schedule.size ? schedule : base
   if (pause.size) return { state: transfer.size || share.size ? 'conflict' : 'paused', teams: [] }
   if (layer.size > 1) return { state: 'conflict', teams: [] }
   const teams = new Set(share.keys())
-  if (layer.size) for (const team of JSON.parse(layer.keys().next().value)) teams.add(team)
+  const assigned = layer.size ? JSON.parse(layer.keys().next().value) : direct
+  for (const team of assigned) teams.add(team)
   return { state: teams.size ? 'assigned' : 'unassigned', teams: [...teams].sort() }
 }
 
-function project(entries, at, until) {
+function project(entries, at, until, direct) {
   const events = new Map([[at, []]])
   const rules = []
   const tags = new Set()
@@ -124,7 +123,7 @@ function project(entries, at, until) {
   const windows = []
   for (const time of [...events.keys()].sort((a, b) => a - b)) {
     for (const { layer, keys, delta } of events.get(time)) for (const key of keys) change(layer, key, delta)
-    const { state, teams } = allocation(layers)
+    const { state, teams } = allocation(layers, direct)
     const last = windows.at(-1)
     if (last?.state === state && last.teams.length === teams.length && teams.every((team, i) => last.teams[i] === team)) continue
     if (last) last.end = iso(time)
@@ -137,17 +136,19 @@ export function projectEnvironment(document, machineNames, at, until) {
   const start = at === undefined ? Date.now() : instant(at, 'at')
   const end = until === undefined ? start + DAY : instant(until, 'until')
   check(end > start && end - start <= 7 * DAY, '查询结束时间须晚于起点且范围不超过 7 天')
-  const groups = new Map(document.groups.map(group => [group.name, group.machines]))
+  const direct = new Map()
+  for (const team of document.teams) for (const machine of team.machines) {
+    if (!direct.has(machine)) direct.set(machine, [])
+    direct.get(machine).push(team.name)
+  }
   const machines = new Map(machineNames.map(machine => [machine, []]))
   for (const rule of document.rules) {
     const ranges = intervals(rule, start, end)
     if (!ranges.length) continue
     const entry = { rule, ranges, key: JSON.stringify([...rule.teams].sort()) }
-    const targets = rule.groups.length || rule.machines.length
-      ? new Set([...rule.machines, ...rule.groups.flatMap(group => groups.get(group))])
-      : machines.keys()
+    const targets = rule.machines.length ? rule.machines : machines.keys()
     for (const machine of targets) machines.get(machine)?.push(entry)
   }
-  const views = [...machines].map(([machine, entries]) => ({ machine, ...project(entries, start, end) }))
+  const views = [...machines].map(([machine, entries]) => ({ machine, ...project(entries, start, end, direct.get(machine) ?? []) }))
   return { ...document, at: iso(start), until: iso(end), views }
 }

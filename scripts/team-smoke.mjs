@@ -138,14 +138,15 @@ try {
   assert.match(a.memory(), /first rule/)
   assert.equal(a.visible().length, 6)
   assert.ok(a.visible().includes('nightshift_server_links'))
-  const directory = await post('directory', { version: 0, teams: [{ name: '开发', members: ['张三'] }], groups: [] })
+  const directory = await post('directory', { version: 0, teams: [{ name: '开发', members: ['张三'], machines: ['194'] }] })
+  assert.deepEqual(directory.views.find(v => v.machine === '194').teams, ['开发'])
   const version = directory.version
   const fromPage = (action, fields) => a.api('servers', { action, connectionId: alice.connectionId, version, ...fields })
   const text = '192 归开发。'
   const { requestId } = await fromPage('environmentPreview', { sessionId: 'alice', text })
   assert.equal((await fromPage('environmentProgress', { requestId })).pending, true)
   assert.equal(JSON.parse(await a.tool('server_rule_draft', { requestId })).draft, text)
-  const rule = { id: 'a', kind: 'base', source: text, machines: ['192'], groups: [], teams: ['开发'], tags: [], note: '' }
+  const rule = { id: 'a', kind: 'base', source: text, machines: ['192'], teams: ['开发'], tags: [], note: '' }
   await a.tool('server_rule_preview', { requestId, rules: [rule], summary: '首次分配' })
   const preview = await fromPage('environmentProgress', { requestId })
   assert.equal((await snapshot()).environment.text, '')

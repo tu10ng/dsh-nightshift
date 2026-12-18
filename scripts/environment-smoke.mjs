@@ -36,11 +36,13 @@ const monday = '2027-01-04T17:00:00+08:00', tuesday = '2027-01-05T10:00:00+08:00
 const startLoan = '2027-01-04T23:00:00+08:00', endLoan = '2027-01-05T01:00:00+08:00'
 const interval = { at: monday, until: tuesday }
 const iso = time => new Date(time).toISOString()
-const rule = (id, kind, source, fields) => ({ id, kind, source, machines: [], groups: [], teams: [], tags: [], note: '', ...fields })
+const rule = (id, kind, source, fields) => ({ id, kind, source, machines: [], teams: [], tags: [], note: '', ...fields })
 const rules = [
-  rule('base', 'base', '一组归开发。', { groups: ['一组'], teams: ['开发'] }),
-  rule('night', 'schedule', '192 周一晚六点至次日九点归推理。', { machines: ['192'], teams: ['推理'], days: [1], from: '18:00', to: '09:00' }),
+  rule('base', 'base', '194、196、198 分给开发。', { machines: ['194', '196', '198'], teams: ['开发'] }),
+  rule('day', 'schedule', '192 每天九点至十八点分给开发。', { machines: ['192'], teams: ['开发'], from: '09:00', to: '18:00' }),
+  rule('night', 'schedule', '192 每天晚六点至次日九点归推理。', { machines: ['192'], teams: ['推理'], from: '18:00', to: '09:00' }),
   rule('loan', 'transfer', '192 周一 23 点至次日 1 点借给测试。', { machines: ['192'], teams: ['测试'], start: startLoan, end: endLoan }),
+  rule('handoff', 'transfer', '204 周一 23 点至次日 1 点给测试。', { machines: ['204'], teams: ['测试'], start: startLoan, end: endLoan }),
   rule('edge', 'tag', '192 推荐作为边。', { machines: ['192'], tags: ['边'] }),
   rule('contact', 'note', '使用前请在群里说明。', { note: '使用前请在群里说明。' }),
   rule('shared', 'share', '194 与推理共用。', { machines: ['194'], teams: ['推理'] }),
@@ -52,6 +54,26 @@ const teams = [['开发', ['张三']], ['推理', ['李四', '张三']], ['测�
 const groups = [{ name: '一组', machines: ['192', '194', '196', '198'], description: '' }]
 try {
   await mkdir(dir)
+  // A legacy snapshot: overlapping explicit targets, a global note, and an empty scope.
+  const { createEnvironment } = await import('../server/environment.js')
+  const legacy = path.join(root, 'legacy')
+  await mkdir(path.join(legacy, 'environment'), { recursive: true })
+  const oldRules = [
+    { ...rules[0], groups: ['一组'] },
+    { ...rules.find(r => r.id === 'contact'), groups: [] },
+    { ...rules.find(r => r.id === 'maintenance'), groups: ['空'], machines: [] },
+  ]
+  await writeFile(path.join(legacy, 'environment', '1.json'), JSON.stringify({ version: 1, updatedAt: iso(monday), user: '张三', teams, groups: [...groups, { name: '空', machines: [] }], rules: oldRules, text, summary: '', warnings: [] }))
+  const store = await createEnvironment({ dir: legacy })
+  const old = store.read(['200'], interval)
+  assert.ok(!('groups' in old) && old.rules.every(r => !('groups' in r)))
+  assert.deepEqual(view(old, '200').rules, ['contact'])
+  assert.deepEqual(view(old, '192').teams, ['开发'])
+  assert.equal(old.rules[0].machines.length, 4)
+  await store.dispatch('directory', { version: 1, teams }, '张三', [])
+  const restored = await store.dispatch('environmentPreview', { version: 2, restoreVersion: 1 }, '张三', ['201'])
+  assert.deepEqual(restored.after.rules, old.rules)
+  assert.deepEqual(view(restored.after, '201').rules, ['contact'])
   const sample = [...groups[0].machines, '200'].map(name => ({ name, cards: [{ free: true }] }))
   const script = path.join(root, 'sample.cjs')
   await writeFile(script, `console.log(${JSON.stringify(JSON.stringify(sample))})`)
@@ -101,7 +123,14 @@ try {
   const topology = await bob('links', { linksVersion: 1, remove: [reverse] })
   assert.deepEqual(topology, { layoutVersion: 2, linksVersion: 2, positions: [a, moved], links: [cloud] })
   assert.deepEqual((await servers.read()).topology, topology)
-  const directory = await alice('directory', { version: initial.environment.version, teams, groups })
+  const shared = teams.map((team, i) => ({ ...team, machines: i < 2 ? ['202', '204'] : ['192'] }))
+  const firstSave = await alice('directory', { version: initial.environment.version, teams: shared })
+  assert.deepEqual(view(firstSave, '202').teams, ['开发', '推理'])
+  assert.deepEqual(view(firstSave, '192').teams, ['测试'])
+  assert.equal(firstSave.rules.length, 0)
+  const direct = shared.map((team, i) => i === 1 ? { ...team, machines: ['202'] } : team)
+  const directory = await alice('directory', { version: firstSave.version, teams: direct })
+  assert.deepEqual(view(directory, '204').teams, ['开发'])
   const { version } = directory
   const draft = { version, text, rules, summary: '发布机房约定', warnings: [] }
   await assert.rejects(alice('environmentPreview', { ...draft, text: '无对应原文' }), { code: 'invalid-request' })
@@ -116,13 +145,15 @@ try {
   assert.equal(published.user, '李四')
   assert.deepEqual(published.rules, preview.after.rules)
   assert.equal(published.text, text)
-  await assert.rejects(alice('directory', { version, teams, groups }), { code: 'conflict' })
-  await assert.rejects(alice('directory', { version: published.version, teams, groups: [] }), { code: 'invalid-request' })
+  await assert.rejects(alice('directory', { version, teams }), { code: 'conflict' })
+  await assert.rejects(alice('directory', { version: published.version, teams: teams.slice(1) }), { code: 'invalid-request' })
 
   const { environment } = await alice('read', interval)
   assert.equal(environment.text, text)
   assert.deepEqual(environment.teams, published.teams)
   assert.deepEqual(environment.views, (await bob('read', interval)).environment.views)
+  assert.deepEqual(view(environment, '202').teams, ['开发', '推理'])
+  assert.deepEqual(view(environment, '204').windows.map(slot => slot.teams), [['开发'], ['测试'], ['开发']])
   const edge = view(environment, '192')
   assert.deepEqual(edge.tags, ['边'])
   assert.ok(edge.rules.includes('contact'))
@@ -156,6 +187,8 @@ try {
   await stop()
   const [, restarted] = await start()
   const current = await restarted('read')
+  assert.deepEqual(view(current.environment, '192').teams, ['测试'])
+  assert.deepEqual(view(current.environment, '202').teams, ['开发', '推理'])
   assert.deepEqual(current.topology, topology)
   assert.equal(current.environment.version, reverted.version)
   assert.equal(current.environment.text, directory.text)

@@ -6,17 +6,17 @@ import CSS from './environment.css'
 
 const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 const stamp = value => value ? date.format(new Date(value)) : ''
-const label = { base: '长期分配', schedule: '分时分配', transfer: '临时转交', share: '临时共享', pause: '暂停使用', tag: '用途推荐', note: '使用说明' }
+const label = { base: '常规分配', schedule: '分时分配', transfer: '临时转交', share: '临时共享', pause: '暂停使用', tag: '用途推荐', note: '使用说明' }
 const post = (connectionId, action, args = {}) => request('/servers', { method: 'POST', body: { connectionId, action, ...args } })
 const join = values => values?.join('、') || ''
-const directory = env => ({ teams: env.teams, groups: env.groups })
+const directory = env => ({ teams: env.teams })
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 function read(key) { try { return window.localStorage.getItem(key) } catch { return null } }
 function remember(key, value) { try { window.localStorage.setItem(key, value) } catch { /* private mode */ } }
 
 function Rule({ rule }) {
-  const { machines, groups, teams, tags, note, source, kind, start, end, days, from, to } = rule
-  const scope = join([...machines, ...groups.map(name => `组：${name}`)]) || '全部环境'
+  const { machines, teams, tags, note, source, kind, start, end, days, from, to } = rule
+  const scope = join(machines) || '全部机器'
   return <div className="nw-rule-item">
     <div><strong>{label[kind]}</strong> · {scope}{teams.length > 0 && ` → ${join(teams)}`}{tags.length > 0 && ` · ${join(tags)}`}</div>
     {(start || end) && <div>{stamp(start) || '不限'} 至 {stamp(end) || '不限'}</div>}
@@ -34,9 +34,8 @@ function Configuration({ env }) {
 
 function DirectorySummary({ env }) {
   return <div className="nw-rule-scroll">
-    {env.teams.map(team => <div className="nw-rule-item" key={team.name}><strong>{team.name}</strong> · {join(team.members) || '暂无成员'}</div>)}
-    {env.groups.map(group => <div className="nw-rule-item" key={group.name}><strong>{group.name}</strong> · {join(group.machines) || '暂无机器'}</div>)}
-    {!env.teams.length && !env.groups.length && '暂无团队和环境组'}
+    {env.teams.map(team => <div className="nw-rule-item" key={team.name}><strong>{team.name}</strong> · 成员：{join(team.members) || '无'} · 直接分配：{join(team.machines) || '无'}</div>)}
+    {!env.teams.length && '暂无团队'}
   </div>
 }
 
@@ -67,6 +66,10 @@ function Preview({ result: { before, after }, claims }) {
     for (const machine of [...plus, ...minus]) affected.add(machine)
     impact.push(<div key={name}><strong>{name}</strong> · {a.length} → {b.length} 台 {plus.length > 0 && ` · 新增 ${join(plus)}`}{minus.length > 0 && ` · 移出 ${join(minus)}`}</div>)
   }
+  const prior = new Map(before.views.map(view => [view.machine, view.windows]))
+  const changes = after.views.filter(view => !same(prior.get(view.machine), view.windows))
+  for (const view of changes) affected.add(view.machine)
+  const status = { paused: '暂停', conflict: '分配冲突', unassigned: '未分配' }
   const conflicts = after.views.filter(view => view.windows.some(window => window.state === 'conflict')).map(view => view.machine)
   const users = new Set(claims.filter(item => item.resources.some(r => affected.has(r.machine))).map(item => item.user))
   return <>
@@ -76,6 +79,11 @@ function Preview({ result: { before, after }, claims }) {
     <div className="nw-rule-impact">
       <div className="nw-dim">{stamp(after.at)} 分配变化 · 北京时间，不代表现场空闲</div>
       {impact.length ? impact : '当前团队分配无变化'}
+      {!!changes.length && <div className="nw-rule-scroll">
+        <strong>应用后未来 24 小时 · {changes.length} 台有变化</strong>
+        {changes.map(view => <div key={view.machine} className="nw-rule-item"><strong>{view.machine}</strong> · {view.windows.map(slot =>
+          `${stamp(slot.start)} – ${stamp(slot.end)} ${status[slot.state] || join(slot.teams)}`).join('；')}</div>)}
+      </div>}
       {!!conflicts.length && <p className="nw-env-warning">未来 24 小时存在分配冲突：{join(conflicts)}。不影响登记和使用。</p>}
       {!!users.size && <p className="nw-env-warning">涉及 {join([...users])} 的使用登记，应用后不会自动释放。</p>}
     </div>
@@ -84,18 +92,18 @@ function Preview({ result: { before, after }, claims }) {
       {changed.map(rule => <div key={rule.id} className="nw-rule-change">修改前<Rule rule={old.get(rule.id)} /><strong>修改后</strong><Rule rule={rule} /></div>)}
       {removed.map(rule => <div key={rule.id} className="nw-rule-removed">− 移除<Rule rule={rule} /></div>)}
     </div>
-    {!same(directory(before), directory(after)) && <div className="nw-env-warning">同时恢复团队与环境组，请核对成员及机器变化。
-      <Disclosure summary="当前目录"><DirectorySummary env={before} /></Disclosure>
-      <Disclosure summary="恢复后目录"><DirectorySummary env={after} /></Disclosure>
+    {!same(directory(before), directory(after)) && <div className="nw-env-warning">同时恢复团队成员和直接分配的机器，请核对变更。
+      <Disclosure summary="当前团队"><DirectorySummary env={before} /></Disclosure>
+      <Disclosure summary="恢复后团队"><DirectorySummary env={after} /></Disclosure>
     </div>}
     <TextDiff before={before.text} after={after.text} />
     <Configuration env={after} />
   </>
 }
 
-function Choices({ team, options, selected, user, change }) {
+function Choices({ machines = false, options, selected, user, change }) {
   const [search, setSearch] = React.useState('')
-  const label = team ? '成员' : '机器'
+  const label = machines ? '机器' : '成员'
   const names = [...new Set([...options, ...selected])]
   const query = search.trim().toLowerCase()
   const visible = names.filter(name => name.toLowerCase().includes(query))
@@ -105,14 +113,14 @@ function Choices({ team, options, selected, user, change }) {
     </div>
     <div className="nw-rule-options">
       {visible.map(name => <label key={name}><input type="checkbox" checked={selected.includes(name)} onChange={event => change(event.target.checked ? [...selected, name] : selected.filter(item => item !== name))} />
-        {name}{team && name === user && '（我）'}{!options.includes(name) && (team ? '（未登记）' : '（未采集）')}
+        {name}{name === user && '（我）'}{!options.includes(name) && (machines ? '（未采集）' : '（未登记）')}
       </label>)}
-      {!visible.length && <span>{query ? '没有匹配项' : team ? '暂无已登记成员' : '暂无已采集机器'}</span>}
+      {!visible.length && <span>{query ? '没有匹配项' : machines ? '暂无已采集机器' : '暂无已登记成员'}</span>}
     </div>
   </div>
 }
 
-function DirectoryFields({ value, change, user, servers, connectionId, disabled }) {
+function DirectoryFields({ servers, value, change, user, connectionId, disabled }) {
   const [members, setMembers] = React.useState(null)
   const [attempt, retry] = React.useReducer(n => n + 1, 0)
   React.useEffect(() => {
@@ -122,34 +130,29 @@ function DirectoryFields({ value, change, user, servers, connectionId, disabled 
     }).catch(error => { if (active) setMembers({ error: error.message }) })
     return () => { active = false }
   }, [connectionId, attempt])
+  const rows = value.teams
+  const update = teams => change({ teams })
   return <fieldset className="nw-rule-fields" disabled={disabled}>
-    <div className="nw-env-line nw-dim">团队用于切换视角，不限制操作。
+    <div className="nw-env-line nw-dim">勾选机器直接分配，可分给多个团队。分时安排在「编辑规则」中填写，生效时按规则分配。
       {!members ? '正在获取成员…' : <><span role="status">{members.error || ''}</span><Button small onClick={retry}>刷新成员</Button></>}
     </div>
-    {['teams', 'groups'].map(key => {
-      const team = key === 'teams', title = team ? '团队' : '环境组', list = team ? 'members' : 'machines'
-      const options = team ? members?.users ?? [user] : servers.map(server => server.name)
-      const rows = value[key]
-      const update = next => change({ ...value, [key]: next })
-      return <React.Fragment key={key}>
-        <div className="nw-env-line"><strong>{title} · {rows.length}</strong>
-          <Button small onClick={() => update([...rows, { name: '', [list]: [] }])}>＋ 新增{title}</Button></div>
-        {rows.map((row, index) => {
-          const patch = fields => update(rows.map((entry, i) => index === i ? { ...entry, ...fields } : entry))
-          return <div className="nw-rule-row" key={index}>
-            <label>{title}名称<input className="nw-input" value={row.name} onChange={event => patch({ name: event.target.value })} /></label>
-            <Choices team={team} user={user} options={options} selected={row[list]} change={items => patch({ [list]: items })} />
-            <Button small tone="danger" onClick={() => update(rows.filter((_, i) => i !== index))}>移除{title}</Button>
-          </div>
-        })}
-      </React.Fragment>
+    <div className="nw-env-line"><strong>团队 · {rows.length}</strong>
+      <Button small onClick={() => update([...rows, { name: '', members: [], machines: [] }])}>＋ 新增团队</Button></div>
+    {rows.map((row, index) => {
+      const patch = fields => update(rows.map((entry, i) => index === i ? { ...entry, ...fields } : entry))
+      return <div className="nw-rule-row" key={index}>
+        <label>团队名称<input className="nw-input" value={row.name} onChange={event => patch({ name: event.target.value })} /></label>
+        <Choices user={user} options={members?.users ?? [user]} selected={row.members} change={members => patch({ members })} />
+        <Choices machines options={servers.map(server => server.name)} selected={row.machines ?? []} change={machines => patch({ machines })} />
+        <Button small tone="danger" onClick={() => update(rows.filter((_, i) => i !== index))}>移除团队</Button>
+      </div>
     })}
   </fieldset>
 }
 
 function directoryPayload(value) {
   const trimName = row => ({ ...row, name: row.name.trim() })
-  return { teams: value.teams.map(trimName), groups: value.groups.map(trimName) }
+  return { teams: value.teams.map(trimName) }
 }
 
 // Locate by exact text, not by rendered DOM text: formatting, tables and lists can hide Markdown punctuation.
@@ -162,7 +165,7 @@ function Document({ env, focus, clear }) {
     {index < 0 ? <p className="nw-env-warning" ref={mark}>当前版本未找到该段文字，请刷新后查看。</p> :
       <div className="nw-rule-scroll nw-pre">{env.text.slice(0, index)}<mark ref={mark}>{focus.source}</mark>{env.text.slice(index + focus.source.length)}</div>}
   </>
-  return env.text ? <div className="nw-rule-scroll"><Markdown text={env.text} /></div> : <p className="nw-dim">还没有共享规则。解锁编辑，用自然语言写下分配、分时、借用和使用建议。</p>
+  return env.text ? <div className="nw-rule-scroll"><Markdown text={env.text} /></div> : <p className="nw-dim">在「团队设置」中勾选机器即可直接分配。需要分时安排时点击「编辑规则」，例如：192 每天 09:00–18:00 分给开发团队，18:00–次日 09:00 分给测试团队。</p>
 }
 
 // Keep unpublished text and the pending request across navigation to the Router.
@@ -266,9 +269,9 @@ function RulesPanel({ data, reload, openSession, scope: key }) {
       {env.version > 0 && <span className="nw-dim">版本 {env.version} · {env.user} · {stamp(env.updatedAt)}</span>}
       {env.version > 0 && seen !== String(env.version) && <span className="nw-env-warning">有更新</span>}
       {!open && !normal && <span className="nw-env-warning">{waiting ? '正在解析' : preview ? '预览待应用' : edit ? '编辑中' : '查看历史中'}</span>}
-      {normal && <><Button small className="nw-push" disabled={working} onClick={() => start('directory')}>团队与环境组</Button>
+      {normal && <><Button small className="nw-push" disabled={working} onClick={() => start('directory')}>团队设置</Button>
         <Button small disabled={working} onClick={loadHistory}>历史版本</Button>
-        <Button small disabled={working} onClick={() => start('text')}>解锁编辑</Button></>}
+        <Button small disabled={working} onClick={() => start('text')}>编辑规则</Button></>}
     </div>
     {open && <>
       {(normal || focus) && <Document env={env} focus={focus} clear={() => setFocus(null)} />}
@@ -286,13 +289,13 @@ function RulesPanel({ data, reload, openSession, scope: key }) {
               setEdit({ kind: 'restore', base: env }); setPreview(result)
             })}>预览恢复</Button></div>
           <Document env={previous} /><Configuration env={previous} />
-          <Disclosure summary="团队与环境组"><DirectorySummary env={previous} /></Disclosure>
+          <Disclosure summary="团队设置"><DirectorySummary env={previous} /></Disclosure>
         </>}
       </>}
       {stale && <div className="nw-rule-impact">
         <p className="nw-env-warning">{env.user} 已发布版本 {env.version}。当前草稿基于版本 {edit.base.version}，请核对变更后再继续。</p>
         <TextDiff before={edit.base.text} after={env.text} />
-        {!same(directory(edit.base), directory(env)) && <Disclosure summary="最新团队与环境组"><DirectorySummary env={env} /></Disclosure>}
+        {!same(directory(edit.base), directory(env)) && <Disclosure summary="最新团队设置"><DirectorySummary env={env} /></Disclosure>}
         {edit.kind === 'text' && !preview && <>
           <Disclosure summary="最新原文（可复制）"><div className="nw-pre nw-rule-scroll">{env.text}</div></Disclosure>
           <Button small disabled={working} onClick={() => { setEdit({ ...edit, base: env }); setError('') }}>已手动合并，改用最新版本为基准</Button>
@@ -319,10 +322,10 @@ function RulesPanel({ data, reload, openSession, scope: key }) {
           </>}
         </div>
       </> : edit?.kind === 'directory' && <>
-        <DirectoryFields connectionId={connectionId} value={edit.directory} user={user} servers={data.servers} disabled={working} change={directory => setEdit({ ...edit, directory })} />
+        <DirectoryFields servers={data.servers} connectionId={connectionId} value={edit.directory} user={user} disabled={working} change={directory => setEdit({ ...edit, directory })} />
         <div className="nw-env-line"><span className="nw-dim">保存后立即同步给所有人。已被规则引用的名称请先在原文中调整。</span>
           <Button small className="nw-push" disabled={working} onClick={reset}>取消</Button>
-          <Button tone="primary" disabled={working || stale || same(edit.directory, directory(edit.base))} busy={busy === 'directory'} onClick={() => run('directory', { version: edit.base.version, ...directoryPayload(edit.directory) }, saved)}>保存团队与环境组</Button>
+          <Button tone="primary" disabled={working || stale || same(edit.directory, directory(edit.base))} busy={busy === 'directory'} onClick={() => run('directory', { version: edit.base.version, ...directoryPayload(edit.directory) }, saved)}>保存团队设置</Button>
         </div>
       </>}
     </>}

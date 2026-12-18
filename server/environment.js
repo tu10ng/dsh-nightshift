@@ -5,7 +5,7 @@ import { writeAtomic } from '../lib/atomic.js'
 import { fail } from '../lib/model.js'
 import { projectEnvironment, validateRules } from './allocation.js'
 
-const initial = { version: 0, user: '', updatedAt: null, text: '', teams: [], groups: [], rules: [], summary: '', warnings: [] }
+const initial = { version: 0, user: '', updatedAt: null, text: '', teams: [], rules: [], summary: '', warnings: [] }
 const invalid = message => { throw fail('invalid-request', message) }
 
 function string(value, field, max, required = false) {
@@ -23,7 +23,7 @@ function unique(rows, field, parse) {
   return result
 }
 
-function directory({ teams, groups }) {
+function directory({ teams }) {
   return {
     teams: unique(teams, '团队', team => ({
       name: string(team?.name, '团队名', 100, true),
@@ -32,13 +32,9 @@ function directory({ teams, groups }) {
         if (!/^[\p{L}\p{N}_.@-]+$/u.test(name)) invalid('成员名限字母、汉字、数字或 _.@-')
         return name
       }),
+      machines: unique(team.machines === undefined ? [] : team.machines, '机器', name => string(name, '机器名', 60, true)),
       contact: string(team.contact ?? '', '联系人', 256),
       description: string(team.description ?? '', '团队说明', 2000),
-    })),
-    groups: unique(groups, '环境组', group => ({
-      name: string(group?.name, '环境组名', 100, true),
-      machines: unique(group.machines, '组内机器', name => string(name, '机器名', 60, true)),
-      description: string(group.description ?? '', '环境组说明', 2000),
     })),
   }
 }
@@ -68,7 +64,8 @@ function checkDates(previous, rules) {
 function machines(names, ...documents) {
   const all = new Set(names)
   for (const doc of documents) {
-    for (const entry of [...doc.groups, ...doc.rules]) for (const machine of entry.machines) all.add(machine)
+    for (const team of doc.teams) for (const machine of team.machines) all.add(machine)
+    for (const rule of doc.rules) for (const machine of rule.machines) all.add(machine)
   }
   return [...all]
 }
@@ -83,9 +80,24 @@ export async function createEnvironment({ dir }) {
   const metadata = ({ version, user, updatedAt, summary }) => ({ version, user, updatedAt, summary })
   let current = initial
   async function load(version) {
-    const document = JSON.parse(await readFile(file(version), 'utf8'))
-    if (document?.version !== version || !document.user || !Number.isFinite(Date.parse(document.updatedAt))) {
+    const raw = JSON.parse(await readFile(file(version), 'utf8'))
+    if (raw?.version !== version || !raw.user || !Number.isFinite(Date.parse(raw.updatedAt))) {
       throw new Error('环境配置文件格式错误或版本不兼容')
+    }
+    const { groups, ...document } = raw
+    // Resolve references against this revision only. [] means global, so a
+    // rule targeting only empty groups must stay inactive, never become global.
+    if (groups) {
+      const targets = new Map(groups.map(group => [group.name, group.machines]))
+      document.rules = raw.rules.flatMap(({ groups: refs, ...rule }) => {
+        if (!refs.length) return [rule]
+        const machines = new Set(rule.machines)
+        for (const ref of refs) {
+          if (!targets.has(ref)) invalid('旧规则引用不存在的机器集合：' + ref)
+          for (const machine of targets.get(ref)) machines.add(machine)
+        }
+        return machines.size ? [{ ...rule, machines: [...machines] }] : []
+      })
     }
     const normalized = { ...document, ...directory(document) }
     validate(normalized)
@@ -126,7 +138,8 @@ export async function createEnvironment({ dir }) {
     }
     const revision = { version: current.version + 1, user, updatedAt: new Date().toISOString() }
     if (action === 'directory') {
-      const next = { ...current, ...directory(args), ...revision, summary: '更新团队和环境组' }
+      if ('groups' in args) invalid('请先更新夜班插件，再保存团队')
+      const next = { ...current, ...directory(args), ...revision, summary: '更新团队' }
       validate(next)
       return publish(next, names)
     }

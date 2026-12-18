@@ -200,7 +200,7 @@ export function ServerStrip({ onOpen }) {
   const snapshot = useServers(!open)
   const data = snapshot.error ? null : snapshot.data
   const teams = mine(data)
-  const scoped = teams.length > 0 && data.environment.rules.some(rule => !['note', 'tag'].includes(rule.kind))
+  const scoped = teams.length > 0 && hasAllocations(data.environment)
   const visible = (data?.servers ?? []).filter(item => !item.hidden && (!scoped || assigned(data.environment.views.find(row => row.machine === item.name), teams)))
     .map(item => ({ ...item, allocation: serverAllocation(data, item.name) }))
   const toggle = () => {
@@ -290,12 +290,14 @@ const mine = data => (data?.environment?.teams ?? []).filter(team => team.member
 const assigned = (view, teams) => view?.state === 'assigned' && view.teams.some(name => teams.includes(name))
 const assignment = view => ({ paused: '暂停使用', conflict: '分配冲突', unassigned: '未分配' })[view.state] ?? view.teams.join('、')
 const slotText = slot => `${when(slot.start)} – ${when(slot.end)} · ${assignment(slot)}`
+const hasDirect = env => env.teams.some(team => team.machines?.length)
+const hasAllocations = env => env && (hasDirect(env) || env.rules.some(rule => !['note', 'tag'].includes(rule.kind)))
 const ruleTypes = { base: '常规分配', schedule: '分时', transfer: '临时转交', share: '临时共享', pause: '暂停', tag: '推荐', note: '说明' }
 
 export function serverAllocation(data, name) {
   const env = data?.environment
   const view = env?.views.find(item => item.machine === name)
-  if (!view || !env.rules.length) return null
+  if (!view || (!env.rules.length && !hasDirect(env))) return null
   const windows = view.windows.map(slotText).join('\n')
   const text = [assignment(view), ...view.tags, view.windows.length > 1 ? `至 ${when(view.windows[0].end)}` : ''].filter(Boolean).join(' · ')
   const notes = env.rules.filter(rule => view.rules.includes(rule.id)).map(rule => rule.note || rule.source)
@@ -335,7 +337,7 @@ function useAllocationRange(data, range) {
 }
 
 function Allocation({ env, allocation, teams, expanded, interval }) {
-  if (!allocation || !env.rules.length) return null
+  if (!allocation || (!env.rules.length && !hasDirect(env))) return null
   const { windows, state, tags, rules } = allocation
   const active = env.rules.filter(rule => rules.includes(rule.id))
   const next = windows.find(slot => assigned(slot, teams))
@@ -392,7 +394,6 @@ function Board({ snapshot, onReference, openSession }) {
   const [from, setFrom] = React.useState(() => wallTime(Date.now()))
   const [to, setTo] = React.useState(() => wallTime(Date.now() + 24 * hour))
   const [tag, setTag] = React.useState('')
-  const [group, setGroup] = React.useState('')
   const today = wallTime(Date.parse(data.environment?.at) || Date.now()).slice(0, 10)
   const range = useAllocationRange(data, periodRange(period, today, from, to))
   const { env } = range
@@ -400,14 +401,11 @@ function Board({ snapshot, onReference, openSession }) {
   const interval = ['今晚', '明天', '指定时间段'].includes(period)
   const myTeams = mine(data)
   const directory = data.environment?.teams ?? []
-  const groups = data.environment?.groups ?? []
-  const hasAllocations = data.environment?.rules.some(rule => !['note', 'tag'].includes(rule.kind))
-  const defaultScope = myTeams.length && hasAllocations ? 'mine' : 'all'
+  const defaultScope = myTeams.length && hasAllocations(data.environment) ? 'mine' : 'all'
   const removed = (scope === 'mine' && !myTeams.length) || (scope?.startsWith('team:') && !directory.some(team => team.name === scope.slice(5)))
   const perspective = removed ? defaultScope : scope ?? defaultScope
   const teams = perspective.startsWith('team:') ? [perspective.slice(5)] : myTeams
   const tags = [...new Set(env?.views.flatMap(row => row.tags))]
-  const selectedGroup = groups.find(item => item.name === group)
   const inScope = item => {
     const row = views.get(item.name)
     if (perspective === 'all') return true
@@ -456,8 +454,7 @@ function Board({ snapshot, onReference, openSession }) {
     已隐藏: item => item.hidden,
   }
   const match = text => text.toLowerCase().includes(query.trim().toLowerCase())
-  const filtered = item => (!selectedGroup || selectedGroup.machines.includes(item.name)) &&
-    (!tags.includes(tag) || views.get(item.name)?.tags.includes(tag)) &&
+  const filtered = item => (!tags.includes(tag) || views.get(item.name)?.tags.includes(tag)) &&
     (match(item.name) || item.claims.some(claim => match(claim.user) || match(claim.purpose ?? '')))
   const scoped = visible.filter(inScope)
   const shown = (filter === '已隐藏' ? servers : scoped).filter(item => tests[filter](item) && filtered(item))
@@ -510,9 +507,6 @@ function Board({ snapshot, onReference, openSession }) {
             <option value="all">不按团队过滤</option><option value="other">未分配 / 暂停 / 冲突</option>
             {directory.map(team => <option key={team.name} value={`team:${team.name}`}>{team.name}</option>)}
           </select>
-          {!!groups.length && <select className="nw-input" aria-label="环境组" value={selectedGroup?.name ?? ''} onChange={event => setGroup(event.target.value)}>
-            <option value="">全部环境组</option>{groups.map(item => <option key={item.name}>{item.name}</option>)}
-          </select>}
           <select className="nw-input nw-push" aria-label="查看时间" value={period} onChange={event => setPeriod(event.target.value)}>
             {['现在', '今晚', '明天', '指定时间', '指定时间段'].map(item => <option key={item}>{item}</option>)}
           </select>

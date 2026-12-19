@@ -40,7 +40,7 @@ function MachineClaims({ server }) {
 }
 const unknown = server => server.cards.filter(card => card.unknown && !server.stale)
 const names = claims => [...new Set(claims.map(item => item.user))]
-const source = { manual: '手动', router: '夜班', task: '任务' }
+const source = { manual: '手动登记', service: '自动声明', router: '旧夜班登记', task: '旧任务登记' }
 
 function elapsed(start, end) {
   const seconds = Math.max(0, Math.floor(((end ? Date.parse(end) : Date.now()) - Date.parse(start)) / 1000))
@@ -107,7 +107,7 @@ function Person({ user, claims }) {
 const liveLabel = (server, card) => ({ stale: '现场未知', free: '现场空闲', busy: '有负载' })[liveState(server, card)]
 
 export function cardDescription(server, card, registrations = card.claims) {
-  return [liveLabel(server, card), ...registrations.map(item => `登记：${claimText(item)}`)].join('；')
+  return [liveLabel(server, card), ...registrations.map(item => `${source[item.source] ?? item.source}：${claimText(item)}`)].join('；')
 }
 
 const CardFocus = React.createContext(null)
@@ -126,9 +126,9 @@ function ServiceTip({ focus, shown }) {
     <strong>{focus.machine} · 卡 {focus.label} · {focus.status}</strong>
     {focus.hints?.map((line, i) => <div className="nw-env-warning" key={i}>{line}</div>)}
     {rows.map(item => <section key={item.id}>
-      <strong><Person user={item.user} /> · {item.purpose || '使用登记'}</strong>
+      <strong><Person user={item.user} /> · {source[item.source] ?? item.source}{item.purpose && ` · ${item.purpose}`}</strong>
       {item.resources.map(resource => <div key={resource.machine}>{resourcesText([resource])}{!shown.some(s => s.name === resource.machine) && '（视图外）'}</div>)}
-      <span className="nw-dim">{item.resources.length} 台 · {count(item) > 0 && `${count(item)} 张卡 · `}{stamp(item.startedAt)} 登记 · {elapsed(item.startedAt)}</span>
+      <span className="nw-dim">{item.resources.length} 台 · {count(item) > 0 && `${count(item)} 张卡 · `}{stamp(item.startedAt)} 起 · {elapsed(item.startedAt)}</span>
     </section>)}
   </aside>
 }
@@ -236,7 +236,8 @@ export function ServerStrip({ onOpen }) {
 
 function ClaimRow({ item, user, onRelease, onReference, openSession, busy }) {
   const mine = item.user === user
-  const idle = !item.endedAt && item.idleSince && Date.now() - Date.parse(item.idleSince) >= 30 * 60000
+  const manual = item.source === 'manual'
+  const idle = manual && !item.endedAt && item.idleSince && Date.now() - Date.parse(item.idleSince) >= 30 * 60000
   return <div className="nw-env-claim">
     <div className="nw-env-line">
       <Person user={item.user} /><span className="nw-chip">{source[item.source] ?? item.source}</span>
@@ -245,7 +246,7 @@ function ClaimRow({ item, user, onRelease, onReference, openSession, busy }) {
       {idle && <span className="nw-env-warning">已空闲 {elapsed(item.idleSince)}，可能已闲置</span>}
       {item.jobId && onReference && <button type="button" className="nw-link" onClick={() => onReference('job', item.jobId)}>作业 ↗</button>}
       {mine && item.sessionId && openSession && <button type="button" className="nw-link" onClick={() => openSession(item.sessionId)}>会话 ↗</button>}
-      {mine && !item.endedAt && onRelease && <ConfirmButton small tone="danger" disabled={busy} question="释放这条登记的全部资源？不会停止进程。" confirmLabel="确认释放" onConfirm={() => onRelease(item.id)}>释放</ConfirmButton>}
+      {mine && !item.endedAt && onRelease && <ConfirmButton small tone="danger" disabled={busy} question={manual ? '结束这条手动登记？不会停止进程。' : '撤回这条自动声明？不会停止进程。'} confirmLabel={manual ? '确认结束' : '确认撤回'} onConfirm={() => onRelease(item.id)}>{manual ? '结束登记' : '撤回声明'}</ConfirmButton>}
     </div>
     {(item.purpose || item.taskId) && <p>{item.taskId && <code>{item.taskId}</code>} {item.purpose}</p>}
   </div>
@@ -448,7 +449,7 @@ function Board({ snapshot, onReference, openSession }) {
       if (result.conflicts?.length) setConflicts(result.conflicts)
       else {
         if (body.action === 'claim') choose([])
-        setFeedback({ text: body.action === 'claim' ? '已登记使用' : body.action === 'release' ? '已释放登记，现场进程不受影响' : body.hidden ? '已在本机隐藏' : '已恢复显示' })
+        setFeedback({ text: body.action === 'claim' ? '已手动登记' : body.action === 'release' ? '已结束记录，现场进程不受影响' : body.hidden ? '已在本机隐藏' : '已恢复显示' })
       }
     } catch (cause) {
       setFeedback({ error: cause.message })
@@ -463,7 +464,7 @@ function Board({ snapshot, onReference, openSession }) {
     全部: () => true,
     有空闲卡: item => freeCount(item) > 0,
     整机空闲: item => item.cards.length && freeCount(item) === item.cards.length,
-    我的登记: item => item.claims.some(claim => claim.user === user),
+    我的标记: item => item.claims.some(claim => claim.user === user),
     未知占用: item => unknown(item).length > 0,
     已隐藏: item => item.hidden,
   }
@@ -504,13 +505,16 @@ function Board({ snapshot, onReference, openSession }) {
   return <div className="nw-env">
     {data.environment && <EnvironmentRules data={data} reload={load} openSession={openSession} />}
     <div className="nw-env-line">
-      {['nodes', 'claims', 'history'].map((key, index) => <button className="nw-env-tab" key={key} type="button" aria-pressed={view === key} onClick={() => switchView(key)}>{['资源看板', `当前登记 ${claims.length}`, '使用历史'][index]}</button>)}
+      {['nodes', 'claims', 'history'].map((key, index) => <button className="nw-env-tab" key={key} type="button" aria-pressed={view === key} onClick={() => switchView(key)}>{['资源看板', `登记与声明 ${claims.length}`, '使用历史'][index]}</button>)}
       <Status snapshot={snapshot} />
     </div>
     <Notice snapshot={snapshot} />
     {feedback && !(selection.length && view === 'nodes') && <p className={feedback.error ? 'nw-error-text' : 'nw-hint'} role="status">{feedback.error || feedback.text}</p>}
     {snapshot.error ? null : view === 'history' ? <History connectionId={connectionId} machine={historyMachine} onReference={onReference} openSession={openSession} user={user} /> : view === 'claims' ? (
-      <section className="nw-card">{claims.length ? claims.map(item => <ClaimRow key={item.id} item={item} {...actionProps} />) : <Empty title="暂无使用登记" />}</section>
+      <section className="nw-card">
+        <p className="nw-hint">手动登记由本人结束。自动声明只显示有负载的卡；现场未知时暂不显示，确认空闲后该卡的声明失效。</p>
+        {claims.length ? claims.map(item => <ClaimRow key={item.id} item={item} {...actionProps} />) : <Empty title="暂无手动登记或可显示的自动声明" />}
+      </section>
     ) : <>
       <ServerNotices notices={data.notices} />
       {data.environment && <>
@@ -532,7 +536,7 @@ function Board({ snapshot, onReference, openSession }) {
       </>}
       {range.loading ? <p className="nw-hint">正在读取分配窗口…</p> : range.error ? <p role="alert" className="nw-error-text">{range.error}</p> : <>
       <div className="nw-env-metrics">
-        {[[scoped.length, '视图内服务器'], [`${scoped.reduce((sum, server) => sum + freeCount(server), 0)} / ${total.length}`, '现场空闲 / 总卡'], [names(scoped.flatMap(item => item.claims)).length, '视图内登记人数'], [scoped.flatMap(unknown).length, '未知占用卡']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
+        {[[scoped.length, '视图内服务器'], [`${scoped.reduce((sum, server) => sum + freeCount(server), 0)} / ${total.length}`, '现场空闲 / 总卡'], [names(scoped.flatMap(item => item.claims)).length, '视图内标记人数'], [scoped.flatMap(unknown).length, '未知占用卡']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
       </div>
       <div className="nw-env-line">
         {Object.keys(tests).map(key => <button type="button" key={key} className="nw-env-filter" aria-pressed={filter === key} onClick={() => {
@@ -545,7 +549,7 @@ function Board({ snapshot, onReference, openSession }) {
       <div className="nw-env-line nw-dim">
         <span><i className="nw-env-dot is-free" /> 现场空闲</span><span><i className="nw-env-dot is-busy" /> 有负载</span>
         <span><i className="nw-env-dot is-stale" /> 现场未知</span>
-        <span><i className="nw-claim-key is-mine" /> 我的登记</span><span><i className="nw-claim-key" /> 他人登记</span>
+        <span><i className="nw-claim-key is-mine" /> 我的标记</span><span><i className="nw-claim-key" /> 他人标记</span>
         {data.topology && <div className="nw-env-line nw-push">{['列表', '拓扑'].map((label, index) => <button key={label} className="nw-env-tab" type="button" aria-pressed={map === Boolean(index)} onClick={() => showMap(Boolean(index))}>{label}</button>)}</div>}
         <span>{topology ? '点击机器查看详情和登记' : '勾机器选整台，点卡可跨机登记。'}</span>
       </div>
@@ -570,7 +574,7 @@ function Board({ snapshot, onReference, openSession }) {
                 {!!missing.length && <Button small disabled={busy} onClick={() => {
                   const old = selection.find(item => item.machine === name)
                   if (!old || old.cards) choose([...selection.filter(item => item !== old), { machine: name, cards: [...new Set([...(old?.cards ?? []), ...missing])] }])
-                }}>认领未知占用 · 卡 {missing.join(', ')}</Button>}
+                }}>选中未知占用卡以手动登记 · 卡 {missing.join(', ')}</Button>}
                 <Button small onClick={() => switchView('history', name)}>使用历史</Button>
                 <button type="button" className="nw-link nw-push" disabled={busy} onClick={() => act({ action: 'hide', name, hidden: !server.hidden })}>{server.hidden ? '恢复显示' : '在本机隐藏'}</button>
               </div>
@@ -589,13 +593,13 @@ function Board({ snapshot, onReference, openSession }) {
         <div className="nw-env-line"><strong>{user} · 已选 {selection.length} 台</strong><span>{resourcesText(selection)}</span></div>
         {feedback && <p className={feedback.error ? 'nw-error-text' : 'nw-hint'} role="status">{feedback.error || feedback.text}</p>}
         {changed && <p role="alert" className="nw-env-warning">已选资源发生变化，请清空后重选。</p>}
-        {!!conflicts.length && <div className="nw-env-warning" role="alert">以下登记存在重叠，请先协调；继续登记不会覆盖已有记录。
+        {!!conflicts.length && <div className="nw-env-warning" role="alert">以下手动登记存在重叠，请先协调；继续登记不会覆盖已有记录。
           {conflicts.map(item => <ClaimRow key={item.id} item={item} />)}
         </div>}
         <div className="nw-env-line">
           <input className="nw-input" value={purpose} disabled={busy} onChange={event => setPurpose(event.target.value)} maxLength={500} placeholder="用途（选填）" aria-label="登记用途" />
           <Button small disabled={busy} onClick={() => choose([])}>清空</Button>
-          <Button small tone="primary" disabled={busy || changed} onClick={() => act({ action: 'claim', resources: selection, purpose: purpose.trim(), ...(conflicts.length ? { confirmIds: conflicts.map(item => item.id) } : {}) })}>{conflicts.length ? '确认重叠登记' : '登记使用'}</Button>
+          <Button small tone="primary" disabled={busy || changed} onClick={() => act({ action: 'claim', resources: selection, purpose: purpose.trim(), ...(conflicts.length ? { confirmIds: conflicts.map(item => item.id) } : {}) })}>{conflicts.length ? '确认重叠登记' : '手动登记'}</Button>
         </div>
       </section>}
     </>}

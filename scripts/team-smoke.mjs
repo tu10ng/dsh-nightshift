@@ -63,6 +63,7 @@ async function plugin(id) {
     return result.text
   }
   return { api, tool, memory: () => context({ agent }), visible: (caller = agent) => registry.getAll(caller).map(tool => tool.name),
+    worker: () => ({ id: child }),
     failStart(value) { startFailure = value }, report: args => tool('report', args, { id: child }) }
 }
 let server
@@ -136,7 +137,7 @@ try {
   assert.deepEqual((await a.api('knowledge/links?id=常驻/test')).sources, [])
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
-  assert.equal(a.visible().length, 6)
+  assert.ok(a.visible().includes('nightshift_server_claim'))
   assert.ok(a.visible().includes('nightshift_server_links'))
   const directory = await post('directory', { version: 0, teams: [{ name: '开发', members: ['张三'], machines: ['194'] }] })
   assert.deepEqual(directory.views.find(v => v.machine === '194').teams, ['开发'])
@@ -156,10 +157,11 @@ try {
   assert.deepEqual(b.visible(), [])
   assert.match(await a.tool('server_status'), /bob/)
   const single = [{ machine: '194', cards: ['0'] }]
-  await a.tool('server_claim', { resources: single, purpose: '检查现场' })
-  const manual = (await snapshot()).claims.find(row => row.source === 'router')
-  assert.equal(manual.sessionId, 'alice')
-  await a.tool('server_release', { id: manual.id })
+  const activeIds = async () => (await snapshot()).claims.map(item => item.id).sort()
+  for (const resource of [{ machine: '192', cards: ['0'] }, { machine: '191', cards: ['0'] }, { machine: '194' }]) {
+    await assert.rejects(a.tool('server_claim', { resources: [resource], purpose: '无有效服务' }), /server_claim:/)
+  }
+  assert.deepEqual(await activeIds(), [claim.id])
   const conditions = [{ name: '服务', value: 'sample' }]
   await a.tool('job_save', { conditions, doc: 'test document', note })
   const job = (await b.api('overview')).jobs[0]
@@ -176,20 +178,37 @@ try {
   const planId = (await a.api('state?sessionId=alice')).plan.id
   await a.api('action', { action: 'confirm', sessionId: 'alice', planId })
   await a.tool('begin')
-  await assert.rejects(a.tool('dispatch', { task_id: 'test', resources }), /重叠/)
   const dispatch = { task_id: 'test', resources: single }
   a.failStart(true)
   await assert.rejects(a.tool('dispatch', dispatch), /mock start failed/)
-  assert.equal((await snapshot()).claims.length, 1)
+  assert.deepEqual(await activeIds(), [claim.id])
   a.failStart(false)
-  await a.tool('dispatch', dispatch)
-  const active = (await snapshot()).claims.find(row => row.source === 'task')
-  assert.equal(active.taskId, 'test')
-  assert.equal(active.planId, planId)
-  assert.equal(active.jobId, job.id)
-  await a.report({ kind: 'done', summary: 'cleaned', details: 'mock' })
-  await a.tool('accept', { task_id: 'test', environmentCleaned: true })
-  assert.equal((await snapshot()).claims.length, 1)
+  assert.match(await a.tool('dispatch', dispatch), /本次范围：.*194.*卡 0/)
+  assert.deepEqual(await activeIds(), [claim.id])
+  assert.deepEqual(a.visible(a.worker()), ['nightshift_server_claim'])
+  // The collector sees a running service on card 0. Only an explicit declaration identifies its user.
+  await a.tool('server_claim', { resources: single, purpose: 'Worker 服务已启动' }, a.worker())
+  const active = (await snapshot()).claims.find(row => row.source === 'service')
+  assert.equal(active.user, '张三')
+  assert.equal(active.purpose, 'Worker 服务已启动')
+  assert.deepEqual(active.resources, single)
+  // Neither direction of overlap between a manual entry and service declarations is a lock.
+  const { claim: manual } = await post('claim', { resources: single, purpose: '保留调试环境' })
+  assert.equal(manual.source, 'manual')
+  await b.tool('server_claim', { resources: single, purpose: 'Router 服务已启动' })
+  const direct = (await snapshot()).claims.find(row => row.source === 'service' && row.user === 'bob')
+  assert.equal(direct.purpose, 'Router 服务已启动')
+  const withServices = [claim.id, active.id, direct.id].sort()
+  assert.deepEqual(await activeIds(), [...withServices, manual.id].sort())
+  await assert.rejects(b.tool('server_release', { id: manual.id }), /只能撤回自动声明/)
+  await post('release', { id: manual.id })
+  await b.tool('server_claim', { resources: single, purpose: '误报' })
+  const mistaken = (await snapshot()).claims.find(row => row.purpose === '误报')
+  await b.tool('server_release', { id: mistaken.id })
+  assert.deepEqual(await activeIds(), withServices)
+  await a.report({ kind: 'done', summary: 'service still running', details: 'mock' })
+  await a.tool('accept', { task_id: 'test' })
+  assert.deepEqual(await activeIds(), withServices)
   const changed = await b.api('knowledge', { ...edit, body: 'new rule' })
   await a.api('knowledge', { ...edit, body: 'stale' }, 409)
   assert.match(await a.tool('knowledge_read', { entry: page.id }), /first rule/)
@@ -202,8 +221,7 @@ try {
   assert.deepEqual(await names(), ['bob', '张三'])
   // A teammate's whole-machine declaration must not block or be modified by a night.
   const existing = await a.api('servers', { ...fromAlice, resources: [{ machine: '190' }] })
-  const activeIds = async () => (await snapshot()).claims.map(item => item.id).sort()
-  const beforeNight = [claim.id, existing.claim.id].sort()
+  const beforeNight = [...withServices, existing.claim.id].sort()
   await b.tool('jobs')
   await b.tool('feature_save', { name: '机器', input: '机器编号', when: [{ name: '服务', values: ['night'] }], note, reason: note })
   await b.tool('job_save', { conditions: [{ name: '服务', value: 'night' }, { name: '机器', value: '单机' }], note })
@@ -246,8 +264,9 @@ try {
   await assert.rejects(router('dispatch', change), /previousCardsCleaned/)
   assert.match(await router('dispatch', { ...change, previousCardsCleaned: true }), /190.*卡 0/)
   assert.deepEqual(await activeIds(), beforeNight)
+  assert.deepEqual(b.visible(b.worker()), [])
   await b.report({ kind: 'done', summary: 'cleaned', details: 'mock' })
-  await router('accept', { task_id: 'night-test', environmentCleaned: true })
+  await router('accept', { task_id: 'night-test' })
   assert.deepEqual(await activeIds(), beforeNight)
   await a.api('servers', { connectionId: alice.connectionId, action: 'release', id: existing.claim.id })
   await b.api('action', { action: 'stop', sessionId: 'night' })
@@ -259,9 +278,28 @@ try {
   await listen(server, port)
   const stale = await snapshot()
   assert.ok(stale.stale && stale.error && stale.servers[0].cards.length)
-  assert.equal(stale.claims[0].id, claim.id)
+  assert.ok(stale.claims.some(item => item.id === claim.id && item.source === 'manual'))
+  assert.deepEqual(await activeIds(), [claim.id])
   await post('release', { id: claim.id })
   assert.equal((await snapshot()).servers[0].cards[1].available, false)
+  // A missed sample hides declarations. A confirmed idle card ends only that
+  // card, even when nobody opens the board between collector runs.
+  async function resample(firstFree, secondFree) {
+    await close(server)
+    sample[0].cards[0].free = firstFree
+    sample[0].cards[1].free = secondFree
+    await writeFile(script, `console.log(${JSON.stringify(JSON.stringify(sample))})`)
+    server = await createTeamServer(options)
+    await listen(server, port)
+    return snapshot()
+  }
+  assert.deepEqual((await resample(false, false)).claims.map(row => row.id).sort(), [active.id, direct.id].sort())
+  await b.tool('server_claim', { resources: [{ machine: '194', cards: ['0', 'NPU-1'] }], purpose: '两卡服务' })
+  const partial = await resample(true, false)
+  assert.deepEqual(partial.claims.map(row => row.resources[0].cards), [['NPU-1']])
+  assert.deepEqual((await resample(false, false)).claims, partial.claims)
+  assert.deepEqual((await resample(true, true)).claims, [])
+  assert.ok((await post('history', { machine: '194' })).items.some(row => row.id === active.id))
   assert.equal((await post('history', { user: 'bob', machine: '192' })).total, 1)
   await a.api('overview')
   const runs = (await b.api('overview')).jobs.find(item => item.id === job.id).runs
@@ -271,6 +309,12 @@ try {
   assert.equal((await b.api('knowledge?q=first')).entries.length, 1)
   assert.deepEqual(await names(), ['bob', '张三'])
   await close(server)
+  const claimsFile = path.join(options.dir, 'claims.json')
+  const saved = JSON.parse(await readFile(claimsFile, 'utf8'))
+  const old = { user: 'bob', startedAt: new Date().toISOString(), resources: [{ machine: '189' }] }
+  saved.items.push({ ...old, source: 'manual', id: 'keep' }, { ...old, source: 'router', id: 'legacy-router' },
+    { ...old, source: 'task', id: 'legacy-task', planId, taskId: 'test' })
+  await writeFile(claimsFile, JSON.stringify(saved))
   const membersFile = path.join(options.dir, 'members.json')
   const connectionFile = path.join(root, 'team-connection.json')
   const { id } = JSON.parse(await readFile(membersFile, 'utf8'))
@@ -280,11 +324,13 @@ try {
   await writeFile(connectionFile, JSON.stringify({ version: 1, ...connection, role: 'admin', token: 'legacy' }))
   server = await createTeamServer(options)
   await listen(server, port)
+  assert.deepEqual(await activeIds(), ['keep'])
+  assert.deepEqual((await post('history', { machine: '189' })).items.map(row => row.id).sort(), ['legacy-router', 'legacy-task'])
   const migrated = await createTeamClient({ dir: root, logger })
   assert.deepEqual(await migrated.check(), alice)
   assert.deepEqual(JSON.parse(await readFile(connectionFile, 'utf8')), { version: 2, ...connection })
   assert.deepEqual(JSON.parse(await readFile(membersFile, 'utf8')), { version: 2, id, members })
-  console.log('PASS: central collector, overlapping claims, history, Router-only tools, dispatch rollback, nightly card assignment, acceptance, name registration, revisions, run isolation, offline stop, restart, retry and migration')
+  console.log('PASS: central collector, independent manual claims, live Router/Worker service declarations, history, dispatch without claims, nightly isolation and card assignment, acceptance, name registration, revisions, run isolation, offline stop, restart, retry and migration')
 } finally {
   for (const dispose of disposers.reverse()) await dispose?.()
   if (server) await close(server)

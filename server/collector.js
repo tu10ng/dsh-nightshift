@@ -146,7 +146,7 @@ export async function createCollector({ dir, logger = console, onSnapshot }) {
       servers = next
       ready = true
     }
-    try { onSnapshot?.({ ...read(), pending: false }) } catch { logger.warn?.('Nightwatch: 服务器状态通知失败') }
+    try { await onSnapshot?.({ ...read(), pending: false }) } catch { logger.warn?.('Nightwatch: 服务器状态通知失败') }
     await checkpoint()
   }
 

@@ -15,12 +15,23 @@ export async function createResources(options) {
   const environment = await createEnvironment(options)
   const topology = await createTopology(options)
   const tracker = idleTracker()
-  const collector = await createCollector({ ...options, onSnapshot: sample => tracker.observe(sample, claims.active()) })
+  // Collector callbacks run outside the HTTP queue. Serialize them with
+  // human edits so neither atomic write can overwrite the other.
+  let writing = Promise.resolve()
+  function update(action) {
+    const result = writing.then(action)
+    writing = result.catch(() => {})
+    return result
+  }
+  const collector = await createCollector({ ...options, onSnapshot: sample => update(async () => {
+    await claims.observe(sample)
+    tracker.observe(sample, claims.visible(sample).filter(row => row.source === 'manual'))
+  }) })
   function dispatch(action, args, user) {
     switch (action) {
       case 'read': {
         const sample = collector.read(args.force === true)
-        const active = claims.active()
+        const active = claims.visible(sample)
         return {
           ...sample, claims: sample.stale ? active : active.map(tracker.annotate),
           environment: environment.read(names(sample, active), args),
@@ -33,10 +44,13 @@ export async function createResources(options) {
       case 'environmentRead':
       case 'directory':
       case 'environmentPreview':
-      case 'environmentApply':
-        return environment.dispatch(action, args, user, names(collector.read(), claims.active()))
-      case 'claim': return claims.claim(args, user)
-      case 'release': return claims.release(args, user)
+      case 'environmentApply': {
+        const sample = collector.read()
+        return environment.dispatch(action, args, user, names(sample, claims.visible(sample)))
+      }
+      case 'claim': return update(() => claims.claim(args, user, collector.read()))
+      case 'retract': return update(() => claims.release({ id: args.id, serviceOnly: true }, user))
+      case 'release': return update(() => claims.release(args, user))
       case 'history': return claims.history(args)
       default: throw fail('invalid-request', '未知服务器操作')
     }

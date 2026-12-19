@@ -32,12 +32,13 @@ function details(input, user) {
     return result
   })
   const { source } = input
-  if (!['manual', 'router', 'task'].includes(source)) throw fail('invalid-request', '登记来源无效')
+  if (!['manual', 'service', 'router', 'task'].includes(source)) throw fail('invalid-request', '登记来源无效')
   const purpose = input.purpose === undefined || input.purpose === '' ? '' : text(input.purpose, '用途', 500)
   const result = { user: text(user, '使用者'), resources, source, purpose }
   for (const key of ['sessionId', 'planId', 'taskId', 'jobId']) {
     if (input[key] !== undefined) result[key] = text(input[key], key)
   }
+  if (source === 'service' && (!purpose || resources.some(item => !item.cards))) throw fail('invalid-request', '请明确服务用途和实际使用的卡号')
   if (source === 'task' && (!result.planId || !result.taskId)) throw fail('invalid-request', '任务登记需要 planId 和 taskId')
   return result
 }
@@ -79,7 +80,7 @@ async function load(file) {
   })
 }
 
-// The HTTP domain serializes writes. A release moves a row to the front in the
+// A release moves a row to the front in the
 // same atomic write, keeping history in release order even for equal timestamps.
 export async function createClaims({ dir }) {
   const file = path.join(dir, 'claims.json')
@@ -91,42 +92,64 @@ export async function createClaims({ dir }) {
     current = rows.filter(row => !row.endedAt)
   }
 
-  async function claim(args, user) {
+  // Legacy dispatch records are not evidence of who started a service.
+  const legacy = current.filter(row => row.source === 'router' || row.source === 'task')
+  if (legacy.length) {
+    const endedAt = new Date().toISOString()
+    await save([...legacy.map(row => ({ ...row, endedAt })), ...rows.filter(row => !legacy.includes(row))])
+  }
+
+  function select(resources, sample, predicate) {
+    return resources.flatMap(resource => {
+      const server = sample.servers.find(item => item.name === resource.machine)
+      const known = !sample.stale && !sample.error && server && !server.stale && !server.error
+      const cards = resource.cards.filter(label => predicate(known ? server.cards.find(card => card.label === label)?.free : undefined))
+      return cards.length ? [{ ...resource, cards }] : []
+    })
+  }
+
+  function visible(sample) {
+    return current.flatMap(row => {
+      if (row.source === 'manual') return [row]
+      const resources = select(row.resources, sample, free => free === false)
+      return resources.length ? [{ ...row, resources }] : []
+    })
+  }
+
+  // Split off confirmed idle cards. Unknown cards stay hidden, not ended.
+  async function observe(sample) {
+    if (sample.stale) return
+    const ended = [], remaining = new Map()
+    for (const row of current) {
+      if (row.source !== 'service') continue
+      const idle = select(row.resources, sample, free => free === true)
+      if (!idle.length) continue
+      const resources = select(row.resources, sample, free => free !== true)
+      remaining.set(row, resources.length ? [{ ...row, resources }] : [])
+      ended.push({ ...row, id: resources.length ? randomUUID() : row.id, resources: idle, endedAt: sample.updatedAt })
+    }
+    if (ended.length) await save([...ended, ...rows.flatMap(row => remaining.get(row) ?? [row])])
+  }
+
+  async function claim(args, user, sample) {
     const next = details(args, user)
-    const confirmed = args.confirmIds ?? []
-    if (!Array.isArray(confirmed) || confirmed.some(id => typeof id !== 'string' || !id.trim())) {
-      throw fail('invalid-request', 'confirmIds 须为登记 ID 数组')
-    }
-    let replacing
-    if (args.replaceId !== undefined) {
-      if (next.source !== 'task' || !next.sessionId || args.previousCardsCleaned !== true || confirmed.length) {
-        throw fail('invalid-request', '换卡前须确认旧卡已清理，不支持共用登记')
+    if (next.source === 'service') {
+      const busy = select(next.resources, sample, free => free === false)
+      if (!sameResources(next.resources, busy)) throw fail('invalid-state', '采集尚未确认所列卡均有负载，未声明；不影响任务执行。')
+      const existing = current.find(row => row.source === 'service' && row.user === user && row.sessionId === next.sessionId &&
+        row.planId === next.planId && row.taskId === next.taskId && row.purpose === next.purpose && sameResources(row.resources, next.resources))
+      if (existing) return { claim: existing }
+    } else if (next.source === 'manual') {
+      const confirmed = args.confirmIds ?? []
+      if (!Array.isArray(confirmed) || confirmed.some(id => typeof id !== 'string' || !id.trim())) {
+        throw fail('invalid-request', 'confirmIds 须为登记 ID 数组')
       }
-      const id = text(args.replaceId, '原登记 ID')
-      replacing = current.find(row => row.id === id && row.source === 'task' && row.user === next.user &&
-        row.sessionId === next.sessionId && row.planId === next.planId && row.taskId === next.taskId)
-      if (!replacing) throw fail('conflict', '原登记已变更，请核对当前使用登记')
-      if (next.resources.length !== replacing.resources.length || next.resources.some(resource => {
-        const prior = replacing.resources.find(item => item.machine === resource.machine)
-        return !prior || prior.cards?.length !== resource.cards?.length || prior.role !== resource.role
-      })) throw fail('invalid-request', '换卡不能改变机器、角色或卡数')
-    } else if (next.source === 'task') {
-      const previous = current.find(row => row.source === 'task' && row.user === next.user &&
-        row.planId === next.planId && row.taskId === next.taskId)
-      if (previous) {
-        if (!sameResources(previous.resources, next.resources)) throw fail('conflict', '该任务已登记不同资源，请先释放原登记')
-        return { claim: previous, reused: true }
-      }
-    }
-    const conflicts = current.filter(row => row !== replacing && overlaps(row.resources, next.resources))
-    const ids = new Set(confirmed)
-    if (conflicts.some(row => !ids.has(row.id))) return { conflicts }
+      const conflicts = current.filter(row => row.source === 'manual' && overlaps(row.resources, next.resources))
+      if (conflicts.some(row => !confirmed.includes(row.id))) return { conflicts }
+    } else throw fail('invalid-request', '旧版自动登记已停用，请升级夜班插件')
     const row = { id: randomUUID(), ...next, startedAt: new Date().toISOString() }
-    // Never free old cards before checking the entire new allocation.
-    await save(replacing
-      ? [row, { ...replacing, endedAt: row.startedAt }, ...rows.filter(item => item !== replacing)]
-      : [row, ...rows])
-    return next.source === 'task' ? { claim: row, reused: false } : { claim: row }
+    await save([row, ...rows])
+    return { claim: row }
   }
 
   async function release(args, user) {
@@ -134,6 +157,7 @@ export async function createClaims({ dir }) {
     const previous = rows.find(row => row.id === id)
     if (!previous) throw fail('not-found', '未找到该使用登记')
     if (previous.user !== user) throw fail('forbidden', '只能释放自己的使用登记')
+    if (args.serviceOnly && previous.source !== 'service') throw fail('forbidden', '只能撤回自动声明')
     if (previous.endedAt) return { claim: previous }
     const row = { ...previous, endedAt: new Date().toISOString() }
     await save([row, ...rows.filter(item => item !== previous)])
@@ -149,5 +173,5 @@ export async function createClaims({ dir }) {
     return { items: matches.slice(offset, offset + 50), total: matches.length }
   }
 
-  return { active: () => current, claim, release, history }
+  return { visible, observe, claim, release, history }
 }

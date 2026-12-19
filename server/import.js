@@ -16,7 +16,7 @@ const definitions = ['features', 'goals', 'jobs', 'declined']
 const counts = () => ({ features: 0, goals: 0, jobs: 0, declined: 0, runs: 0, details: 0, settings: 0, knowledge: 0, scripts: 0, knowledgeVersions: 0, jobVersions: 0 })
 const logger = { warn() { throw new Error('读取数据失败，请检查源文件格式') } }
 const shared = row => row.tasks.some(task => task.jobId)
-const validId = id => typeof id === 'string' && !id.includes('/') && cleanId(id) === id
+const validId = id => typeof id === 'string' && !/[/.]/.test(id) && cleanId(id) === id
 const exists = file => lstat(file).catch(error => { if (error.code !== 'ENOENT') throw error })
 
 async function json(file) {

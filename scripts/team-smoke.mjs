@@ -95,6 +95,7 @@ async function plugin(id) {
   const register = map => item => { map.set(item.path ?? item.name, item); return () => {} }
   const empty = () => () => {}
   const hooks = new Map(), messages = [], interrupts = [], notices = new EventEmitter()
+  const sections = new Map()
   let context, registry, child, startFailure = false, sendFailure = false, created = 0
   function lifecycle(event, runId, stopReason, workerId = child) {
     const handler = hooks.get(`subagent/${event}`)
@@ -126,7 +127,7 @@ async function plugin(id) {
       interrupt(workerId) { interrupts.push(workerId) },
     },
     webServer: { register: register(routes) }, effect(fn) { disposers.push(fn()) }, inject() {},
-    systemPrompt: { section: empty, context(def) { context = def.text; return () => {} } } })
+    systemPrompt: { section: register(sections), context(def) { context = def.text; return () => {} } } })
   assert.equal(tools.has('nightshift_occupied'), false)
   const server = createServer((req, res) => routes.get(req.url.split('?')[0]).handler(req, res))
   const base = await listen(server)
@@ -145,7 +146,8 @@ async function plugin(id) {
     assert.ok(result.ok, `${name}: ${result.text}`)
     return result.text
   }
-  return { api, tool, memory: () => context({ agent }), visible: (caller = agent) => registry.getAll(caller).map(tool => tool.name),
+  const prompt = (caller = agent) => [...sections.values()].map(section => section.text({ agent: caller })).join('\n')
+  return { api, tool, prompt, memory: () => context({ agent }), visible: (caller = agent) => registry.getAll(caller).map(tool => tool.name),
     worker: () => ({ id: child }), lifecycle, messages, interrupts, notices,
     failSend(value) { sendFailure = value },
     failStart(value) { startFailure = value }, report: args => tool('report', args, { id: child }) }
@@ -227,7 +229,21 @@ try {
   assert.match(statusLine, /有负载（使用人未知）.*现场空闲/)
   assert.doesNotMatch(statusLine, /bob/)
   assert.ok(a.visible().includes('nightshift_server_claim'))
+  const core = a.visible()
+  assert.equal(core.length, 8)
+  assert.match(a.prompt(), /不建计划、不派 Worker/)
+  assert.doesNotMatch(a.prompt(), /nightshift_dispatch|nightshift_task_save|知识维护：/)
+  assert.ok(!core.includes('nightshift_server_links'))
+  assert.ok(!core.includes('nightshift_plan'))
+  await a.tool('capabilities', { load: ['knowledge', 'environment'] })
+  assert.match(a.prompt(), /知识维护：/)
+  assert.ok(a.visible().includes('nightshift_knowledge_save'))
   assert.ok(a.visible().includes('nightshift_server_links'))
+  await assert.rejects(a.tool('capabilities', { load: ['unknown'] }), /可选能力/)
+  assert.ok(a.visible().includes('nightshift_server_links'))
+  await a.tool('capabilities', { load: [] })
+  assert.deepEqual(a.visible(), core)
+  assert.doesNotMatch(a.prompt(), /知识维护：/)
   const directory = await post('directory', { version: 0, teams: [{ name: '开发', members: ['张三'], machines: ['194'] }] })
   assert.deepEqual(directory.views.find(v => v.machine === '194').teams, ['开发'])
   const version = directory.version
@@ -238,6 +254,7 @@ try {
   assert.equal(JSON.parse(await a.tool('server_rule_draft', { requestId })).draft, text)
   const rule = { id: 'a', kind: 'base', source: text, machines: ['192'], teams: ['开发'], tags: [], note: '' }
   await a.tool('server_rule_preview', { requestId, rules: [rule], summary: '首次分配' })
+  assert.deepEqual(a.visible(), core)
   const preview = await fromPage('environmentProgress', { requestId })
   assert.equal((await snapshot()).environment.text, '')
   await fromPage('environmentApply', { token: preview.token })
@@ -252,16 +269,24 @@ try {
   }
   assert.deepEqual(await activeIds(), [claim.id])
   const conditions = [{ name: '服务', value: 'sample' }]
+  await a.tool('capabilities', { load: ['definitions'] })
   await a.tool('job_save', { conditions, doc: 'test document', note })
   const job = (await b.api('overview')).jobs[0]
   assert.equal(job.doc, 'test document')
   await b.api('action', { action: 'enter', sessionId: 'bob' })
+  assert.deepEqual(b.visible(), core)
+  await b.tool('capabilities', { load: ['definitions'] })
   await b.tool('job_read', { job: job.id })
   await a.tool('job_save', { job: job.id, doc: 'second version', note })
   await b.api('overview') // A page refresh cannot silently advance the Router's edit base.
   await assert.rejects(b.tool('job_save', { job: job.id, doc: 'stale', note }), /已.*变化/)
   assert.equal((await b.api('overview')).jobs[0].doc, 'second version')
+  await a.tool('capabilities', { load: ['planning'] })
+  assert.ok(!a.visible().includes('nightshift_job_save'))
   await a.tool('plan', { requirement: 'isolation', summary: 'snapshot' })
+  await a.tool('capabilities', { load: [] })
+  assert.match(a.prompt(), /正式计划（/)
+  assert.ok(a.visible().includes('nightshift_task_save'))
   const steps = (...ids) => ids.map(id => ({ id, title: id, limitMinutes: 1 }))
   const task = async () => (await a.api('state?sessionId=alice')).plan.tasks[0]
   await a.tool('task_save', { id: 'test', title: 'test', goal: 'check', deliverables: ['test'], job: job.id, limitMinutes: 5,
@@ -270,6 +295,9 @@ try {
   const planId = (await a.api('state?sessionId=alice')).plan.id
   await a.api('action', { action: 'confirm', sessionId: 'alice', planId })
   await a.tool('begin')
+  await a.tool('capabilities', { load: ['knowledge'] })
+  assert.ok(a.visible().includes('nightshift_dispatch'))
+  assert.ok(!a.visible().includes('nightshift_plan'))
   const dispatch = { task_id: 'test', resources: single }
   a.failStart(true)
   await assert.rejects(a.tool('dispatch', dispatch), /mock start failed/)
@@ -403,11 +431,15 @@ try {
   const nightPlan = (await b.api('state?sessionId=night')).plan.id
   await b.api('nightly', { action: 'confirm', planId: nightPlan })
   const nightTools = b.visible({ id: 'night' })
-  assert.equal(nightTools.length, 30)
+  assert.ok(nightTools.includes('nightshift_begin'))
+  await assert.rejects(router('capabilities', { load: ['environment'] }), /可选能力/)
   assert.ok(nightTools.includes('nightshift_schedule'))
   assert.ok(!nightTools.some(name => name.startsWith('nightshift_server_') || name === 'nightshift_pause' || name === 'nightshift_report'))
   assert.doesNotMatch(await router('begin'), /nightshift_server_|登记/)
   assert.deepEqual(await activeIds(), beforeNight)
+  const activeNight = b.prompt({ id: 'night' })
+  assert.match(activeNight, /授权内空闲卡号/)
+  assert.doesNotMatch(activeNight, /nightshift_server_|不建计划、不派 Worker/)
   const nightDispatch = { task_id: 'night-test', cards: { 190: ['3'] } }
   await assert.rejects(router('dispatch', { ...nightDispatch, cards: { 190: ['2'] } }), /授权/)
   assert.match(await router('dispatch', nightDispatch), /190.*卡 3/)

@@ -62,7 +62,7 @@ async function plugin(id) {
     assert.ok(result.ok, `${name}: ${result.text}`)
     return result.text
   }
-  return { api, tool, memory: () => context({ agent }), visible: () => registry.getAll(agent).map(tool => tool.name),
+  return { api, tool, memory: () => context({ agent }), visible: (caller = agent) => registry.getAll(caller).map(tool => tool.name),
     failStart(value) { startFailure = value }, report: args => tool('report', args, { id: child }) }
 }
 let server
@@ -200,8 +200,10 @@ try {
   await a.api('team', { action: 'configure', url: '', user: '' }, 409)
   await connect(a, '新名字', 409)
   assert.deepEqual(await names(), ['bob', '张三'])
-  // A 夜航 authorizes a pool but does not reserve it. Only the cards named
-  // when dispatching are registered; unrelated cards remain untouched.
+  // A teammate's whole-machine declaration must not block or be modified by a night.
+  const existing = await a.api('servers', { ...fromAlice, resources: [{ machine: '190' }] })
+  const activeIds = async () => (await snapshot()).claims.map(item => item.id).sort()
+  const beforeNight = [claim.id, existing.claim.id].sort()
   await b.tool('jobs')
   await b.tool('feature_save', { name: '机器', input: '机器编号', when: [{ name: '服务', values: ['night'] }], note, reason: note })
   await b.tool('job_save', { conditions: [{ name: '服务', value: 'night' }, { name: '机器', value: '单机' }], note })
@@ -233,17 +235,21 @@ try {
   await router('plan_done')
   const nightPlan = (await b.api('state?sessionId=night')).plan.id
   await b.api('nightly', { action: 'confirm', planId: nightPlan })
-  await router('begin')
-  assert.equal((await snapshot()).claims.length, 1)
-  await assert.rejects(router('dispatch', { task_id: 'night-test', cards: { 190: ['2'] } }), /授权/)
-  await assert.rejects(router('dispatch', { task_id: 'night-test', cards: { 190: ['3'] }, roles: { 191: '边' } }), /未分配/)
-  await router('dispatch', { task_id: 'night-test', cards: { 190: ['3'] }, roles: { 190: '云' } })
-  const assigned = (await snapshot()).claims.find(item => item.planId === nightPlan)
-  assert.deepEqual(assigned.resources, [{ machine: '190', cards: ['3'], role: '云' }])
-  await b.report({ kind: 'done', summary: 'keep service', details: 'mock' })
-  await router('accept', { task_id: 'night-test' })
-  assert.ok((await snapshot()).claims.some(item => item.id === assigned.id))
-  await router('server_release', { id: assigned.id })
+  assert.deepEqual(b.visible({ id: 'night' }), [])
+  assert.doesNotMatch(await router('begin'), /nightshift_server_|登记/)
+  assert.deepEqual(await activeIds(), beforeNight)
+  const nightDispatch = { task_id: 'night-test', cards: { 190: ['3'] } }
+  await assert.rejects(router('dispatch', { ...nightDispatch, cards: { 190: ['2'] } }), /授权/)
+  assert.match(await router('dispatch', nightDispatch), /190.*卡 3/)
+  assert.deepEqual(await activeIds(), beforeNight)
+  const change = { ...nightDispatch, restart: true, cards: { 190: ['0'] } }
+  await assert.rejects(router('dispatch', change), /previousCardsCleaned/)
+  assert.match(await router('dispatch', { ...change, previousCardsCleaned: true }), /190.*卡 0/)
+  assert.deepEqual(await activeIds(), beforeNight)
+  await b.report({ kind: 'done', summary: 'cleaned', details: 'mock' })
+  await router('accept', { task_id: 'night-test', environmentCleaned: true })
+  assert.deepEqual(await activeIds(), beforeNight)
+  await a.api('servers', { connectionId: alice.connectionId, action: 'release', id: existing.claim.id })
   await b.api('action', { action: 'stop', sessionId: 'night' })
   const port = server.address().port
   await close(server)

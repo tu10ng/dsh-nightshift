@@ -104,7 +104,7 @@ function Person({ user, claims }) {
   return <span className={`nw-env-person${focus && claims ? match ? ' service-user' : ' service-dim' : ''}`}>{user}</span>
 }
 
-const liveLabel = (server, card) => ({ stale: '现场未知', free: '现场空闲', busy: '有负载' })[liveState(server, card)]
+const liveLabel = (server, card) => ({ stale: '现场未知', free: '现场空闲', busy: card.unknown ? '有负载（使用人未知）' : '有负载' })[liveState(server, card)]
 
 export function cardDescription(server, card, registrations = card.claims) {
   return [liveLabel(server, card), ...registrations.map(item => `${source[item.source] ?? item.source}：${claimText(item)}`)].join('；')
@@ -160,7 +160,7 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
   const count = server.stale || server.error || !cards.length ? '—' : `${freeCount(server)}/${cards.length}`
   const slots = cards.map(card => <ServerCard key={card.label} server={server} card={card} compact={compact} disabled={disabled}
     selected={Boolean(selection && (!selection.cards || selection.cards.includes(card.label)))} onPick={() => onPick(card.label)} />)
-  if (compact) return <button type="button" className="nw-env-mini" onClick={onOpen} title={`${name} · 现场空闲 ${count} · ${names(claims).join('、') || server.error || '无登记'}${server.allocation ? `\n${server.allocation.title}` : ''}`}>
+  if (compact) return <button type="button" className="nw-env-mini" onClick={onOpen} title={`${name} · 现场空闲 ${count} · ${claims.map(item => `${source[item.source]}：${item.user}`).join('；') || server.error || '无标记'}${server.allocation ? `\n${server.allocation.title}` : ''}`}>
     <strong>{name}<HintBadge server={server} /></strong><MachineClaims server={server} /><span className="nw-srv-pill">{slots.length ? slots : '未知'}</span><span>{count}</span>
   </button>
   return <section className={`nw-env-node${selection ? ' is-picked' : ''}`}>
@@ -172,8 +172,11 @@ export function ServerNode({ server, compact, selection, expanded, onPick, onOpe
       </label>
       <div className="nw-env-slots">{slots.length ? slots : <span className="nw-dim">暂无卡信息</span>}</div>
       <span className="nw-env-count" title="按现场负载统计，登记不扣减空闲卡">空闲 <strong>{count}</strong></span>
-      <div className="nw-env-users">{names(claims.filter(item => resourceOn(item, server)?.cards)).map(user => <Person key={user} user={user} claims={claims} />)}
-        {unknown(server).length > 0 && <span className="nw-dim">未知占用 × {unknown(server).length}</span>}
+      <div className="nw-env-users">{['service', 'manual'].map(kind => {
+          const group = claims.filter(item => item.source === kind && resourceOn(item, server)?.cards)
+          return group.length ? <span key={kind}>{kind === 'manual' ? '登记' : '声明'}：{names(group).map((user, index) => <React.Fragment key={user}>{index > 0 && '、'}<Person user={user} claims={group} /></React.Fragment>)}</span> : null
+        })}
+        {unknown(server).length > 0 && <span className="nw-dim">使用人未知 × {unknown(server).length}</span>}
       </div>
       <button type="button" className="nw-link" aria-expanded={expanded} onClick={onOpen}>{expanded ? '收起 ▴' : '详情 ▾'}</button>
     </div>
@@ -189,7 +192,7 @@ function MapNode({ server, tags, editing, open, onOpen }) {
   const count = freeCount(server)
   const owners = claims.filter(item => resourceOn(item, server)?.cards).map(item => {
     const resource = resourceOn(item, server)
-    return <span key={item.id}><Person user={item.user} claims={[item]} /> · {resource.role && `${resource.role} · `}{resource.cards.join(', ')}</span>
+    return <span key={item.id}>{item.source === 'manual' ? '登记' : '声明'}：<Person user={item.user} claims={[item]} /> · {resource.role && `${resource.role} · `}{resource.cards.join(', ')}</span>
   })
   const missing = unknown(server).length
   return <div className={`nw-map-body${stale || !count ? ' muted' : ''}`} onClick={editing ? undefined : onOpen}>
@@ -197,7 +200,7 @@ function MapNode({ server, tags, editing, open, onOpen }) {
       <strong>{name}<HintBadge server={server} /></strong><MachineClaims server={server} /><span>{stale ? '现场未知' : `空闲 ${count}/${cards.length}`}</span>
     </button>
     <div className="nw-map-slots">{cards.map(card => <ServerCard key={card.label} server={server} card={card} disabled={editing} />)}</div>
-    <div className="nw-map-owners">{owners}{!!missing && <span className="nw-dim">未知占用 × {missing}</span>}
+    <div className="nw-map-owners">{owners}{!!missing && <span className="nw-dim">使用人未知 × {missing}</span>}
       {!owners.length && !missing && <span>{stale ? server.error || '暂无现场数据' : '全部空闲'}</span>}
       {tags?.map(tag => <span className="nw-allocation-tag" key={tag}>{tag}</span>)}
     </div>
@@ -465,7 +468,7 @@ function Board({ snapshot, onReference, openSession }) {
     有空闲卡: item => freeCount(item) > 0,
     整机空闲: item => item.cards.length && freeCount(item) === item.cards.length,
     我的标记: item => item.claims.some(claim => claim.user === user),
-    未知占用: item => unknown(item).length > 0,
+    使用人未知: item => unknown(item).length > 0,
     已隐藏: item => item.hidden,
   }
   const match = text => text.toLowerCase().includes(query.trim().toLowerCase())
@@ -536,7 +539,7 @@ function Board({ snapshot, onReference, openSession }) {
       </>}
       {range.loading ? <p className="nw-hint">正在读取分配窗口…</p> : range.error ? <p role="alert" className="nw-error-text">{range.error}</p> : <>
       <div className="nw-env-metrics">
-        {[[scoped.length, '视图内服务器'], [`${scoped.reduce((sum, server) => sum + freeCount(server), 0)} / ${total.length}`, '现场空闲 / 总卡'], [names(scoped.flatMap(item => item.claims)).length, '视图内标记人数'], [scoped.flatMap(unknown).length, '未知占用卡']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
+        {[[scoped.length, '视图内服务器'], [`${scoped.reduce((sum, server) => sum + freeCount(server), 0)} / ${total.length}`, '现场空闲 / 总卡'], [names(scoped.flatMap(item => item.claims)).length, '视图内标记人数'], [scoped.flatMap(unknown).length, '有负载但使用人未知']].map(([value, label]) => <div key={label}><strong>{value}</strong>{label}</div>)}
       </div>
       <div className="nw-env-line">
         {Object.keys(tests).map(key => <button type="button" key={key} className="nw-env-filter" aria-pressed={filter === key} onClick={() => {
@@ -574,7 +577,7 @@ function Board({ snapshot, onReference, openSession }) {
                 {!!missing.length && <Button small disabled={busy} onClick={() => {
                   const old = selection.find(item => item.machine === name)
                   if (!old || old.cards) choose([...selection.filter(item => item !== old), { machine: name, cards: [...new Set([...(old?.cards ?? []), ...missing])] }])
-                }}>选中未知占用卡以手动登记 · 卡 {missing.join(', ')}</Button>}
+                }}>选中使用人未知的卡 · 卡 {missing.join(', ')}</Button>}
                 <Button small onClick={() => switchView('history', name)}>使用历史</Button>
                 <button type="button" className="nw-link nw-push" disabled={busy} onClick={() => act({ action: 'hide', name, hidden: !server.hidden })}>{server.hidden ? '恢复显示' : '在本机隐藏'}</button>
               </div>

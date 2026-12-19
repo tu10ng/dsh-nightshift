@@ -8,7 +8,72 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { apply } from '../lib/index.js'
+import { applyReport, beginPlan } from '../lib/model.js'
+import { scheduleOf } from '../lib/schedule.js'
+import { createService } from '../lib/service.js'
 import { createTeamServer } from '../server/index.js'
+
+// The schedule recommends an order. Only actual assignments constrain dispatch.
+async function checkNightAssignments() {
+  const night = {
+    machines: ['194', '192'], machineFeature: '机器', machineCards: { 192: ['0', '1'] },
+    occupied: [{ machine: '194', card: null }, { machine: '192', card: '0' }], // old saved night
+  }
+  const tasks = ['whole', 'other', 'a', 'b', 'c', 'limited'].map(id => {
+    const machine = id === 'limited' ? '192' : '194'
+    return { id, title: id, inputs: { 机器: machine }, cards: ['whole', 'other'].includes(id) ? {} : { [machine]: 1 },
+      limitMinutes: 5, steps: [], dependsOn: [], deliverables: [] }
+  })
+  const plan = { id: 'run', tasks, knowledge: [] }
+  beginPlan(plan)
+  const record = { entered: true, plan, night, runConnectionId: 'team' }
+  const store = { peek: () => record, mutate: async (_, change) => change(record) }
+  const calls = []
+  const host = { lifecycleAvailable: true, spawn: ({ label }) => calls.push(label), send: () => calls.push('send'), interrupt: () => calls.push('interrupt') }
+  const service = createService({ store, host, ledger: { features: () => [] }, client: { view: () => ({ connectionId: 'team' }) } })
+  const parent = { id: 'router' }
+  const dispatch = (id, cards, restart = false) => service.dispatch(parent.id, id, { parent, cards, restart })
+  const first = { 194: ['0'] }, second = { 194: ['1'] }
+  try {
+    assert.equal(service.occupied, undefined)
+    const { bars } = scheduleOf(tasks, { night, origin: 0 })
+    assert.equal(bars.length, tasks.length)
+    assert.ok(bars.find(bar => bar.task.id === 'a').start > 0)
+    await assert.rejects(dispatch('limited', { 192: ['3'] }), /授权/)
+    await assert.rejects(dispatch('a', { 194: ['0', '1'] }), /张/)
+    await dispatch('a', first) // before the two whole-machine tasks
+    await assert.rejects(dispatch('whole'), /194/)
+    await assert.rejects(dispatch('b', first), /194/)
+    await dispatch('b', second)
+    await dispatch('limited', { 192: ['0'] })
+    applyReport(plan.states.a, tasks.find(task => task.id === 'a'), { kind: 'done', summary: 'cleaned' })
+    await dispatch('c', first)
+    await assert.rejects(service.followup(parent.id, 'a', '重跑', { parent }), /194/)
+    await assert.rejects(dispatch('a', undefined, true), /194/)
+    assert.equal(plan.states.a.status, 'review')
+    assert.deepEqual(calls, ['a', 'b', 'limited', 'c'])
+    await service.skip(parent.id, 'c', 'test')
+    await service.skip(parent.id, 'b', 'test')
+    await dispatch('whole')
+    await assert.rejects(dispatch('other'), /194/)
+    await assert.rejects(service.followup(parent.id, 'a', '重跑', { parent }), /194/)
+    await assert.rejects(dispatch('a', undefined, true), /194/)
+    await service.skip(parent.id, 'whole', 'test')
+    await service.followup(parent.id, 'a', '重跑', { parent })
+    assert.equal(calls.at(-1), 'send')
+    assert.equal(plan.states.a.status, 'running')
+    await assert.rejects(service.followup(parent.id, 'a', '换卡', { parent, cards: second }), /previousCardsCleaned/)
+    await service.followup(parent.id, 'a', '换卡', { parent, cards: second, previousCardsCleaned: true })
+    assert.deepEqual(plan.states.a.cards, second)
+    await assert.rejects(dispatch('other'), /194/)
+    await service.skip(parent.id, 'a', 'test')
+    tasks.find(task => task.id === 'other').dependsOn = ['limited']
+    await assert.rejects(dispatch('other'), /依赖/)
+    plan.earlyFinishRequestedAt = Date.now()
+    await assert.rejects(dispatch('limited', undefined, true), /提前结束/)
+  } finally { service.close() }
+}
+await checkNightAssignments()
 
 const root = await mkdtemp(path.join(tmpdir(), 'nightwatch-smoke-'))
 const previous = process.env.DSH_HOME
@@ -45,6 +110,7 @@ async function plugin(id) {
     }, interrupt() {} },
     webServer: { register: register(routes) }, effect(fn) { disposers.push(fn()) }, inject() {},
     systemPrompt: { section: empty, context(def) { context = def.text; return () => {} } } })
+  assert.equal(tools.has('nightshift_occupied'), false)
   const server = createServer((req, res) => routes.get(req.url.split('?')[0]).handler(req, res))
   const base = await listen(server)
   disposers.push(() => close(server))
@@ -114,12 +180,14 @@ try {
   assert.ok((await snapshot()).servers[0].hidden)
   const other = (await a.api('servers')).servers[0]
   assert.equal(other.hidden, false)
-  assert.equal(other.cards[1].available, false)
+  assert.equal(other.cards[1].available, true)
   assert.ok(other.cards[1].free)
   assert.equal(other.cards[1].claims[0].user, 'bob')
   const fromAlice = { connectionId: alice.connectionId, action: 'claim', resources: [{ machine: '194' }] }
   assert.deepEqual((await a.api('servers', fromAlice)).conflicts, [claim])
   const overlap = await a.api('servers', { ...fromAlice, confirmIds: [claim.id] })
+  const manuallyMarked = (await snapshot()).servers[0].cards
+  assert.ok(manuallyMarked[0].unknown && manuallyMarked[1].available)
   await post('release', { id: overlap.claim.id }, 403)
   await a.api('servers', { connectionId: alice.connectionId, action: 'release', id: overlap.claim.id })
   assert.equal((await post('history', { machine: '194', user: '张三' })).total, 1)
@@ -137,6 +205,9 @@ try {
   assert.deepEqual((await a.api('knowledge/links?id=常驻/test')).sources, [])
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
+  const statusLine = (await a.tool('server_status', { machines: ['194'] })).split('\n').find(line => line.startsWith('194：'))
+  assert.match(statusLine, /有负载（使用人未知）.*现场空闲/)
+  assert.doesNotMatch(statusLine, /bob/)
   assert.ok(a.visible().includes('nightshift_server_claim'))
   assert.ok(a.visible().includes('nightshift_server_links'))
   const directory = await post('directory', { version: 0, teams: [{ name: '开发', members: ['张三'], machines: ['194'] }] })
@@ -192,9 +263,13 @@ try {
   assert.equal(active.user, '张三')
   assert.equal(active.purpose, 'Worker 服务已启动')
   assert.deepEqual(active.resources, single)
+  assert.equal((await snapshot()).servers[0].cards[0].unknown, false)
   // Neither direction of overlap between a manual entry and service declarations is a lock.
   const { claim: manual } = await post('claim', { resources: single, purpose: '保留调试环境' })
   assert.equal(manual.source, 'manual')
+  const live = (await a.tool('server_status', { machines: ['194'] })).split('194：')[1].split('\n')[0]
+  assert.match(live, /服务声明：张三/)
+  assert.doesNotMatch(live, /bob/)
   await b.tool('server_claim', { resources: single, purpose: 'Router 服务已启动' })
   const direct = (await snapshot()).claims.find(row => row.source === 'service' && row.user === 'bob')
   assert.equal(direct.purpose, 'Router 服务已启动')

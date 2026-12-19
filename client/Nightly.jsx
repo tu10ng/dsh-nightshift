@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { heldText, machinePoolText, machineTokens, occupiedOf, occupiedText, sameMachineCards, taskCardCounts, withMachineCards } from '../lib/machine-resources.js'
+import { machinePoolText, machineTokens, sameMachineCards, taskCardCounts, withMachineCards } from '../lib/machine-resources.js'
 import { sameScope, scopeText } from '../lib/scope.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
@@ -19,8 +19,8 @@ import { Badge, ConfirmButton, Empty, Markdown, Time } from './ui.jsx'
  * or typed), each change only noted and undoable, then hands them all
  * to the Router at once and confirms what it writes.
  * There is one night at a time. Before it is made (`NextNight`) the user adds
- * jobs to its 作业单 (创建夜航 on the job table, or here), in the order they
- * run, each with what it tests, and sets its machines and when it runs;
+ * jobs to its 作业单 (创建夜航 on the job table, or here), in the preferred
+ * order, each with what it tests, and sets its machines and when it runs;
  * 现在生成 (or the runner's clock) makes it. The plan keeps the 作业单's order
  * (a move up or down is noted as any change). While it runs jobs can still be
  * added and the order changed, handed to the Router the same way. Before the
@@ -272,18 +272,6 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
 
 // ------------------------------------------------------------ timeline
 
-/** What the Router found others hold of tonight's machines; the schedule leaves it out. */
-function Occupied({ night }) {
-  const held = Object.entries(occupiedOf(night))
-  if (held.length === 0) return null
-  return (
-    <p className="nw-night-held">
-      现场被别人占着（Router 开跑时查到的，排班已经避开）：
-      {held.map(([name, item]) => <span key={name} className="nw-mchip nw-mchip-sm" title={item.reasons.join('\n')}>{name} · {occupiedText(item)}</span>)}
-    </p>
-  )
-}
-
 /** A timeline row's height; tasks side by side on a machine stack in rows of it. */
 const ROW = 20
 
@@ -323,7 +311,7 @@ function Timeline({ tasks, run, night, origin, now }) {
   // A night over is drawn as it ran, up to its end.
   const ran = Boolean(run) && run.status !== 'running'
   const schedule = scheduleOf(tasks, { night, states: run?.tasks ?? null, origin, now: ran ? run.endedAt ?? now : now })
-  const { bars, from, lanes, unplaced, stuck } = schedule
+  const { bars, from, lanes, unplaced } = schedule
   // A plan gets at least half an hour of axis; a night that ran gets its own length.
   const to = Math.max(from + (ran ? 2 : 30) * 60_000, schedule.to)
   const span = to - from
@@ -345,9 +333,9 @@ function Timeline({ tasks, run, night, origin, now }) {
         const rows = stackRows(bars.filter(bar => bar.lanes.includes(lane.name)))
         return (
           <div key={lane.name} className="nw-tl-lane">
-            <span className={`nw-tl-name${inside ? '' : ' nw-tl-outside'}`} title={!inside ? `${lane.name}：不在今晚授权的资源里` : `${lane.machine ? `${lane.name}：${lane.cards ? `今晚授权卡 ${lane.cards.join('、')}` : '整台'}` : lane.name}${lane.held ? `；${heldText(lane.held)}（${lane.held.reasons.join('；') || 'Router 记下的'}）` : ''}`}>
+            <span className={`nw-tl-name${inside ? '' : ' nw-tl-outside'}`} title={!inside ? `${lane.name}：不在今晚授权的资源里` : lane.machine ? `${lane.name}：${lane.cards ? `今晚授权卡 ${lane.cards.join('、')}` : '整台'}` : lane.name}>
               {lane.name}
-              {lane.cards ? <small className={lane.held ? 'nw-tl-held' : ''}>{lane.held ? `能用 ${lane.capacity}/${lane.cards.length} 张` : `${lane.cards.length} 张卡`}</small> : lane.held ? <small className="nw-tl-held">{lane.held.whole ? '被占用' : `卡 ${lane.held.cards.join(',')} 被占`}</small> : null}
+              {lane.cards ? <small>{lane.cards.length} 张卡</small> : null}
             </span>
             <div className="nw-tl-track" style={{ height: Math.max(rows.length, 1) * ROW + 4 }}>
               {ticks.map(at => <i key={at} className="nw-tl-grid" style={{ left: x(at) }} />)}
@@ -369,7 +357,7 @@ function Timeline({ tasks, run, night, origin, now }) {
       <p className="nw-hint">
         {run?.status === 'finished' || run?.status === 'stopped'
           ? `${dated(run.startedAt)} 开始，${run.endedAt ? `${dated(run.endedAt)} 结束` : ''}`
-          : `${schedule.bars.length ? `预计 ${dated(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}${stuck.length ? `排不下（别人占着的去掉以后不够用，等 Router 重排）：${stuck.map(item => `${item.task.job?.name ?? item.task.title}（${item.why}）`).join('、')}。` : ''}Router 按作业单的顺序排班，每台机器上按先后跑，前面留下的空档由后面放得下的任务填上；时长按各作业以往的耗时${guessed ? '，没测过的按计划的时限' : ''}，执行时按它下发。`}
+          : `${schedule.bars.length ? `预计 ${dated(schedule.to)} 全部跑完。` : ''}${unplaced.length ? `还没排班：${unplaced.map(task => task.job?.name ?? task.title).join('、')}。` : ''}排班按作业单顺序估算，后面的任务可填补前面的空档。时长按以往实测${guessed ? '，没测过的按计划时限' : ''}。时间和顺序仅供参考，Router 根据现场决定实际下发顺序。`}
       </p>
     </div>
   )
@@ -739,7 +727,6 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         saving={Boolean(busy)}
         onChange={({ machines, machineCards }) => act('adjust:machines', { action: 'adjust', machines, machineCards })}
       />
-      <Occupied night={night} />
       {expired && abandonable ? <p className="nw-warn-text">已过截止时间，不能开跑。放弃后可重新设置时间。</p> : null}
       {night.problems.length && !night.updating ? (
         <div className="nw-alert nw-alert-warn" role="alert"><span>{running ? '计划还没照你的调整改好' : '还不能确认'}：{night.problems.join('；')}。</span></div>

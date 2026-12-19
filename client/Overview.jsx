@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { listedRows, scopeText } from '../lib/scope.js'
-import { currentPicture, foldLatest, isTableGoal, tableHead, tableKeys, thresholdText } from '../lib/table-goal.js'
+import { currentPicture, evidenceRevision, foldLatest, isTableGoal, tableHead, tableKeys, thresholdText } from '../lib/table-goal.js'
 import { SERVICE, blanksOf, degradationBase, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
 import { request } from './api.js'
@@ -116,22 +116,35 @@ function latestGoals(job) {
 function historyColumns(runs) {
   const columns = new Map()
   for (const run of runs) {
-    if (Object.keys(run.goals ?? {}).length === 0) continue
-    const commit = run.revision?.commit ?? null
-    const key = commit ? `c:${commit}` : `r:${run.executionId}`
-    let column = columns.get(key)
-    if (!column) {
-      column = { key, commit, branch: run.revision?.branch ?? '', at: run.revision?.committedAt ?? run.endedAt, runs: [], goals: {} }
-      columns.set(key, column)
-    }
-    column.runs.push(run)
-    for (const [name, result] of Object.entries(run.goals)) {
-      const kept = column.goals[name]
-      if (!kept) column.goals[name] = { ...result, runId: run.runId, executionId: run.executionId, endedAt: run.endedAt }
-      else if (kept.rows && result.rows) {
-        const rows = { ...result.rows, ...kept.rows }
-        column.goals[name] = { ...kept, ...tableHead(rows), rows }
+    // A single execution can supply evidence for several commits, even within one table.
+    const columnFor = revision => {
+      const commit = revision?.commit ?? null
+      const key = commit ? `c:${commit}` : `r:${run.executionId}`
+      let column = columns.get(key)
+      if (!column) {
+        column = { key, commit, branch: revision?.branch ?? '', at: revision?.committedAt ?? run.endedAt, runs: [], goals: Object.create(null) }
+        columns.set(key, column)
       }
+      if (column.runs.at(-1) !== run) column.runs.push(run)
+      return column
+    }
+    for (const [name, result] of Object.entries(run.goals ?? {})) {
+      const revision = evidenceRevision(result, run.revision)
+      const entry = { ...result, revision, runId: run.runId, executionId: run.executionId, endedAt: run.endedAt }
+      if (!result.rows || !Object.keys(result.rows).length) {
+        columnFor(revision).goals[name] ??= entry
+        continue
+      }
+      const touched = new Set()
+      for (const [id, row] of Object.entries(result.rows)) {
+        const measured = evidenceRevision(row, revision)
+        const column = columnFor(measured)
+        const kept = column.goals[name] ??= { ...entry, revision: measured, rows: Object.create(null) }
+        if (!kept.rows) continue
+        kept.rows[id] ??= row
+        touched.add(kept)
+      }
+      for (const goal of touched) Object.assign(goal, tableHead(goal.rows))
     }
   }
   return [...columns.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
@@ -901,7 +914,7 @@ function History({ job, onOpenRun }) {
               <th className="nw-hist-trend">趋势</th>
               {columns.map(column => (
                 <th key={column.key} className={picked.includes(column.key) ? 'nw-col-on' : ''}>
-                  <button type="button" className="nw-col" onClick={() => toggle(column.key)} aria-pressed={picked.includes(column.key)} title={column.commit ? `${column.branch ? `${column.branch} · ` : ''}${column.commit}` : '这次执行没有记录 commit'}>
+                  <button type="button" className="nw-col" onClick={() => toggle(column.key)} aria-pressed={picked.includes(column.key)} title={column.commit ? `${column.branch ? `${column.branch} · ` : ''}${column.commit}` : '这部分结果没有记录 commit'}>
                     <span className="nw-mono">{column.commit ? shortHash(column.commit) : '无 commit'}</span>
                     {column.branch && column.branch !== job.conditions.find(item => /分支|branch/i.test(item.name))?.value ? <span className="nw-dim">{column.branch}</span> : null}
                     <span className="nw-dim"><Time value={column.at} /></span>

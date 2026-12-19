@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { currentRowIds, degradation, degradationLevel, degradationText, thresholdText, keyOf, metricChange, metricText, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
+import { evidenceRevision, currentRowIds, degradation, degradationLevel, degradationText, thresholdText, keyOf, metricChange, metricText, orderedIds, rowId, tableCases, tableKeys } from '../lib/table-goal.js'
 import { GOAL_LABEL, goalTone } from './labels.js'
 
 /**
@@ -38,20 +38,20 @@ export function latestLines(goal, latest) {
  * Lines of one run: the rows it reported, each with the row's latest earlier
  * result to compare with; rows it didn't report carry the earlier one over.
  */
-export function runLines(goal, result, earlier) {
+export function runLines(goal, result, earlier, revision = result?.revision) {
   const listed = listedKeys(goal)
   return orderedIds(goal, [earlier?.rows, result?.rows], earlier?.first).map(id => {
     const row = result?.rows?.[id] ?? null
     const before = earlier?.rows?.[id] ?? null
     const key = listed[id] ?? keyOf(goal, id, row ?? before)
-    return row ? { id, key, row, stale: false, before } : { id, key, row: before, stale: Boolean(before), before: null }
+    return row ? { id, key, row: { ...row, revision: evidenceRevision(row, revision) }, stale: false, before } : { id, key, row: before, stale: Boolean(before), before: null }
   })
 }
 
 function rowTitle(line) {
   if (!line.row) return `${line.id}：还没测过`
   const head = `${line.id}：${GOAL_LABEL[line.row.status] ?? line.row.status}`
-  return [head, line.stale ? sourceTitle(line.row) : '', line.before ? `对比：${sourceTitle(line.before).replace(/^沿用/, '')}` : '', line.row.note].filter(Boolean).join('\n')
+  return [head, line.stale ? sourceTitle(line.row) : line.row.revision?.commit ? `代码 ${line.row.revision.commit}` : '版本未知', line.before ? `对比：${sourceTitle(line.before).replace(/^沿用/, '')}` : '', line.row.note].filter(Boolean).join('\n')
 }
 
 /** Whether a row's key value in column `index` repeats the row above's, along with every column before it. */
@@ -85,7 +85,7 @@ function DegradationCell({ goal, degrade, line, name }) {
  * tooltip does). `degrade` adds a 劣化 column for each metric the goal
  * compares with its group's base job.
  */
-export function TableGrid({ goal, lines, folded = false, sources = true, degrade = null, parts, grip }) {
+export function TableGrid({ goal, lines, folded = false, sources = true, showRevision = false, degrade = null, parts, grip }) {
   const keys = tableKeys(goal)
   if (folded) {
     return (
@@ -120,6 +120,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true, degrade
               {parts && grip(parts[keys.length + goal.metrics.length + index])}
             </th>
           )) : null}
+          {showRevision ? <th className="nw-tg-src">代码</th> : null}
           {carried ? <th className="nw-tg-src" /> : null}
         </tr>
       </thead>
@@ -143,6 +144,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true, degrade
               )
             })}
             {degrade ? goal.degradation.metrics.map(name => <DegradationCell key={`d-${name}`} goal={goal} degrade={degrade} line={line} name={name} />) : null}
+            {showRevision ? <td className="nw-tg-src nw-mono" title={line.row?.revision?.commit}>{line.row ? shortHash(line.row.revision?.commit) || '未知' : '—'}</td> : null}
             {carried ? <td className="nw-tg-src">{line.stale ? `沿用${sourceLabel(line.row)}` : ''}</td> : null}
           </tr>
         ))}

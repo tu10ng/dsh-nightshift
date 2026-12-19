@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createTeamClient } from '../lib/team-client.js'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { apply } from '../lib/index.js'
@@ -33,6 +33,7 @@ async function checkNightAssignments() {
   const service = createService({ store, host, ledger: { features: () => [] }, client: { view: () => ({ connectionId: 'team' }) } })
   const parent = { id: 'router' }
   const dispatch = (id, cards, restart = false) => service.dispatch(parent.id, id, { parent, cards, restart })
+  const resume = id => service.dispatch(parent.id, id, { parent, resume: true, message: '重跑' })
   const first = { 194: ['0'] }, second = { 194: ['1'] }
   try {
     assert.equal(service.occupied, undefined)
@@ -48,7 +49,7 @@ async function checkNightAssignments() {
     await dispatch('limited', { 192: ['0'] })
     applyReport(plan.states.a, tasks.find(task => task.id === 'a'), { kind: 'done', summary: 'cleaned' })
     await dispatch('c', first)
-    await assert.rejects(service.followup(parent.id, 'a', '重跑', { parent }), /194/)
+    await assert.rejects(resume('a'), /194/)
     await assert.rejects(dispatch('a', undefined, true), /194/)
     assert.equal(plan.states.a.status, 'review')
     assert.deepEqual(calls, ['a', 'b', 'limited', 'c'])
@@ -56,14 +57,15 @@ async function checkNightAssignments() {
     await service.skip(parent.id, 'b', 'test')
     await dispatch('whole')
     await assert.rejects(dispatch('other'), /194/)
-    await assert.rejects(service.followup(parent.id, 'a', '重跑', { parent }), /194/)
+    await assert.rejects(resume('a'), /194/)
     await assert.rejects(dispatch('a', undefined, true), /194/)
     await service.skip(parent.id, 'whole', 'test')
-    await service.followup(parent.id, 'a', '重跑', { parent })
+    await resume('a')
     assert.equal(calls.at(-1), 'send')
     assert.equal(plan.states.a.status, 'running')
-    await assert.rejects(service.followup(parent.id, 'a', '换卡', { parent, cards: second }), /previousCardsCleaned/)
-    await service.followup(parent.id, 'a', '换卡', { parent, cards: second, previousCardsCleaned: true })
+    const change = { parent, cards: second, message: '换卡' }
+    await assert.rejects(service.dispatch(parent.id, 'a', change), /previousCardsCleaned/)
+    await service.dispatch(parent.id, 'a', { ...change, previousCardsCleaned: true })
     assert.deepEqual(plan.states.a.cards, second)
     await assert.rejects(dispatch('other'), /194/)
     await service.skip(parent.id, 'a', 'test')
@@ -92,8 +94,15 @@ async function plugin(id) {
   const routes = new Map(), tools = new Map()
   const register = map => item => { map.set(item.path ?? item.name, item); return () => {} }
   const empty = () => () => {}
-  let context, registry, child, startFailure = false, created = 0
-  await apply({ logger, connection: {}, tools: { register: register(tools), guard: empty,
+  const hooks = new Map(), messages = [], interrupts = [], notices = new EventEmitter()
+  let context, registry, child, startFailure = false, sendFailure = false, created = 0
+  function lifecycle(event, runId, stopReason, workerId = child) {
+    const handler = hooks.get(`subagent/${event}`)
+    assert.ok(handler, `missing subagent/${event} hook`)
+    return handler({ id: workerId, runId, stopReason, local: true, provider: 'spawn', parentSessionId: id === 'bob' ? 'night' : id })
+  }
+  await apply({ logger, connection: {}, on(name, handler) { hooks.set(name, handler); return () => hooks.delete(name) },
+    tools: { register: register(tools), guard: empty,
       include(source) { registry = source; return () => {} } },
     workspaceController: {
       async create(request) {
@@ -102,12 +111,20 @@ async function plugin(id) {
       },
       async rename(request) { assert.deepEqual(request, { workspaceId: id, title: '夜班' }) },
     },
-    sessionController: { async prompt() {}, async create(request) { assert.deepEqual(request, { workspaceId: id }); return { sessionId: id === 'bob' && ++created === 1 ? 'analysis' : 'night' } }, async rename() {} },
-    subagents: { startActivation({ childId }) {
-      if (startFailure) throw new Error('mock start failed')
-      child = childId
-      return { result: new Promise(() => {}) }
-    }, interrupt() {} },
+    sessionController: { async prompt(request) { notices.emit('prompt', request.content[0].text) }, async create(request) { assert.deepEqual(request, { workspaceId: id }); return { sessionId: id === 'bob' && ++created === 1 ? 'analysis' : 'night' } }, async rename() {} },
+    subagents: {
+      async startActivation({ childId }) {
+        if (startFailure) throw new Error('mock start failed')
+        child = childId
+        await lifecycle('start', `run-${childId}`)
+        return { result: new Promise(() => {}) }
+      },
+      async sendMessage(parent, workerId, content) {
+        if (sendFailure) throw new Error('mock send failed')
+        messages.push({ from: parent.id, to: workerId, text: content.map(item => item.text).join('') })
+      },
+      interrupt(workerId) { interrupts.push(workerId) },
+    },
     webServer: { register: register(routes) }, effect(fn) { disposers.push(fn()) }, inject() {},
     systemPrompt: { section: empty, context(def) { context = def.text; return () => {} } } })
   assert.equal(tools.has('nightshift_occupied'), false)
@@ -129,7 +146,8 @@ async function plugin(id) {
     return result.text
   }
   return { api, tool, memory: () => context({ agent }), visible: (caller = agent) => registry.getAll(caller).map(tool => tool.name),
-    worker: () => ({ id: child }),
+    worker: () => ({ id: child }), lifecycle, messages, interrupts, notices,
+    failSend(value) { sendFailure = value },
     failStart(value) { startFailure = value }, report: args => tool('report', args, { id: child }) }
 }
 let server
@@ -244,7 +262,10 @@ try {
   await assert.rejects(b.tool('job_save', { job: job.id, doc: 'stale', note }), /已.*变化/)
   assert.equal((await b.api('overview')).jobs[0].doc, 'second version')
   await a.tool('plan', { requirement: 'isolation', summary: 'snapshot' })
-  await a.tool('task_save', { id: 'test', title: 'test', goal: 'check', deliverables: ['test'], job: job.id, limitMinutes: 5 })
+  const steps = (...ids) => ids.map(id => ({ id, title: id, limitMinutes: 1 }))
+  const task = async () => (await a.api('state?sessionId=alice')).plan.tasks[0]
+  await a.tool('task_save', { id: 'test', title: 'test', goal: 'check', deliverables: ['test'], job: job.id, limitMinutes: 5,
+    steps: steps('start', 'measure', 'clean', 'collect') })
   await a.tool('plan_done')
   const planId = (await a.api('state?sessionId=alice')).plan.id
   await a.api('action', { action: 'confirm', sessionId: 'alice', planId })
@@ -257,6 +278,24 @@ try {
   assert.match(await a.tool('dispatch', dispatch), /本次范围：.*194.*卡 0/)
   assert.deepEqual(await activeIds(), [claim.id])
   assert.deepEqual(a.visible(a.worker()), ['nightshift_server_claim'])
+  const original = a.worker()
+  const update = (stepId, status) => ({ stepId, status, summary: `${stepId} ${status}` })
+  await a.report({ kind: 'progress', summary: 'starting', steps: [update('start', 'running')] })
+  await a.report({ kind: 'progress', summary: 'measuring', steps: [update('start', 'done'), update('measure', 'running')] })
+  const beforeEdit = await task()
+  const revise = (...ids) => a.tool('task_save', { id: 'test', steps: steps(...ids), reason: '补充验证并先收集再清理' })
+  await assert.rejects(revise('measure', 'collect', 'clean'), /start/)
+  await assert.rejects(revise('start', 'collect', 'clean'), /measure/)
+  await revise('start', 'measure', 'verify', 'collect', 'clean')
+  const edited = await task()
+  assert.equal(edited.worker.sessionId, original.id)
+  assert.equal(edited.startedAt, beforeEdit.startedAt)
+  assert.deepEqual(edited.steps.slice(0, 2), beforeEdit.steps.slice(0, 2))
+  assert.deepEqual(edited.steps.map(item => item.id), ['start', 'measure', 'verify', 'collect', 'clean'])
+  assert.equal(edited.steps[2].status, 'pending')
+  const workerStatus = () => a.tool('status', {}, original)
+  assert.match(await workerStatus(), /verify/)
+  await assert.rejects(a.tool('dispatch', { task_id: 'test', wrapUp: true }), /提前结束/)
   // The collector sees a running service on card 0. Only an explicit declaration identifies its user.
   await a.tool('server_claim', { resources: single, purpose: 'Worker 服务已启动' }, a.worker())
   const active = (await snapshot()).claims.find(row => row.source === 'service')
@@ -281,7 +320,39 @@ try {
   const mistaken = (await snapshot()).claims.find(row => row.purpose === '误报')
   await b.tool('server_release', { id: mistaken.id })
   assert.deepEqual(await activeIds(), withServices)
-  await a.report({ kind: 'done', summary: 'service still running', details: 'mock' })
+  await a.report({ kind: 'done', summary: 'service still running', details: 'mock',
+    steps: ['measure', 'verify', 'collect', 'clean'].map(id => update(id, 'done')) })
+  const firstReport = await task()
+  assert.equal(firstReport.status, 'review')
+  await assert.rejects(a.report({ kind: 'done', summary: 'not a new run' }), /不再接收报告/)
+  a.failStart(true)
+  await assert.rejects(a.tool('dispatch', { task_id: 'test', restart: true }), /mock start failed/)
+  a.failStart(false)
+  assert.equal((await task()).worker.sessionId, original.id)
+  assert.equal((await task()).status, 'review')
+  assert.match(await workerStatus(), /service still running/)
+  await revise('start', 'measure', 'verify', 'collect', 'clean', 'retest')
+  await a.tool('dispatch', { task_id: 'test', resume: true, message: '补测' })
+  assert.equal(a.messages.at(-1).to, original.id)
+  assert.match(a.messages.at(-1).text, /补测/)
+  assert.equal((await task()).startedAt, beforeEdit.startedAt)
+  // A previous result must not suppress a new stop notice or turn it into a synthetic result.
+  const stopped = once(a.notices, 'prompt', { signal: AbortSignal.timeout(5000) })
+  await a.lifecycle('start', 'resumed')
+  await a.lifecycle('end', 'resumed', 'error')
+  assert.match((await stopped)[0], /test.*error/)
+  const interrupted = await task()
+  assert.equal(interrupted.status, 'running')
+  assert.deepEqual(interrupted.results, firstReport.results)
+  assert.match(interrupted.error, /error/)
+  await a.lifecycle('start', 'recovered')
+  await a.lifecycle('end', 'resumed', 'aborted')
+  // Use a serialized mutation as a barrier for outstanding asynchronous lifecycle writes.
+  await a.tool('task_save', { id: 'test', reason: '补测预计耗时变化', limitMinutes: 8 })
+  assert.equal((await task()).error, null)
+  await a.report({ kind: 'progress', summary: 'retest', steps: [update('retest', 'running')] })
+  await a.report({ kind: 'done', summary: 'retested', steps: [update('retest', 'done')] })
+  assert.deepEqual((await task()).results.map(item => item.version), [1, 2])
   await a.tool('accept', { task_id: 'test' })
   assert.deepEqual(await activeIds(), withServices)
   const changed = await b.api('knowledge', { ...edit, body: 'new rule' })
@@ -341,7 +412,29 @@ try {
   assert.deepEqual(await activeIds(), beforeNight)
   assert.deepEqual(b.visible(b.worker()), [])
   await b.report({ kind: 'done', summary: 'cleaned', details: 'mock' })
-  await router('accept', { task_id: 'night-test' })
+  const nightTask = async () => (await b.api('state?sessionId=night')).plan.tasks[0]
+  const current = b.worker()
+  b.failSend(true)
+  await assert.rejects(router('dispatch', { ...nightDispatch, resume: true, previousCardsCleaned: true, message: '重跑' }), /mock send failed/)
+  b.failSend(false)
+  assert.equal((await nightTask()).status, 'review')
+  assert.equal((await nightTask()).worker.sessionId, current.id)
+  assert.match(await router('dispatch', { task_id: 'night-test', resume: true, message: '重跑' }), /190.*卡 0/)
+  await b.api('nightly', { action: 'early-finish' })
+  const count = b.interrupts.length
+  await router('dispatch', { task_id: 'night-test', wrapUp: true })
+  assert.deepEqual(b.interrupts.slice(count), [current.id])
+  const request = b.messages.at(-1)
+  assert.equal(request.to, current.id)
+  const wrapUpId = request.text.match(/wrapUpId=([a-f0-9-]{36})/)?.[1]
+  assert.ok(wrapUpId, request.text)
+  const cleanup = { kind: 'done', summary: '提前结束，已清理', details: 'mock' }
+  await assert.rejects(b.report(cleanup), /wrapUpId/)
+  await assert.rejects(b.report({ ...cleanup, wrapUpId: 'stale' }), /wrapUpId/)
+  await b.report({ ...cleanup, wrapUpId })
+  await router('skip', { task_id: 'night-test', reason: '提前结束，已核实收尾' })
+  assert.equal((await nightTask()).status, 'skipped')
+  assert.equal((await nightTask()).results.at(-1).wrapUpId, wrapUpId)
   assert.deepEqual(await activeIds(), beforeNight)
   await a.api('servers', { connectionId: alice.connectionId, action: 'release', id: existing.claim.id })
   await b.api('action', { action: 'stop', sessionId: 'night' })

@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { inScope, listedRows, scopeEntry } from '../lib/scope.js'
-import { isTableGoal } from '../lib/table-goal.js'
+import { evidenceRevision, isTableGoal } from '../lib/table-goal.js'
 import { useSessionActivity } from './api.js'
 import { GOAL_LABEL, RESULT_LABEL, STEP_LABEL, goalTone, taskBadge } from './labels.js'
 import { TableGrid, runLines } from './TableGoal.jsx'
@@ -335,11 +335,12 @@ function GoalTable({ results = {}, revision = null, goals = [], earlier = null }
     <div className="nw-goaltable">
       {entries.map(([name, result]) => {
         const goal = goals.find(item => item.name === name)
+        const measured = evidenceRevision(result, revision)
         if (result.rows && isTableGoal(goal)) {
           return (
             <div key={name} className="nw-goalgrid">
               <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
-              <TableGrid goal={goal} lines={runLines(goal, result, earlier?.[name])} />
+              <TableGrid goal={goal} lines={runLines(goal, result, earlier?.[name], measured)} showRevision />
               {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
             </div>
           )
@@ -347,12 +348,12 @@ function GoalTable({ results = {}, revision = null, goals = [], earlier = null }
         return (
           <div key={name} className="nw-goalrow">
             <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
-            <span className="nw-goalvalue">{result.value}</span>
+            <span className="nw-goalvalue">{result.value} <span className="nw-dim nw-mono" title={measured?.commit}>{measured?.commit ? `${measured.branch ? `${measured.branch}@` : ''}${measured.commit.slice(0, 10)}` : '版本未知'}</span></span>
             {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
           </div>
         )
       })}
-      {revision?.commit ? <div className="nw-dim nw-mono">代码 {revision.branch ? `${revision.branch}@` : ''}{revision.commit.slice(0, 10)}</div> : null}
+      {entries.length === 0 && revision?.commit ? <div className="nw-dim nw-mono">代码 {revision.branch ? `${revision.branch}@` : ''}{revision.commit.slice(0, 10)}</div> : null}
     </div>
   )
 }
@@ -363,6 +364,9 @@ function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
   const result = results.at(-1)
   // A skipped task may keep a report (an early finish's wrap-up): it reads as skipped, never as done.
   const skipped = task.status === 'skipped'
+  const supplementing = task.status === 'running' && result
+  const displayedGoals = supplementing ? result.goals ?? {} : task.goalResults
+  const displayedRevision = supplementing ? result.revision : task.revision
   const kind = skipped ? 'skipped' : result?.kind
   const badge = result ? <Badge tone={skipped ? 'muted' : result.kind === 'done' ? 'success' : 'error'}>{skipped ? '跳过' : RESULT_LABEL[result.kind]}</Badge> : null
   if (folded && result) {
@@ -370,14 +374,13 @@ function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
       <button type="button" className={`nw-resultbox nw-resultbox-folded nw-resultbox-${kind}`} title="展开结果" onClick={onUnfold}>
         <span className="nw-result-head">
           {badge}
-          <GoalDots results={task.goalResults} />
-          <span className="nw-result-preview">{previewLine(result.summary)}</span>
+          <GoalDots results={displayedGoals} />
+          <span className="nw-result-preview">{supplementing ? '上一版：' : ''}{previewLine(result.summary)}</span>
           <span className="nw-dim"><Time value={result.at} /></span>
         </span>
       </button>
     )
   }
-  const supplementing = task.status === 'running' && result
   let empty = null
   if (!result) {
     empty = task.status === 'pending' ? '尚未开始'
@@ -387,7 +390,7 @@ function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
   }
   return (
     <div className={`nw-resultbox${result ? ` nw-resultbox-${kind}` : ''}`}>
-      {supplementing ? <p className="nw-hint">Router 已追问，Worker 正在补充。以下是上一版结果：</p> : null}
+      {supplementing ? <p className="nw-hint">任务已恢复执行，以下是上一版结果：</p> : null}
       {result ? (
         <>
           <div className="nw-result-head">
@@ -396,7 +399,7 @@ function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
             <span className="nw-dim nw-push"><Time value={result.at} /></span>
           </div>
           {result.synthetic ? <p className="nw-hint">Worker 没有主动汇报，以下是它结束时的回答。</p> : null}
-          <GoalTable results={task.goalResults} revision={task.revision} goals={task.job?.goals ?? []} earlier={earlier} />
+          <GoalTable results={displayedGoals} revision={displayedRevision} goals={task.job?.goals ?? []} earlier={earlier} />
           <Markdown text={result.summary} />
           {result.details && result.details !== result.summary ? (
             <Disclosure summary="完整结果">
@@ -423,20 +426,25 @@ function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
           <Markdown text={task.review.notes || '已验收'} />
         </div>
       ) : null}
-      {task.error && task.status !== 'cancelled' ? <p className="nw-error-text">{task.error}</p> : null}
     </div>
   )
 }
 
 function Records({ task }) {
   const older = (task.results ?? []).slice(0, -1)
-  const followups = task.followups ?? []
+  const events = [
+    ...(task.events ?? []),
+    ...(task.followups ?? []).map(item => ({ ...item, label: 'Router 追问' })),
+  ].sort((a, b) => b.at - a.at)
   const progress = task.progress ?? []
-  if (older.length + followups.length + progress.length + (task.extensions?.length ?? 0) === 0) return null
+  if (older.length + events.length + progress.length + (task.extensions?.length ?? 0) === 0) return null
   return (
     <Disclosure summary="过程记录" className="nw-records">
-      {followups.map(item => (
-        <div key={item.id} className="nw-log"><span className="nw-dim"><Time value={item.at} /> Router 追问</span><div className="nw-pre">{item.text}</div></div>
+      {events.map((item, index) => (
+        <div key={item.id ?? `event-${index}`} className="nw-log">
+          <span className="nw-dim"><Time value={item.at} /> {item.label}</span>
+          {item.text ? <div className="nw-pre">{item.text}</div> : null}
+        </div>
       ))}
       {[...older].reverse().map(item => (
         <div key={item.id} className="nw-log">
@@ -468,21 +476,17 @@ function expectedMinutes(task) {
   return sum > 0 ? Math.round(sum * 10) / 10 : null
 }
 
-/**
- * How long the task has run (or took, up to its first result) next to what the
- * plan expects; before it runs, only the expectation. The Router's extension,
- * when there is one, replaces the plan's figure while it runs.
- */
+/** Elapsed time starts at first dispatch. A renewed deadline does not reset that clock. */
 function Timing({ task, now, late }) {
   const expected = expectedMinutes(task)
   const plan = expected ? `预计 ${short(expected * 60_000)} 内` : ''
-  const first = task.results?.[0]
+  const latest = task.results?.at(-1)
   let text = ''
-  if (task.status === 'running' && task.startedAt && !first) {
-    const limit = task.deadline != null ? `预计 ${short(task.deadline - task.startedAt)} 内` : plan
-    text = `已运行 ${short(now - task.startedAt)}${limit ? ` · ${limit}` : ''}${late ? '，已超时限，Router 会去查看' : ''}`
-  } else if (first && task.startedAt) {
-    text = `用时 ${short(first.at - task.startedAt)}${plan ? `（${plan}）` : ''}${task.status === 'running' ? ' · 正在补充' : ''}`
+  if (task.status === 'running' && task.startedAt) {
+    const limit = task.deadline == null ? plan : late ? `已超时 ${short(now - task.deadline)}` : `距时限 ${short(task.deadline - now)}`
+    text = `已运行 ${short(now - task.startedAt)}${limit ? ` · ${limit}` : ''}`
+  } else if (latest && task.startedAt && latest.at >= task.startedAt) {
+    text = `用时 ${short(latest.at - task.startedAt)}${plan ? `（${plan}）` : ''}`
   } else if ((task.status === 'cancelled' || task.status === 'skipped') && task.startedAt) {
     text = `运行 ${short((task.updatedAt ?? now) - task.startedAt)} 后${task.status === 'cancelled' ? '取消' : '跳过'}${plan ? `（${plan}）` : ''}`
   } else if (task.status === null || task.status === 'pending') {
@@ -571,6 +575,7 @@ export function TaskCard({ task, titles, services, parentSessionId, baseline = n
         ) : null}
       </div>
       <Timing task={task} now={now} late={late} />
+      {task.error && task.status !== 'cancelled' ? <p className="nw-error-text">{task.error}</p> : null}
       {mark?.reason ? <div className="nw-dim nw-task-deps"><Time value={mark.at} /> {mark.label}：{mark.reason}</div> : null}
       {previous ? (
         <div className="nw-dim nw-task-deps" title={`对照：${baseline.ordinal ? `作业第 ${baseline.ordinal} 次执行` : '同一计划上一次完成的执行'}`}>

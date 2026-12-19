@@ -3,6 +3,7 @@ import React from 'react'
 import CSS from './style.css'
 import { useNightshift, useSessionActivity } from './api.js'
 import { CurrentTab } from './Current.jsx'
+import { DiagnosticsTab } from './Diagnostics.jsx'
 import { STAGES, STAGE_INDEX } from './labels.js'
 import { KnowledgeBase } from './Knowledge.jsx'
 import { Button, ConfirmButton, Empty, Time } from './ui.jsx'
@@ -102,6 +103,7 @@ function Intro({ pending, act }) {
 const TABS = [
   { id: 'current', label: '当前' },
   { id: 'knowledge', label: '知识库' },
+  { id: 'diagnostics', label: '调试' },
 ]
 
 export function NightshiftPanel(props) {
@@ -185,7 +187,8 @@ export function NightshiftPanel(props) {
         {showMain && !view.entered ? <Intro pending={pending} act={act} /> : null}
         {showMain && hasData ? (
           tab === 'current' ? (view.entered || view.plan ? <CurrentTab view={view} services={services} /> : null)
-            : <KnowledgeBase onReference={services.openReference} openSession={services.openSession} />
+            : tab === 'diagnostics' ? (view.sessionId === sessionId ? <DiagnosticsTab key={sessionId} sessionId={sessionId} /> : null)
+              : <KnowledgeBase onReference={services.openReference} openSession={services.openSession} />
         ) : null}
       </div>
     </div>

@@ -277,7 +277,10 @@ try {
   a.failStart(false)
   assert.match(await a.tool('dispatch', dispatch), /本次范围：.*194.*卡 0/)
   assert.deepEqual(await activeIds(), [claim.id])
-  assert.deepEqual(a.visible(a.worker()), ['nightshift_server_claim'])
+  assert.deepEqual(a.visible(a.worker()).sort(), [
+    'nightshift_knowledge', 'nightshift_knowledge_read', 'nightshift_knowledge_search',
+    'nightshift_report', 'nightshift_server_claim', 'nightshift_status',
+  ])
   const original = a.worker()
   const update = (stepId, status) => ({ stepId, status, summary: `${stepId} ${status}` })
   await a.report({ kind: 'progress', summary: 'starting', steps: [update('start', 'running')] })
@@ -399,7 +402,10 @@ try {
   await router('plan_done')
   const nightPlan = (await b.api('state?sessionId=night')).plan.id
   await b.api('nightly', { action: 'confirm', planId: nightPlan })
-  assert.deepEqual(b.visible({ id: 'night' }), [])
+  const nightTools = b.visible({ id: 'night' })
+  assert.equal(nightTools.length, 30)
+  assert.ok(nightTools.includes('nightshift_schedule'))
+  assert.ok(!nightTools.some(name => name.startsWith('nightshift_server_') || name === 'nightshift_pause' || name === 'nightshift_report'))
   assert.doesNotMatch(await router('begin'), /nightshift_server_|登记/)
   assert.deepEqual(await activeIds(), beforeNight)
   const nightDispatch = { task_id: 'night-test', cards: { 190: ['3'] } }
@@ -410,7 +416,10 @@ try {
   await assert.rejects(router('dispatch', change), /previousCardsCleaned/)
   assert.match(await router('dispatch', { ...change, previousCardsCleaned: true }), /190.*卡 0/)
   assert.deepEqual(await activeIds(), beforeNight)
-  assert.deepEqual(b.visible(b.worker()), [])
+  assert.deepEqual(b.visible(b.worker()).sort(), [
+    'nightshift_knowledge', 'nightshift_knowledge_read', 'nightshift_knowledge_search',
+    'nightshift_report', 'nightshift_status',
+  ])
   await b.report({ kind: 'done', summary: 'cleaned', details: 'mock' })
   const nightTask = async () => (await b.api('state?sessionId=night')).plan.tasks[0]
   const current = b.worker()

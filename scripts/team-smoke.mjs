@@ -281,9 +281,11 @@ try {
   await b.api('overview') // A page refresh cannot silently advance the Router's edit base.
   await assert.rejects(b.tool('job_save', { job: job.id, doc: 'stale', note }), /已.*变化/)
   assert.equal((await b.api('overview')).jobs[0].doc, 'second version')
-  await a.tool('capabilities', { load: ['planning'] })
+  await a.tool('capabilities', { load: ['planning', 'jobs'] })
   assert.ok(!a.visible().includes('nightshift_job_save'))
   await a.tool('plan', { requirement: 'isolation', summary: 'snapshot' })
+  assert.ok(a.visible().includes('nightshift_job_read'))
+  assert.match(a.prompt(), /仅对关联作业的任务/)
   await a.tool('capabilities', { load: [] })
   assert.match(a.prompt(), /正式计划（/)
   assert.ok(a.visible().includes('nightshift_task_save'))
@@ -291,6 +293,7 @@ try {
   const task = async () => (await a.api('state?sessionId=alice')).plan.tasks[0]
   await a.tool('task_save', { id: 'test', title: 'test', goal: 'check', deliverables: ['test'], job: job.id, limitMinutes: 5,
     steps: steps('start', 'measure', 'clean', 'collect') })
+  assert.ok(a.visible().includes('nightshift_job_read'))
   await a.tool('plan_done')
   const planId = (await a.api('state?sessionId=alice')).plan.id
   await a.api('action', { action: 'confirm', sessionId: 'alice', planId })
@@ -428,6 +431,7 @@ try {
   await router('task_save', { id: 'night-test', title: note, why: note, job: nightJob.id, goal: note, deliverables: [note], limitMinutes: 3 })
   await router('schedule', { task: 'night-test', machines: ['190'], cards: { 190: 1 } })
   await router('plan_done')
+  assert.ok(b.visible({ id: 'night' }).includes('nightshift_job_read'))
   const nightPlan = (await b.api('state?sessionId=night')).plan.id
   await b.api('nightly', { action: 'confirm', planId: nightPlan })
   const nightTools = b.visible({ id: 'night' })
@@ -516,6 +520,35 @@ try {
   assert.equal(runs[0].origin.user, '张三')
   await b.api(`run?runId=${planId}`)
   assert.equal((await b.api('knowledge?q=first')).entries.length, 1)
+
+  // One continuous validation with a Worker, without a job or team definition changes.
+  await a.tool('capabilities', { load: ['planning'] })
+  const standalone = () => {
+    assert.ok(!a.visible().some(name => /^nightshift_(job|goal|feature)/.test(name)))
+    assert.doesNotMatch(a.prompt(), /先把要做的事规范化成作业|仅对关联作业的任务/)
+  }
+  standalone() // The previous linked plan has ended.
+  assert.match(a.prompt(), /无相反证据时默认可复用/)
+  const requirement = '独立验证：准备、连续八个场景、恢复'
+  await a.tool('plan', { requirement, summary: requirement })
+  const sequence = steps('prepare', ...Array.from({ length: 8 }, (_, i) => 'case' + i), 'restore')
+  await a.tool('task_save', { id: 'once', originalPrompt: requirement, title: requirement, goal: requirement,
+    deliverables: ['逐步证据与结论'], steps: sequence })
+  await a.tool('plan_done')
+  standalone()
+  const standalonePlan = (await a.api('state?sessionId=alice')).plan
+  assert.equal(standalonePlan.tasks.length, 1)
+  await a.api('action', { action: 'confirm', sessionId: 'alice', planId: standalonePlan.id })
+  await a.tool('begin')
+  standalone()
+  await a.tool('dispatch', { task_id: 'once', resources: single })
+  assert.match(a.prompt(a.worker()), /执行前按需核实/)
+  await a.report({ kind: 'done', summary: 'mock', steps: sequence.map(({ id }) => ({ stepId: id, status: 'done' })) })
+  await a.tool('accept', { task_id: 'once' })
+  const finished = await a.tool('finish', { report: 'mock' })
+  assert.doesNotMatch(finished, /nightshift_goal_save|nightshift_job_save/)
+  assert.deepEqual(a.visible(), core)
+  assert.equal((await a.api('overview')).jobs.find(item => item.id === job.id).runs.length, 1)
   assert.deepEqual(await names(), ['bob', '张三'])
   await close(server)
   const claimsFile = path.join(options.dir, 'claims.json')

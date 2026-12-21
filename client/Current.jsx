@@ -1,6 +1,7 @@
 import React from 'react'
 
 import { RUN_LABEL, taskTone } from './labels.js'
+import { EditableReport } from './LedgerEditor.jsx'
 import { TaskList } from './TaskCard.jsx'
 import { Badge, Clamp, Disclosure, Empty, Markdown, Time, plainLine, previewLine } from './ui.jsx'
 
@@ -90,7 +91,7 @@ function FinalReport({ text }) {
       </button>
       {folded
         ? <button type="button" className="nw-fold nw-final-preview" title="展开最终报告" onClick={() => setFolded(false)}>{previewLine(text)}</button>
-        : <Markdown text={text} />}
+        : <EditableReport field="runReport" label="最终报告" value={text}><Markdown text={text} /></EditableReport>}
     </section>
   )
 }
@@ -99,7 +100,7 @@ export function RunView({ run, services, parentSessionId, baselines = null, earl
   return (
     <>
       <RunSummary run={run} />
-      {run.finalReport ? <FinalReport text={run.finalReport} /> : null}
+      {run.finalReport ? <FinalReport text={run.finalReport} /> : <EditableReport field="runReport" label="最终报告" />}
       {run.status === 'stopped' ? <p className="nw-hint">已被停止，未完成的任务已取消。要再跑，在对话里告诉 Router。</p> : null}
       <Attention run={run} />
       <div className="nw-section-label">任务（{run.tasks.length}）</div>

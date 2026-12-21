@@ -5,6 +5,7 @@ import { currentPicture, evidenceRevision, foldLatest, isTableGoal, tableHead, t
 import { SERVICE, blanksOf, degradationBase, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
 import { request } from './api.js'
+import { LedgerEditor, HistoricalRun, EditableReport, useEdit, conditionEdit, definitionEdit, jobDocument, caseEdit, sourceOf, resultEdit, revisionEdit } from './LedgerEditor.jsx'
 import { RunView } from './Current.jsx'
 import { KnowledgeBase } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
@@ -141,7 +142,7 @@ function historyColumns(runs) {
         const column = columnFor(measured)
         const kept = column.goals[name] ??= { ...entry, revision: measured, rows: Object.create(null) }
         if (!kept.rows) continue
-        kept.rows[id] ??= row
+        kept.rows[id] ??= { ...row, revision: measured, executionId: run.executionId, runId: run.runId, ordinal: run.ordinal }
         touched.add(kept)
       }
       for (const goal of touched) Object.assign(goal, tableHead(goal.rows))
@@ -219,11 +220,13 @@ function InputChips({ inputs, title = '这次执行的输入' }) {
   )
 }
 
-function Conditions({ conditions }) {
+function Conditions({ job, jobs, features }) {
+  const bind = useEdit()
+  const { conditions } = job
   if (!conditions.length) return null
   return (
     <span className="nw-conds">
-      {conditions.map(item => <span key={item.name} className="nw-cond"><span className="nw-dim">{item.name}</span> {item.value}</span>)}
+      {conditions.map(item => <span key={item.name} className="nw-cond" {...bind(!job.archivedAt && (() => conditionEdit(job, item.name, tableOrder(jobs, features).values(item.name), features.find(entry => entry.name === item.name)?.blank)))}><span className="nw-dim">{item.name}</span> {item.value}</span>)}
     </span>
   )
 }
@@ -617,6 +620,9 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
     [jobs, archived, showArchived, filters, running, features])
   const filtered = needle || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
 
+  const bind = useEdit()
+  const conditionCell = (job, name) => bind(name && !job.archivedAt && (() => conditionEdit(job, name, order.values(name), features.find(item => item.name === name)?.blank)), JSON.stringify([job.id, 'condition', name]))
+  const metricCell = (job, name) => (line, metric) => bind(() => resultEdit(sourceOf(job, name, line.row), name, line, metric), JSON.stringify([job.id, 'metric', name, line.id, metric.name]))
   const visibleIds = shown.map(({ job }) => job.id)
   // Picked jobs go to the 夜航 in the table's order: as shown (folded rows in place), then any the filters now hide.
   const rowsOf = list => serviceRows(list, order).flatMap(service => service.groups.flatMap(group => group.rows))
@@ -764,7 +770,8 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                   <th scope="row" className="nw-jt-name" style={layout.first.style} data-frozen={layout.first.style ? '' : undefined}>
                     <div className="nw-jt-name-in">
                       <input type="checkbox" aria-label={`选中「${job.name}」`} checked={picked.includes(job.id)} onChange={() => togglePick(job.id)} />
-                      <button type="button" className="nw-link nw-jt-open" onClick={() => onOpenJob(job.id)} title={`${job.name}：查看历史、定义和执行记录`}>{firstCol ? conditionOf(job, firstCol) ?? '—' : job.name}</button>
+                      <span className="nw-jt-open" {...conditionCell(job, firstCol)} title={`${job.name} · 双击编辑条件`}>{firstCol ? conditionOf(job, firstCol) ?? '—' : job.name}</span>
+                      <button type="button" className="nw-link" onClick={() => onOpenJob(job.id)} title={`${job.name}：查看历史、定义和执行记录`} aria-label={`查看${job.name}详情`}>详情 ›</button>
                       {runningJobs.has(job.id) ? <Badge tone="brand">执行中</Badge> : null}
                       {job.archivedAt ? <Badge tone="muted">已归档</Badge> : null}
                       {service && isServiceFolded(service) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleService(service)} title={`展开这个${SERVICE}`}>另 {service.rows.length - 1} 个</button> : group && isGroupFolded(group) ? <button type="button" className="nw-link nw-dim nw-jt-more" onClick={() => toggleGroup(group)} title="展开这一组">另 {group.rows.length - 1} 个</button> : null}
@@ -775,7 +782,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                     const blank = conditionOf(job, name) === undefined ? order.valueOf(job, name) : ''
                     const style = layout.byKey.get(`c:${name}`).style
                     return (
-                      <td key={`c-${name}`} className="nw-jt-cond" style={style} data-frozen={style ? '' : undefined} title={blank ? `没写，就是「${blank}」` : conditionOf(job, name)}>
+                      <td key={`c-${name}`} {...conditionCell(job, name)} className="nw-jt-cond" style={style} data-frozen={style ? '' : undefined} title={blank ? `没写，就是「${blank}」` : conditionOf(job, name)}>
                         {conditionOf(job, name) ?? ''}
                       </td>
                     )
@@ -786,19 +793,20 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                     if (isTableGoal(goal)) {
                       return (
                         <td key={`g-${name}`} className={`nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`}>
-                          <TableGrid goal={goal} parts={layout.byKey.get(`g:${name}`).parts} grip={layout.grip} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} degrade={degradeOf(goal, job)} />
+                          <TableGrid goal={goal} parts={layout.byKey.get(`g:${name}`).parts} grip={layout.grip} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} degrade={degradeOf(goal, job)} editMetric={metricCell(job, name)} editCases={bind(!job.archivedAt && (() => caseEdit(job, goal)))} />
                         </td>
                       )
                     }
                     return (
-                      <td key={`g-${name}`} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.executionId)) : '这个作业没有这个目标'}>
+                      <td key={`g-${name}`} {...bind(own && latest[name] && (() => resultEdit(sourceOf(job, name, latest[name]), name)), JSON.stringify([job.id, 'goal', name]))} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.executionId)) : '这个作业没有这个目标'}>
                         {own ? <GoalValue result={latest[name]} /> : null}
                       </td>
                     )
                   })}
                   <td className="nw-jt-last">
                     {last ? <><Time value={last.endedAt} />{last.status === 'stopped' ? <span className="nw-dim"> · 已停止</span> : null}</> : <span className="nw-dim">还没跑过</span>}
-                    {last?.revision?.commit ? <div className="nw-dim nw-mono">{shortHash(last.revision.commit)}</div> : null}                  </td>
+                    {last?.revision?.commit || revisionEdit(last) ? <div className="nw-dim nw-mono" {...bind(last.tasks.length === 1 && (() => revisionEdit(last)))}>{shortHash(last.revision?.commit) || '版本未统一'}</div> : null}
+                  </td>
                   <td className="nw-jt-act">
                     {job.archivedAt
                       ? <button type="button" className="nw-btn" disabled={Boolean(archive.pending)} title="放回作业表：又能执行、加进夜航" onClick={() => setArchived([job], false)}>取消归档</button>
@@ -880,6 +888,7 @@ function DeclinedList({ declined, features, undo }) {
  * Two column heads picked side by side show every goal's before and after.
  */
 function History({ job, onOpenRun }) {
+  const bind = useEdit()
   const columns = React.useMemo(() => historyColumns(job.runs), [job.runs])
   const rows = React.useMemo(() => goalRows(job, columns), [job, columns])
   const [onlyChanged, setOnlyChanged] = React.useState(false)
@@ -943,7 +952,7 @@ function History({ job, onOpenRun }) {
                       title={resultTitle(row.name, result, result ? ranWith(job, result.executionId) : '')}
                     >
                       {result ? (
-                        <button type="button" className="nw-hcell-btn" onClick={() => setFocus(on ? null : { key: column.key, name: row.name })}>
+                        <button type="button" className="nw-hcell-btn" {...bind(!result.rows && (() => resultEdit(sourceOf(job, row.name, result), row.name)), JSON.stringify([job.id, column.key, row.name]))} onClick={event => setFocus(on && event.detail < 2 ? null : { key: column.key, name: row.name })}>
                           <GoalValue result={result} delta={delta} />
                         </button>
                       ) : <span className="nw-gval-none">—</span>}
@@ -956,8 +965,8 @@ function History({ job, onOpenRun }) {
         </table>
       </div>
       {onlyChanged && shown.length === 0 ? <p className="nw-hint">各目标在这些 commit 之间都没有变化。</p> : null}
-      {focused?.column && focused.row ? (
-        <CellDetail name={focused.row.name} column={focused.column} onOpenRun={onOpenRun} onClose={() => setFocus(null)} />
+      {focused?.column && focused.row && focused.column.goals[focused.row.name] ? (
+        <CellDetail job={job} name={focused.row.name} column={focused.column} onOpenRun={onOpenRun} onClose={() => setFocus(null)} />
       ) : null}
       {pickedColumns.length === 2 ? <Compare rows={rows} a={pickedColumns[0]} b={pickedColumns[1]} onOpenRun={onOpenRun} onClear={() => setPicked([])} /> : null}
       {pickedColumns.length === 1 ? <p className="nw-hint">再点一个 commit 的表头，并排对比两者。</p> : null}
@@ -969,8 +978,14 @@ function columnLabel(column) {
   return column.commit ? shortHash(column.commit) : '无 commit'
 }
 
-function CellDetail({ name, column, onOpenRun, onClose }) {
+function CellDetail({ job, name, column, onOpenRun, onClose }) {
+  const bind = useEdit()
   const result = column.goals[name]
+  const lines = Object.entries(result.rows ?? {}).map(([id, row]) => ({ id, row, key: row.key ?? { 测试集: id } }))
+  const keys = uniq(lines.flatMap(line => Object.keys(line.key))).map(name => ({ name }))
+  const definition = job.goals.find(goal => goal.name === name)
+  const metrics = uniq([...lines.flatMap(line => Object.keys(line.row.values ?? {})), ...(definition?.metrics ?? []).map(item => item.name)]).map(name => definition?.metrics?.find(item => item.name === name) ?? { name })
+  const table = { name, keys, metrics }
   return (
     <section className="nw-card nw-cell-detail">
       <div className="nw-card-head">
@@ -979,9 +994,19 @@ function CellDetail({ name, column, onOpenRun, onClose }) {
         <span className="nw-dim"><Time value={result.endedAt} /></span>
         <button type="button" className="nw-x" onClick={onClose} aria-label="关闭">×</button>
       </div>
-      <div className="nw-cell-value">{result.value}{typeof result.number === 'number' ? <span className="nw-dim">（数值 {result.number}）</span> : null}</div>
-      {result.note ? <Markdown text={result.note} /> : <p className="nw-hint">没有说明。</p>}
-      <button type="button" className="nw-link" onClick={() => onOpenRun(result.runId)}>查看这一次执行 ›</button>
+      {lines.length ? <>
+        <div className="nw-table-wrap"><TableGrid goal={table} lines={lines} showRevision editMetric={(line, metric) => bind(() => resultEdit(sourceOf(job, name, line.row), name, line, metric))} /></div>
+        {uniq(lines.map(line => line.row.executionId)).map(id => {
+          const run = job.runs.find(item => item.executionId === id)
+          return run && <div key={id}><button type="button" className="nw-link" onClick={() => onOpenRun(run.runId)}>查看第 {run.ordinal} 次执行 ›</button></div>
+        })}
+      </> : <>
+        <div {...bind(() => resultEdit(sourceOf(job, name, result), name))}>
+          <div className="nw-cell-value">{result.value}{typeof result.number === 'number' ? <span className="nw-dim">（数值 {result.number}）</span> : null}</div>
+          {result.note ? <Markdown text={result.note} /> : <p className="nw-hint">没有说明。</p>}
+        </div>
+        <button type="button" className="nw-link" onClick={() => onOpenRun(result.runId)}>查看这一次执行 ›</button>
+      </>}
     </section>
   )
 }
@@ -1056,6 +1081,8 @@ function DegradationLine({ goal, job, jobs, features }) {
 }
 
 function Definition({ job, jobs, features }) {
+  const bind = useEdit()
+  const goalProps = goal => bind(!old.has(goal.name) && (() => definitionEdit(goal)))
   const last = lastInputs(job)
   const old = new Set((job.old?.goals ?? []).map(goal => goal.name))
   return (
@@ -1066,7 +1093,7 @@ function Definition({ job, jobs, features }) {
           <ul className="nw-goal-list">
             {job.inputs.map(item => (
               <li key={item.name}>
-                <strong>{item.name}</strong><span className="nw-dim">（条件 {item.condition}）：{item.input}</span>
+                <span {...bind(() => definitionEdit(features.find(feature => feature.name === item.name), true))}><strong>{item.name}</strong><span className="nw-dim">（条件 {item.condition}）：{item.input}</span></span>
                 {last[item.name] ? <span className="nw-dim"> · 上一次用的 <InputChips inputs={{ [item.name]: last[item.name] }} /></span> : null}
               </li>
             ))}
@@ -1079,11 +1106,11 @@ function Definition({ job, jobs, features }) {
           <ul className="nw-goal-list">
             {job.goals.map(goal => (
               <li key={goal.name}>
-                <strong>{goal.name}</strong>{goal.note ? <span className="nw-dim">：{goal.note}</span> : null}
+                <span {...goalProps(goal)}><strong>{goal.name}</strong>{goal.note ? <span className="nw-dim">：{goal.note}</span> : null}</span>
                 {old.has(goal.name) ? <> <Badge tone="warn">旧目标</Badge><span className="nw-dim"> 迁移前作业自带的，团队目标里还没有</span></> : null}
                 {goal.when?.length ? <span className="nw-dim"> · 只用于 {goal.when.map(rule => `${rule.name} 为 ${rule.values.join(' 或 ')}`).join('，并且 ')}</span> : null}
                 {isTableGoal(goal) ? (
-                  <div className="nw-dim nw-goal-rows">
+                  <div className="nw-dim nw-goal-rows" {...bind(!job.archivedAt && !old.has(goal.name) && (() => caseEdit(job, goal)))}>
                     {listedRows(goal).length ? `这个作业测的行（${tableKeys(goal).map(column => column.name).join(' · ')}）：${listedRows(goal).join('、')}${goal.open ? '；也接受没列的行' : ''}` : '这个作业没列行，测了什么就记什么'}
                   </div>
                 ) : null}
@@ -1091,7 +1118,7 @@ function Definition({ job, jobs, features }) {
                 {goal.doc ? (
                   <details className="nw-goal-how">
                     <summary>怎么测</summary>
-                    <Markdown text={goal.doc} />
+                    <div {...goalProps(goal)}><Markdown text={goal.doc} /></div>
                   </details>
                 ) : null}
               </li>
@@ -1101,7 +1128,7 @@ function Definition({ job, jobs, features }) {
       </section>
       <section className="nw-card">
         <div className="nw-card-head"><h3>作业文档</h3></div>
-        {job.doc ? <Markdown text={job.doc} /> : <p className="nw-hint">空。</p>}
+        <div {...bind(!job.archivedAt && (() => jobDocument(job)))}>{job.doc ? <Markdown text={job.doc} /> : <p className="nw-hint">空。</p>}</div>
       </section>
       <section className="nw-card">
         <div className="nw-card-head"><h3>更新记录</h3><span className="nw-dim">现在是 v{job.version}</span></div>
@@ -1174,7 +1201,7 @@ function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, rerun, he
           </span>
         </div>
         <div className="nw-row nw-job-meta">
-          <Conditions conditions={job.conditions} />
+          <Conditions job={job} jobs={jobs} features={features} />
           {job.old ? <span className="nw-dim" title="迁移到团队目标以前的名称；迁移完就不再显示">原名 {job.old.name}</span> : null}
         </div>
       </section>
@@ -1192,25 +1219,24 @@ function JobPage({ job, jobs, features, tab, setTab, onOpenRun, runBy, rerun, he
   )
 }
 
-function RunDetail({ runId, targetTaskId, openSession, sessionLabel }) {
+function RunDetail({ runId, targetTaskId, openSession, sessionLabel, editBase }) {
   const [detail, setDetail] = React.useState(null)
   const [error, setError] = React.useState(null)
   React.useEffect(() => {
     let cancelled = false
-    setDetail(null)
     setError(null)
     request(`/run?runId=${encodeURIComponent(runId)}`).then(
       data => { if (!cancelled) setDetail(data) },
-      cause => { if (!cancelled) setError(cause.message) },
+      cause => { if (!cancelled) { setError(cause.message); setDetail(null) } },
     )
     return () => { cancelled = true }
-  }, [runId])
+  }, [runId, editBase])
   return (
     <>
       {error ? <p className="nw-error-text">{error}</p> : null}
       {!detail && !error ? <p className="nw-hint">正在读取…</p> : null}
       {detail ? (
-        <>
+        <HistoricalRun.Provider value={detail.shared && detail.editBase ? detail : null}>
           <section className="nw-card">
             <div className="nw-card-head">
               <h3>计划</h3>
@@ -1221,10 +1247,10 @@ function RunDetail({ runId, targetTaskId, openSession, sessionLabel }) {
                 ) : null}
               </span>
             </div>
-            <Markdown text={detail.summary} />
+            <EditableReport field="runSummary" label="整轮摘要" value={detail.summary}><Markdown text={detail.summary} /></EditableReport>
           </section>
           <RunView run={detail} targetTaskId={targetTaskId} services={null} parentSessionId={detail.mine === false ? null : detail.sessionId} />
-        </>
+        </HistoricalRun.Provider>
       ) : null}
     </>
   )
@@ -1418,7 +1444,7 @@ export function NightshiftOverview(props) {
   let main
   if (error || data?.connected === false) main = <Empty title={error || '尚未连接团队服务'}><Button small onClick={() => setSection('knowledge')}>打开知识库，配置团队连接</Button></Empty>
   else if (!data) main = <p className="nw-hint">正在读取…</p>
-  else if (place.runId) main = <RunDetail key={place.runId} runId={place.runId} targetTaskId={place.targetTaskId} openSession={openSession} sessionLabel={sessionLabel} />
+  else if (place.runId) main = <RunDetail key={place.runId} editBase={data.editBase} runId={place.runId} targetTaskId={place.targetTaskId} openSession={openSession} sessionLabel={sessionLabel} />
   else if (place.jobId && place.jobId !== OTHER && !job) main = <Empty title="未找到引用的作业">{place.jobId} · <button type="button" className="nw-link" onClick={() => go({ jobId: null })}>返回作业表</button></Empty>
   else if (place.jobId === OTHER) {
     main = data.other.length
@@ -1471,7 +1497,7 @@ export function NightshiftOverview(props) {
         ) : null}
         {data?.connected && !error && !place.jobId && !place.runId ? <ServerStrip onOpen={() => setSection('servers')} /> : null}
         {data ? <Running items={data.running} jobName={jobName} openSession={openSession} sessionLabel={sessionLabel} onError={setJobError} /> : null}
-        {main}
+        <LedgerEditor data={data}>{main}</LedgerEditor>
         {data && !place.jobId && !place.runId ? <DeclinedList declined={data.declined ?? []} features={data.features ?? []} undo={undo} /> : null}
       </div>
       )}

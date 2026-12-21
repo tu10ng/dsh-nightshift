@@ -4,6 +4,7 @@ import { inScope, listedRows, scopeEntry } from '../lib/scope.js'
 import { evidenceRevision, isTableGoal } from '../lib/table-goal.js'
 import { useSessionActivity } from './api.js'
 import { GOAL_LABEL, RESULT_LABEL, STEP_LABEL, goalTone, taskBadge } from './labels.js'
+import { EditableReport, HistoricalRun, useEdit, resultEdit, revisionEdit } from './LedgerEditor.jsx'
 import { TableGrid, runLines } from './TableGoal.jsx'
 import { Badge, Clamp, Disclosure, Markdown, Time, plainLine, previewLine } from './ui.jsx'
 
@@ -328,7 +329,13 @@ function GoalDots({ results = {} }) {
  * its grid: the cases this run tested against their latest earlier results,
  * the others carried over from `earlier`.
  */
-function GoalTable({ results = {}, revision = null, goals = [], earlier = null }) {
+function GoalTable({ task, results = {}, revision = null, goals = [], earlier = null }) {
+  const detail = React.useContext(HistoricalRun)
+  const bind = useEdit()
+  const source = detail && task.status === 'accepted' && task.job ? {
+    run: { runId: detail.id, endedAt: detail.endedAt, editBase: detail.editBase },
+    task: { id: task.id, title: task.title, goals: results, revision, status: task.status },
+  } : null
   const entries = Object.entries(results ?? {})
   if (entries.length === 0 && !revision) return null
   return (
@@ -340,20 +347,20 @@ function GoalTable({ results = {}, revision = null, goals = [], earlier = null }
           return (
             <div key={name} className="nw-goalgrid">
               <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
-              <TableGrid goal={goal} lines={runLines(goal, result, earlier?.[name], measured)} showRevision />
+              <TableGrid goal={goal} lines={runLines(goal, result, earlier?.[name], measured)} showRevision editMetric={(line, metric) => bind(source && !line.stale && (() => resultEdit(source, name, line, metric)))} />
               {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
             </div>
           )
         }
         return (
-          <div key={name} className="nw-goalrow">
+          <div key={name} className="nw-goalrow" {...bind(source && !result.rows && (() => resultEdit(source, name)))}>
             <span className="nw-goalname"><i className={`nw-gdot nw-tone-${goalTone(result.status)}`} />{name}</span>
             <span className="nw-goalvalue">{result.value} <span className="nw-dim nw-mono" title={measured?.commit}>{measured?.commit ? `${measured.branch ? `${measured.branch}@` : ''}${measured.commit.slice(0, 10)}` : '版本未知'}</span></span>
             {result.note ? <span className="nw-goalnote" title={result.note}>{plainLine(result.note)}</span> : null}
           </div>
         )
       })}
-      {entries.length === 0 && revision?.commit ? <div className="nw-dim nw-mono">代码 {revision.branch ? `${revision.branch}@` : ''}{revision.commit.slice(0, 10)}</div> : null}
+      {entries.length === 0 && revision?.commit ? <div className="nw-dim nw-mono" {...bind(source && (() => ({ ...revisionEdit({ ...source.run, tasks: [source.task] }), base: detail.editBase })))}>代码 {revision.branch ? `${revision.branch}@` : ''}{revision.commit.slice(0, 10)}</div> : null}
     </div>
   )
 }
@@ -399,13 +406,13 @@ function ResultBox({ task, folded = false, onUnfold, earlier = null }) {
             <span className="nw-dim nw-push"><Time value={result.at} /></span>
           </div>
           {result.synthetic ? <p className="nw-hint">Worker 没有主动汇报，以下是它结束时的回答。</p> : null}
-          <GoalTable results={displayedGoals} revision={displayedRevision} goals={task.job?.goals ?? []} earlier={earlier} />
-          <Markdown text={result.summary} />
+          <GoalTable task={task} results={displayedGoals} revision={displayedRevision} goals={task.job?.goals ?? []} earlier={earlier} />
+          <EditableReport task={task} field="summary" label="任务摘要" value={result.summary}><Markdown text={result.summary} /></EditableReport>
           {result.details && result.details !== result.summary ? (
             <Disclosure summary="完整结果">
-              <div className="nw-scrollbox"><Markdown text={result.details} /></div>
+              <div className="nw-scrollbox"><EditableReport task={task} field="report" label="任务报告" value={result.details}><Markdown text={result.details} /></EditableReport></div>
             </Disclosure>
-          ) : null}
+          ) : <EditableReport task={task} field="report" label="任务报告" value={result.details} />}
           {result.artifacts?.length ? (
             <ul className="nw-artifacts">
               {result.artifacts.map((item, index) => <li key={index}><span>{item.label}</span><code>{item.target}</code></li>)}

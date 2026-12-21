@@ -545,7 +545,42 @@ try {
   const runs = (await b.api('overview')).jobs.find(item => item.id === job.id).runs
   assert.equal(runs.length, 1)
   assert.equal(runs[0].origin.user, '张三')
-  await b.api(`run?runId=${planId}`)
+  {
+    const detail = await b.api(`run?runId=${planId}`)
+    // A page draft and a Router read must survive unrelated background refreshes
+    // without being silently rebased onto another member's changes.
+    const edit = (host, base, action, input, status) => host.api('edit', { base, action, input }, status)
+    const patch = { runId: planId, taskId: 'test', report: '复测证据已核对' }
+    await a.tool('capabilities', { load: ['history'] })
+    await a.tool('history', { run_id: planId })
+    const updated = await edit(b, detail.editBase, 'editResults', patch)
+    assert.notEqual(updated.editBase, detail.editBase)
+    await edit(b, detail.editBase, 'editResults', patch, 409)
+    await a.api('overview')
+    const correction = { run_id: planId, task_id: 'test', report: '更新团队记录', reason: '核对执行过程' }
+    await assert.rejects(a.tool('result_edit', correction), /已.*变化/)
+    assert.match(await a.tool('history', { run_id: planId, task_id: 'test' }), /复测证据已核对/)
+    await a.tool('result_edit', correction)
+    const page = await b.api('edit', { action: 'changes', limit: 2 })
+    const [routerEdit, manualEdit] = page.changes
+    assert.equal(routerEdit.user, '张三')
+    assert.equal(routerEdit.source, 'router')
+    assert.equal(routerEdit.before.report, patch.report)
+    assert.equal(manualEdit.source, 'page')
+    assert.equal(manualEdit.user, 'bob')
+    assert.equal(manualEdit.canRestore, false)
+    assert.match(await a.tool('changes', { change_id: routerEdit.id }), /更新团队记录/)
+    const latest = (await b.api('overview')).editBase
+    await b.api('edit', { action: 'restore', base: latest, id: manualEdit.id }, 409)
+    const reverted = await b.api('edit', { action: 'restore', base: latest, id: routerEdit.id })
+    assert.match(await a.tool('history', { run_id: planId, task_id: 'test' }), /复测证据已核对/)
+    const changedJob = await edit(b, reverted.editBase, 'saveJob', { job: job.id, doc: '页面维护文档' })
+    assert.equal((await a.api('overview')).jobs.find(item => item.id === job.id).doc, '页面维护文档')
+    const [jobEdit, undo] = (await b.api('edit', { action: 'changes', limit: 2 })).changes
+    assert.equal(undo.restoredFrom, routerEdit.id)
+    await b.api('edit', { action: 'restore', base: changedJob.editBase, id: jobEdit.id })
+    assert.equal((await a.api('overview')).jobs.find(item => item.id === job.id).doc, 'second version')
+  }
   assert.equal((await b.api('knowledge?q=first')).entries.length, 1)
 
   // One continuous validation with a Worker, without a job or team definition changes.
@@ -596,6 +631,9 @@ try {
   assert.deepEqual(await activeIds(), ['keep'])
   assert.deepEqual((await post('history', { machine: '189' })).items.map(row => row.id).sort(), ['legacy-router', 'legacy-task'])
   const migrated = await createTeamClient({ dir: root, logger })
+  assert.match(await a.tool('capabilities', { load: ['history'] }), /history/)
+  assert.match(await a.tool('history', { run_id: planId, task_id: 'test' }), /复测证据已核对/)
+  assert.ok((await a.api('edit', { action: 'changes' })).changes.some(entry => entry.restoredFrom && entry.source === 'page'))
   assert.deepEqual(await migrated.check(), alice)
   assert.deepEqual(JSON.parse(await readFile(connectionFile, 'utf8')), { version: 2, ...connection })
   assert.deepEqual(JSON.parse(await readFile(membersFile, 'utf8')), { version: 2, id, members })

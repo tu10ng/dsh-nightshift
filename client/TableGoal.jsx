@@ -85,7 +85,7 @@ function DegradationCell({ goal, degrade, line, name }) {
  * tooltip does). `degrade` adds a 劣化 column for each metric the goal
  * compares with its group's base job.
  */
-export function TableGrid({ goal, lines, folded = false, sources = true, showRevision = false, degrade = null, parts, grip }) {
+export function TableGrid({ goal, lines, folded = false, sources = true, showRevision = false, degrade = null, parts, grip, editMetric, editCases }) {
   const keys = tableKeys(goal)
   if (folded) {
     return (
@@ -128,7 +128,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true, showRev
         {lines.map((line, at) => (
           <tr key={line.id} className={line.stale ? 'nw-tg-stale' : line.row ? '' : 'nw-tg-none'} title={rowTitle(line)}>
             {keys.map((column, index) => (
-              <th key={column.name} scope={index === 0 ? 'row' : undefined} className={`nw-tg-key${index === keys.length - 1 ? ' nw-tg-key-last' : ''}`}>
+              <th key={column.name} {...editCases} scope={index === 0 ? 'row' : undefined} className={`nw-tg-key${index === keys.length - 1 ? ' nw-tg-key-last' : ''}`}>
                 {index === 0 ? <i className={`nw-gdot nw-tone-${line.row ? goalTone(line.row.status) : 'muted'}`} /> : null}
                 {repeats(lines, at, keys, index) && index < keys.length - 1 ? '' : line.key[column.name]}
               </th>
@@ -137,14 +137,14 @@ export function TableGrid({ goal, lines, folded = false, sources = true, showRev
               const value = line.row?.values?.[metric.name]
               const change = line.before ? metricChange(value, line.before.values?.[metric.name], metric.better) : null
               return (
-                <td key={metric.name} className="nw-tg-num">
+                <td key={metric.name} className="nw-tg-num" {...(line.row && editMetric?.(line, metric))}>
                   {typeof value === 'number' ? value : line.row ? '' : '—'}
                   {change ? <span className={`nw-tg-delta nw-tg-${change.tone}`}>{change.up ? '↑' : '↓'}{change.text}</span> : null}
                 </td>
               )
             })}
             {degrade ? goal.degradation.metrics.map(name => <DegradationCell key={`d-${name}`} goal={goal} degrade={degrade} line={line} name={name} />) : null}
-            {showRevision ? <td className="nw-tg-src nw-mono" title={line.row?.revision?.commit}>{line.row ? shortHash(line.row.revision?.commit) || '未知' : '—'}</td> : null}
+            {showRevision ? <td className="nw-tg-src nw-mono" {...(line.row && goal.metrics.length && editMetric?.(line, goal.metrics[0], true))} title={line.row?.revision?.commit}>{line.row ? shortHash(line.row.revision?.commit) || '未知' : '—'}</td> : null}
             {carried ? <td className="nw-tg-src">{line.stale ? `沿用${sourceLabel(line.row)}` : ''}</td> : null}
           </tr>
         ))}

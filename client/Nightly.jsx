@@ -644,7 +644,7 @@ function Decision({ decision, prs, showWhy = true }) {
   )
 }
 
-function PrLink({ pr }) {
+export function PrLink({ pr }) {
   const label = `${pr.repo || ''}#${pr.number}`
   return /^https?:\/\//i.test(pr.url) ? <a className="nw-link" href={pr.url} title={pr.title} target="_blank" rel="noreferrer">{label}</a> : <span>{label}</span>
 }

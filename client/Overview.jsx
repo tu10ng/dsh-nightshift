@@ -9,6 +9,7 @@ import { LedgerEditor, HistoricalRun, EditableReport, useEdit, conditionEdit, de
 import { RunView } from './Current.jsx'
 import { KnowledgeBase } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
+import { useCellHistory } from './CellHistory.jsx'
 import { WorkOrder } from './WorkOrder.jsx'
 import { ServerPage, ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
@@ -24,6 +25,7 @@ import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from '
  *   and the goals, cells the latest accepted result of each goal. Filters and
  *   sorting are the user's; picked jobs go to a shared 作业单 editor;
  *   导出 Excel saves the filtered jobs as a workbook (`jobTableExport.js`).
+ *   A click on a result opens what it was before (`CellHistory.jsx`).
  * - A job: its history laid out by commit (rows are goals, columns are the
  *   commits its runs ran on), its definition, and its runs.
  * - 其他: runs filed under no job.
@@ -436,7 +438,7 @@ function PickFilter({ label, values, picked, onChange, open, onOpen }) {
  * Archived jobs are hidden until asked for, each visit; shown, they stand
  * greyed among the others. Picked jobs are archived or taken back at once.
  */
-function JobTable({ jobs, archived, held, features, running, other, onOpenJob, onOpenOther, rerun, gaps, broken, fill, archive }) {
+function JobTable({ jobs, archived, held, features, running, other, onOpenJob, onOpenRun, onOpenOther, rerun, gaps, broken, fill, archive }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
   const [showArchived, setShowArchived] = React.useState(false)
@@ -514,8 +516,10 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const filtered = needle || Object.values(filters.conditions).some(values => values.length) || filters.goal !== 'all'
 
   const bind = useEdit()
+  const past = useCellHistory({ jobs: everyJob, onOpenRun })
   const conditionCell = (job, name) => bind(name && !job.archivedAt && (() => conditionEdit(job, name, order.values(name), features.find(item => item.name === name)?.blank)), JSON.stringify([job.id, 'condition', name]))
-  const metricCell = (job, name) => (line, metric) => bind(() => resultEdit(sourceOf(job, name, line.row), name, line, metric), JSON.stringify([job.id, 'metric', name, line.id, metric.name]))
+  const metricCell = (job, name) => (line, metric) => past.bind(bind(() => resultEdit(sourceOf(job, name, line.row), name, line, metric), JSON.stringify([job.id, 'metric', name, line.id, metric.name])), job, name, line, metric)
+  const goalCell = (job, name, result) => result && past.bind(bind(() => resultEdit(sourceOf(job, name, result), name), JSON.stringify([job.id, 'goal', name])), job, name)
   const visibleIds = shown.map(({ job }) => job.id)
   // Picked jobs go to the 作业单 in the table's order: as shown (folded rows in place), then any the filters now hide.
   const rowsOf = list => serviceRows(list, order).flatMap(service => service.groups.flatMap(group => group.rows))
@@ -568,7 +572,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
         {manyServices.length ? <button type="button" className="nw-link" title={`同一个${SERVICE}的作业是一组`} onClick={() => setServiceFolds(allServicesFolded ? foldedServices.filter(key => !manyServices.some(service => service.key === key)) : [...foldedServices, ...manyServices.map(service => service.key)])}>{allServicesFolded ? `${SERVICE}全部展开` : `${SERVICE}全部折叠`}</button> : null}
         {groups.length ? <button type="button" className="nw-link" title={`别的条件都相同、只差${order.inGroup.join('、')}的作业是一组`} onClick={() => setFolds(allFolded ? foldedGroups.filter(key => !groups.some(group => group.key === key)) : [...foldedGroups, ...groups.map(group => group.key)])}>{allFolded ? '全部展开' : '全部折叠'}</button> : null}
         {layout.reset ? <button type="button" className="nw-link" onClick={layout.reset}>恢复默认列宽</button> : null}
-        <span className="nw-dim nw-push">显示 {visible.length}/{listed.length} 个作业</span>
+        <span className="nw-dim nw-push">点结果看历史 · 显示 {visible.length}/{listed.length} 个作业</span>
         <button
           type="button"
           className="nw-btn"
@@ -684,7 +688,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                       )
                     }
                     return (
-                      <td key={`g-${name}`} {...bind(own && latest[name] && (() => resultEdit(sourceOf(job, name, latest[name]), name)), JSON.stringify([job.id, 'goal', name]))} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.executionId)) : '这个作业没有这个目标'}>
+                      <td key={`g-${name}`} {...goalCell(job, name, own && latest[name])} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.executionId)) : '这个作业没有这个目标'}>
                         {own ? <GoalValue result={latest[name]} /> : null}
                       </td>
                     )
@@ -704,6 +708,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
           </table>
         </div>
       )}
+      {past.layer}
       {other.length ? (
         <button type="button" className="nw-ov-other" onClick={onOpenOther}>
           <strong>其他</strong>
@@ -1328,7 +1333,7 @@ export function NightshiftOverview(props) {
   } else if (jobs.length === 0 && archived.length === 0 && data.other.length === 0) {
     main = <Empty title="还没有作业"><button type="button" className="nw-btn" disabled={!!asking} onClick={() => rerun.ask([])}>＋ 作业单</button>在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} archived={archived} held={data.held ?? {}} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} archive={archive} />
+    main = <JobTable jobs={jobs} archived={archived} held={data.held ?? {}} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenRun={run => go({ jobId: null, runId: run.runId, targetTaskId: run.taskId })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} archive={archive} />
   }
 
   return (

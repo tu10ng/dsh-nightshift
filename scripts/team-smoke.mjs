@@ -329,7 +329,7 @@ try {
   assert.equal(edited.steps[2].status, 'pending')
   const workerStatus = () => a.tool('status', {}, original)
   assert.match(await workerStatus(), /verify/)
-  await assert.rejects(a.tool('dispatch', { task_id: 'test', wrapUp: true }), /提前结束/)
+  await assert.rejects(a.tool('dispatch', { task_id: 'test', wrapUp: true, resume: true }), /收尾不能/)
   // The collector sees a running service on card 0. Only an explicit declaration identifies its user.
   await a.tool('server_claim', { resources: single, purpose: 'Worker 服务已启动' }, a.worker())
   const active = (await snapshot()).claims.find(row => row.source === 'service')
@@ -605,7 +605,28 @@ try {
   standalone()
   await a.tool('dispatch', { task_id: 'once', resources: single })
   assert.match(a.prompt(a.worker()), /执行前按需核实/)
-  await a.report({ kind: 'done', summary: 'mock', steps: sequence.map(({ id }) => ({ stepId: id, status: 'done' })) })
+  // Stop one running task and skip one pending task, without ending the plan.
+  const continuing = a.worker()
+  for (const id of ['cleanup', 'pending']) {
+    await a.tool('task_save', { id, title: id, originalPrompt: id, goal: id, deliverables: ['记录'], limitMinutes: 5, reason: '追加验证' })
+  }
+  await a.tool('dispatch', { task_id: 'cleanup' })
+  const stopping = a.worker()
+  const prior = a.interrupts.length
+  await a.tool('dispatch', { task_id: 'cleanup', wrapUp: true })
+  assert.deepEqual(a.interrupts.slice(prior), [stopping.id])
+  const localId = a.messages.at(-1).text.match(/wrapUpId=([a-f0-9-]{36})/)?.[1]
+  assert.ok(localId)
+  await a.tool('skip', { task_id: 'pending', reason: '不再下发' })
+  await assert.rejects(a.tool('dispatch', { task_id: 'cleanup', restart: true }), /收尾/)
+  await assert.rejects(a.report(cleanup), /wrapUpId/)
+  await a.report({ ...cleanup, wrapUpId: localId })
+  assert.match(await a.tool('status'), /其中 cleanup 交的是做完了的收尾报告/)
+  assert.match(await a.tool('skip', { task_id: 'cleanup', reason: '已核实清理' }), /收尾报告留在任务里/)
+  const mixed = (await a.api('state?sessionId=alice')).plan
+  assert.ok(!mixed.earlyFinishRequestedAt)
+  assert.deepEqual(mixed.tasks.map(t => t.status), ['running', 'skipped', 'skipped'])
+  await a.tool('report', { kind: 'done', summary: 'mock', steps: sequence.map(({ id }) => ({ stepId: id, status: 'done' })) }, continuing)
   await a.tool('accept', { task_id: 'once' })
   const finished = await a.tool('finish', { report: 'mock' })
   assert.doesNotMatch(finished, /nightshift_goal_save|nightshift_job_save/)

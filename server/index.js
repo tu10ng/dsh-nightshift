@@ -3,6 +3,7 @@ import path from 'node:path'
 import { ledgerDomain } from '../lib/team-ledger.js'
 import { knowledgeDomain } from '../lib/team-knowledge.js'
 import { settingsDomain } from '../lib/team-settings.js'
+import { submissionsDomain } from '../lib/team-submissions.js'
 import { createResources } from './resources.js'
 import { teamHttp } from './http.js'
 
@@ -69,6 +70,7 @@ export async function createTeamServer({ dir = '.nightwatch-server', logger = co
       ledger,
       knowledge: await knowledgeDomain({ ...options, ledger }),
       settings: await settingsDomain(options),
+      submissions: await submissionsDomain(options),
     }
     const server = await teamHttp({ dir, logger, domains })
     const resources = await createResources(options)

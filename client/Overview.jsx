@@ -9,7 +9,7 @@ import { LedgerEditor, HistoricalRun, EditableReport, useEdit, conditionEdit, de
 import { RunView } from './Current.jsx'
 import { KnowledgeBase } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
-import { ScopeGrid, pickable } from './Scope.jsx'
+import { WorkOrder } from './WorkOrder.jsx'
 import { ServerPage, ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { useJobColumns } from './JobColumns.jsx'
@@ -22,7 +22,7 @@ import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from '
  *
  * - 作业表: every job in one table; columns are the service, the conditions
  *   and the goals, cells the latest accepted result of each goal. Filters and
- *   sorting are the user's; picked jobs become a 夜航 of their own (创建夜航);
+ *   sorting are the user's; picked jobs go to a shared 作业单 editor;
  *   导出 Excel saves the filtered jobs as a workbook (`jobTableExport.js`).
  * - A job: its history laid out by commit (rows are goals, columns are the
  *   commits its runs ran on), its definition, and its runs.
@@ -30,11 +30,7 @@ import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from '
  *
  * The page shows what the ledger holds and judges nothing: a cell is marked
  * when its verdict differs from the commit before, and numbers show their
- * change, but whether that is a regression is the Router's call. Its actions
- * are 重新执行, which hands one job to a new Router Session (with what the
- * user filled in for the inputs it asks and what it tests), 创建夜航, which
- * adds the picked jobs to the night on the 夜航 section, and deleting or
- * restoring a job (its history stays).
+ * change, but whether that is a regression is the Router's call. The 作业单 can go to a new Router Session or the shared night.
  */
 
 const ROOT = '/api/nightshift'
@@ -252,110 +248,7 @@ function Sparkline({ points }) {
 }
 
 function RerunButton({ job, rerun }) {
-  const busy = rerun.pending === job.id
-  return (
-    <button type="button" className="nw-btn" disabled={Boolean(rerun.pending)} onClick={() => rerun.ask([job])} title={`新开一个会话，让 Router 按这个作业出计划；你在那个会话里确认后才执行${job.inputs?.length ? '。先填这一次的输入' : ''}${pickable(job) ? '，可以只测其中几个目标或几行' : ''}`}>
-      {busy ? <span className="nw-spin" aria-hidden="true" /> : null}
-      重新执行
-    </button>
-  )
-}
-
-/**
- * 重新执行: the Host opens a new Router Session for the job (the endpoint takes several), what
- * the user gave for their inputs and what each is to test (its scope), the
- * page switches to it. Jobs that ask inputs, or have goals or rows to pick
- * from, go through the form first (`asking`). `pending` is the job's id.
- */
-function useRerun(openSession) {
-  const [pending, setPending] = React.useState(null)
-  const [error, setError] = React.useState(null)
-  const [asking, setAsking] = React.useState(null)
-  const start = React.useCallback(async (jobs, key = jobs.length === 1 ? jobs[0].id : 'selected', inputs = {}, scopes = {}) => {
-    setPending(key)
-    setError(null)
-    try {
-      const { sessionId } = await request('/rerun', { method: 'POST', body: { jobs: jobs.map(job => job.id), inputs, scopes } })
-      openSession?.(sessionId)
-      return true
-    } catch (cause) {
-      setError(`${jobs.length === 1 ? `重新执行「${jobs[0].name}」` : `执行 ${jobs.length} 个作业`}失败：${cause.message}`)
-      return false
-    } finally {
-      setPending(null)
-    }
-  }, [openSession])
-  /** Straight to a new Session, or the form first when a job asks inputs; `done` runs once it has started. */
-  const ask = React.useCallback((jobs, key, done = null) => {
-    if (jobs.some(job => job.inputs?.length || pickable(job))) setAsking({ jobs, key, done })
-    else void start(jobs, key).then(ok => { if (ok) done?.() })
-  }, [start])
-  const submit = React.useCallback(async (inputs, scopes) => {
-    if (!asking) return
-    if (await start(asking.jobs, asking.key, inputs, scopes)) {
-      asking.done?.()
-      setAsking(null)
-    }
-  }, [asking, start])
-  return { pending, error, start, ask, asking, submit, cancel: () => setAsking(null), clear: () => setError(null) }
-}
-
-/**
- * What this execution is given for the inputs the jobs ask, before the new
- * Session opens; each field starts from the job's last execution. A field
- * left blank the Router asks in the conversation. Below each job, folded,
- * what it tests this time: every goal unless the user picks some.
- */
-function RerunForm({ rerun }) {
-  const { jobs } = rerun.asking
-  const asking = jobs.filter(job => job.inputs?.length || pickable(job))
-  const [values, setValues] = React.useState(() => Object.fromEntries(asking.filter(job => job.inputs?.length).map(job => {
-    const last = lastInputs(job)
-    return [job.id, Object.fromEntries(job.inputs.map(item => [item.name, last[item.name] ?? '']))]
-  })))
-  const [scopes, setScopes] = React.useState({})
-  const set = (jobId, name, value) => setValues(current => ({ ...current, [jobId]: { ...current[jobId], [name]: value } }))
-  return (
-    <div className="nw-modal-back" onClick={rerun.cancel}>
-      <form
-        className="nw-card nw-modal"
-        role="dialog"
-        aria-label="这一次的输入"
-        onClick={event => event.stopPropagation()}
-        onKeyDown={event => { if (event.key === 'Escape') rerun.cancel() }}
-        onSubmit={event => { event.preventDefault(); void rerun.submit(values, scopes) }}
-      >
-        <div className="nw-card-head"><h3>{jobs.length === 1 ? `重新执行「${jobs[0].name}」` : `执行 ${jobs.length} 个作业`}</h3></div>
-        {asking.some(job => job.inputs?.length) ? <p className="nw-hint">填这一次具体用什么，Router 照着出计划；留空的它会在对话里问你。默认是上一次用的。</p> : null}
-        {asking.map(job => (
-          <fieldset key={job.id} className="nw-rerun-job">
-            {jobs.length > 1 ? <legend>{job.name}</legend> : null}
-            {job.inputs.map((item, index) => (
-              <label key={item.name} className="nw-rerun-field">
-                <span><strong>{item.name}</strong> <span className="nw-dim">· 条件 {item.condition}</span></span>
-                <input className="nw-input" autoFocus={job === asking[0] && index === 0} value={values[job.id]?.[item.name] ?? ''} placeholder={item.input} onChange={event => set(job.id, item.name, event.target.value)} />
-                <span className="nw-dim">{item.input}</span>
-              </label>
-            ))}
-            {job.goals?.length ? (
-              <div className="nw-rerun-scope">
-                <span><strong>这次测哪些</strong> <span className="nw-dim">· 默认全部</span></span>
-                <ScopeGrid wrap goals={job.goals} value={scopes[job.id] ?? null} onChange={scope => setScopes(current => ({ ...current, [job.id]: scope }))} />
-              </div>
-            ) : null}
-          </fieldset>
-        ))}
-        {jobs.length > asking.length ? <p className="nw-hint">另外 {jobs.length - asking.length} 个作业不用填输入，测全部目标。</p> : null}
-        <div className="nw-row">
-          <button type="submit" className="nw-btn nw-btn-primary" disabled={Boolean(rerun.pending)}>
-            {rerun.pending ? <span className="nw-spin" aria-hidden="true" /> : null}
-            新开会话出计划
-          </button>
-          <button type="button" className="nw-btn" onClick={rerun.cancel}>取消</button>
-        </div>
-      </form>
-    </div>
-  )
+  return <button type="button" className="nw-btn" disabled={!!rerun.asking} onClick={() => rerun.ask([job])} title="用这项作业填写作业单，独立执行或挂到夜航">重新执行</button>
 }
 
 // ------------------------------------------------------------ 作业表
@@ -537,13 +430,13 @@ function PickFilter({ label, values, picked, onChange, open, onOpen }) {
  * condition and every goal the shown jobs have, so jobs that share a goal
  * name line up for comparison. Filters narrow the rows and the columns follow:
  * a column no shown job has disappears. Headers sort; rows can be picked and
- * added to the night (创建夜航). The jobs of a service have a bracket on the
+ * added to a 作业单. The jobs of a service have a bracket on the
  * far left, and inside it jobs differing only in features marked 组内对比 are
  * a group with a bracket of its own; either folds to its first row with a click.
  * Archived jobs are hidden until asked for, each visit; shown, they stand
  * greyed among the others. Picked jobs are archived or taken back at once.
  */
-function JobTable({ jobs, archived, held, features, running, other, onOpenJob, onOpenOther, rerun, onCreateNight, creating, gaps, broken, fill, archive }) {
+function JobTable({ jobs, archived, held, features, running, other, onOpenJob, onOpenOther, rerun, gaps, broken, fill, archive }) {
   const [filters, setFilters] = useFilters()
   const [picked, setPicked] = React.useState([])
   const [showArchived, setShowArchived] = React.useState(false)
@@ -624,7 +517,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const conditionCell = (job, name) => bind(name && !job.archivedAt && (() => conditionEdit(job, name, order.values(name), features.find(item => item.name === name)?.blank)), JSON.stringify([job.id, 'condition', name]))
   const metricCell = (job, name) => (line, metric) => bind(() => resultEdit(sourceOf(job, name, line.row), name, line, metric), JSON.stringify([job.id, 'metric', name, line.id, metric.name]))
   const visibleIds = shown.map(({ job }) => job.id)
-  // Picked jobs go to the 夜航 in the table's order: as shown (folded rows in place), then any the filters now hide.
+  // Picked jobs go to the 作业单 in the table's order: as shown (folded rows in place), then any the filters now hide.
   const rowsOf = list => serviceRows(list, order).flatMap(service => service.groups.flatMap(group => group.rows))
   const hidden = rows.filter(row => !visible.includes(row)).sort((a, b) => compareRows(a, b, filters.sort, order))
   const pickedJobs = [...rowsOf(visible), ...rowsOf(hidden)].map(({ job }) => job).filter(job => picked.includes(job.id))
@@ -714,15 +607,8 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
             </button>
           </span>
         ) : null}
-        <button
-          type="button"
-          className="nw-btn nw-btn-primary"
-          disabled={pickedLive.length === 0 || creating}
-          title={pickedLive.length ? '把选中的作业加到夜航上：还没生成的，到「夜航」里勾选测哪些、选机器和时间再生成；进行中的（还没开跑或正在跑），记成「将加上」交给 Router' : '先勾选要跑的作业'}
-          onClick={() => onCreateNight(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}
-        >
-          {creating ? <span className="nw-spin" aria-hidden="true" /> : null}
-          创建夜航{pickedLive.length ? `（${pickedLive.length}）` : ''}
+        <button type="button" className="nw-btn nw-btn-primary" disabled={!!rerun.asking} title="编辑作业单，再选择独立执行或挂到夜航" onClick={() => rerun.ask(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}>
+          {pickedLive.length ? '作业单（' + pickedLive.length + '）' : '＋ 作业单'}
         </button>
       </div>
       {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
@@ -1356,22 +1242,9 @@ export function NightshiftOverview(props) {
   const sessionLabel = useSessionLabel(props.sessions)
   const runBy = run => (ranHere(run.origin, data?.me) ? sessionLabel(run.sessionId) : `${run.origin.user}（${run.origin.host}）`)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
-  const rerun = useRerun(openSession)
-  // 创建夜航: the picked jobs go to the night (the one under way, else the next); then the 夜航 section.
-  const [creating, setCreating] = React.useState(false)
-  const createNight = async (picked, done) => {
-    setCreating(true)
-    setJobError(null)
-    try {
-      await request('/nightly', { method: 'POST', body: { action: 'add', jobs: picked.map(item => item.id) } })
-      done()
-      setSection('nightly')
-    } catch (cause) {
-      setJobError(`创建夜航失败：${cause.message}`)
-    } finally {
-      setCreating(false)
-    }
-  }
+  const [sheet, setSheet] = React.useState(null)
+  const asking = sheet && data?.connected && sheet.connectionId === data.connectionId ? sheet : null
+  const rerun = { asking, ask: (jobs, done) => setSheet({ jobs, done, connectionId: data.connectionId }) }
   const [jobError, setJobError] = React.useState(null)
   // 补充作业: a new Router Session goes through the combinations without a job; the page opens it.
   const [filling, setFilling] = React.useState(false)
@@ -1453,9 +1326,9 @@ export function NightshiftOverview(props) {
   } else if (job) {
     main = <JobPage job={job} jobs={jobs} features={data.features ?? []} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} rerun={rerun} held={data.held?.[job.id] ?? null} archive={archive} />
   } else if (jobs.length === 0 && archived.length === 0 && data.other.length === 0) {
-    main = <Empty title="还没有作业">在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
+    main = <Empty title="还没有作业"><button type="button" className="nw-btn" disabled={!!asking} onClick={() => rerun.ask([])}>＋ 作业单</button>在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
-    main = <JobTable jobs={jobs} archived={archived} held={data.held ?? {}} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} onCreateNight={createNight} creating={creating} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} archive={archive} />
+    main = <JobTable jobs={jobs} archived={archived} held={data.held ?? {}} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} archive={archive} />
   }
 
   return (
@@ -1488,10 +1361,12 @@ export function NightshiftOverview(props) {
         <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
       ) : (
       <div className="nw-scroll">
-        {rerun.asking ? <RerunForm rerun={rerun} /> : null}
-        {rerun.error ? (
-          <div className="nw-alert nw-alert-error" role="alert"><span>{rerun.error}</span><button type="button" className="nw-x" onClick={rerun.clear} aria-label="关闭">×</button></div>
-        ) : null}
+        {asking ? <WorkOrder key={asking.connectionId} connectionId={asking.connectionId} jobs={asking.jobs} catalog={jobs} onCancel={() => setSheet(null)} onSent={(destination, reply) => {
+          asking.done?.()
+          setSheet(null)
+          if (destination === 'night') setSection('nightly')
+          else openSession?.(reply.sessionId)
+        }} /> : null}
         {jobError ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}

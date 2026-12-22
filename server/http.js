@@ -73,8 +73,8 @@ export async function teamHttp({ dir, domains, logger }) {
       throw fail('identity-changed', '团队已更换，请重新配置团队连接')
     }
     if (domain !== 'members' && !Object.hasOwn(domains, domain)) throw fail('not-found', '未知团队模块')
-    // Job merges also update the nightly roster in settings.
-    const queue = domain === 'settings' ? 'ledger' : domain
+    // Job merges update settings; a submission claim checks the configured runner.
+    const queue = ['settings', 'submissions'].includes(domain) ? 'ledger' : domain
     const work = (queues.get(queue) ?? Promise.resolve()).then(() => {
       if (domain === 'members') return members.manage(action, user)
       return domains[domain](action, args, user)

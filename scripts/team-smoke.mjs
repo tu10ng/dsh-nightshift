@@ -583,8 +583,10 @@ try {
   }
   assert.equal((await b.api('knowledge?q=first')).entries.length, 1)
 
-  // One continuous validation with a Worker, without a job or team definition changes.
+  // A run with a job's task is the team's record: new work starts a new plan.
   await a.tool('capabilities', { load: ['planning'] })
+  await assert.rejects(a.tool('task_save', { id: 'late', title: 'late', originalPrompt: 'late', goal: 'late', deliverables: ['late'], limitMinutes: 5, reason: note }), /先用 nightshift_plan 开始/)
+  // One continuous validation with a Worker, without a job or team definition changes.
   const standalone = () => {
     assert.ok(!a.visible().some(name => /^nightshift_(job|goal|feature)/.test(name)))
     assert.doesNotMatch(a.prompt(), /先把要做的事规范化成作业|仅对关联作业的任务/)
@@ -630,6 +632,29 @@ try {
   await a.tool('accept', { task_id: 'once' })
   const finished = await a.tool('finish', { report: 'mock' })
   assert.doesNotMatch(finished, /nightshift_goal_save|nightshift_job_save/)
+  assert.deepEqual(a.visible(), core)
+  // Another scenario after the report goes on in the same run; what is there stays.
+  const ended = (await a.api('state?sessionId=alice')).plan
+  assert.match(await a.tool('status'), /补验证或加场景/)
+  await a.tool('capabilities', { load: ['planning'] })
+  assert.match(a.prompt(), /接在原计划后面/)
+  const more = { id: 'more', title: '补充场景', originalPrompt: '再验证一个场景', goal: '验证', deliverables: ['结论'], limitMinutes: 5, dependsOn: ['once'] }
+  await assert.rejects(a.tool('task_save', more), /reason/)
+  await assert.rejects(a.tool('task_save', { id: 'once', goal: '改写', reason: '重写' }), /新 id/)
+  assert.deepEqual((await a.api('state?sessionId=alice')).plan, ended)
+  assert.match(await a.tool('task_save', { ...more, reason: '用户要求' }), /原计划后面追加/)
+  const continued = (await a.api('state?sessionId=alice')).plan
+  assert.equal(continued.id, ended.id)
+  assert.equal(continued.status, 'running')
+  assert.deepEqual(continued.tasks.slice(0, 3), ended.tasks)
+  await a.tool('dispatch', { task_id: 'more' })
+  await a.report({ kind: 'done', summary: 'more done' })
+  await a.tool('accept', { task_id: 'more' })
+  await a.tool('finish', { report: 'mock and more' })
+  const local = JSON.parse(await readFile(path.join(root, 'alice', 'nightshift', 'private-runs', 'index.json'), 'utf8')).filter(item => item.row.runId === ended.id)
+  assert.equal(local.length, 1)
+  assert.deepEqual(local[0].row.tasks.map(item => item.id), ['once', 'cleanup', 'pending', 'more'])
+  assert.equal((await a.api('state?sessionId=alice')).plan.finalReport, 'mock and more')
   assert.deepEqual(a.visible(), core)
   assert.equal((await a.api('overview')).jobs.find(item => item.id === job.id).runs.length, 1)
   assert.deepEqual(await names(), ['bob', '张三'])

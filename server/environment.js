@@ -23,10 +23,24 @@ function unique(rows, field, parse) {
   return result
 }
 
-function directory({ teams }) {
+function directory({ teams }, previous) {
+  const known = new Map(previous?.map(team => [team.name, team.id]))
+  const ids = new Set()
+  function identity(team) {
+    // Legacy snapshots must get the same IDs on every read, including restores.
+    // Older clients omit IDs; new clients explicitly send null for new rows.
+    let id = team.id
+    if (id === undefined) id = previous ? known.get(team.name.trim()) : `legacy:${team.name.trim()}`
+    else if (previous && id !== null && !previous.some(row => row.id === id)) invalid('团队标识无效，请刷新后重试')
+    if (previous && id == null) id = randomUUID()
+    if (typeof id !== 'string' || !id || ids.has(id)) invalid('团队标识无效或重复')
+    ids.add(id)
+    return id
+  }
   return {
     teams: unique(teams, '团队', team => ({
       name: string(team?.name, '团队名', 100, true),
+      id: identity(team),
       members: unique(team.members, '成员', member => {
         const name = string(member, '成员名', 64, true)
         if (!/^[\p{L}\p{N}_.@-]+$/u.test(name)) invalid('成员名限字母、汉字、数字或 _.@-')
@@ -37,6 +51,22 @@ function directory({ teams }) {
       description: string(team.description ?? '', '团队说明', 2000),
     })),
   }
+}
+
+// Persist references by ID. The allocation engine, UI and Router use names
+// resolved against the same revision, never against the latest directory.
+function bindRules(document) {
+  const ids = new Map(document.teams.map(team => [team.name, team.id]))
+  return { ...document, rules: document.rules.map(({ teams, ...rule }) => ({
+    ...rule, teamIds: teams.map(name => ids.get(name)),
+  })) }
+}
+
+function namedRules(document) {
+  const names = new Map(document.teams.map(team => [team.id, team.name]))
+  return { ...document, rules: document.rules.map(({ teamIds, ...rule }) => ({
+    ...rule, teams: teamIds.map(id => names.get(id)),
+  })) }
 }
 
 function validate(document) {
@@ -100,8 +130,12 @@ export async function createEnvironment({ dir }) {
       })
     }
     const normalized = { ...document, ...directory(document) }
+    if (normalized.rules.some(rule => 'teamIds' in rule)) {
+      validate(namedRules(normalized))
+      return normalized
+    }
     validate(normalized)
-    return normalized
+    return bindRules(normalized)
   }
   const files = await readdir(folder).catch(error => {
     if (error.code === 'ENOENT') return []
@@ -119,7 +153,7 @@ export async function createEnvironment({ dir }) {
     return version === current.version ? current : version === 0 ? initial : load(version)
   }
   function view(document, names, { at, until } = {}) {
-    return projectEnvironment(document, machines(names, document), at, until)
+    return projectEnvironment(namedRules(document), machines(names, document), at, until)
   }
   async function publish(next, names) {
     const document = { ...next, updatedAt: new Date().toISOString() }
@@ -139,8 +173,16 @@ export async function createEnvironment({ dir }) {
     const revision = { version: current.version + 1, user, updatedAt: new Date().toISOString() }
     if (action === 'directory') {
       if ('groups' in args) invalid('请先更新夜班插件，再保存团队')
-      const next = { ...current, ...directory(args), ...revision, summary: '更新团队' }
-      validate(next)
+      const next = { ...current, ...directory(args, current.teams), ...revision, summary: '更新团队' }
+      const kept = new Set(next.teams.map(team => team.id))
+      const blocked = []
+      for (const team of current.teams) {
+        if (kept.has(team.id)) continue
+        const refs = current.rules.filter(rule => rule.teamIds.includes(team.id))
+        if (refs.length) blocked.push(`${team.name}：${refs.map(rule => rule.id).join('、')}`)
+      }
+      if (blocked.length) invalid(`不能移除仍被规则引用的团队，请先修改规则。${blocked.join('；')}`)
+      validate(namedRules(next))
       return publish(next, names)
     }
     if (action === 'environmentPreview') {
@@ -152,10 +194,11 @@ export async function createEnvironment({ dir }) {
         next = { ...current, ...revision, text, rules, summary, warnings }
         validate(next)
         checkDates(current.rules, rules)
+        next = bindRules(next)
       }
       const inventory = machines(names, current, next)
-      const before = projectEnvironment(current, inventory)
-      const after = projectEnvironment(next, inventory, before.at, before.until)
+      const before = projectEnvironment(namedRules(current), inventory)
+      const after = projectEnvironment(namedRules(next), inventory, before.at, before.until)
       const token = randomUUID()
       if (previews.size >= 32) previews.delete(previews.keys().next().value)
       previews.set(token, next)

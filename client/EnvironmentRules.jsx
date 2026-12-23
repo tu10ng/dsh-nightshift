@@ -137,7 +137,7 @@ function DirectoryFields({ servers, value, change, user, connectionId, disabled 
       {!members ? '正在获取成员…' : <><span role="status">{members.error || ''}</span><Button small onClick={retry}>刷新成员</Button></>}
     </div>
     <div className="nw-env-line"><strong>团队 · {rows.length}</strong>
-      <Button small onClick={() => update([...rows, { name: '', members: [], machines: [] }])}>＋ 新增团队</Button></div>
+      <Button small onClick={() => update([...rows, { id: null, name: '', members: [], machines: [] }])}>＋ 新增团队</Button></div>
     {rows.map((row, index) => {
       const patch = fields => update(rows.map((entry, i) => index === i ? { ...entry, ...fields } : entry))
       return <div className="nw-rule-row" key={index}>
@@ -323,7 +323,7 @@ function RulesPanel({ data, reload, openSession, scope: key }) {
         </div>
       </> : edit?.kind === 'directory' && <>
         <DirectoryFields servers={data.servers} connectionId={connectionId} value={edit.directory} user={user} disabled={working} change={directory => setEdit({ ...edit, directory })} />
-        <div className="nw-env-line"><span className="nw-dim">保存后立即同步给所有人。已被规则引用的名称请先在原文中调整。</span>
+        <div className="nw-env-line"><span className="nw-dim">保存后立即同步给所有人。改名保留规则关联，不改写原文。移除团队前请先解除规则引用。</span>
           <Button small className="nw-push" disabled={working} onClick={reset}>取消</Button>
           <Button tone="primary" disabled={working || stale || same(edit.directory, directory(edit.base))} busy={busy === 'directory'} onClick={() => run('directory', { version: edit.base.version, ...directoryPayload(edit.directory) }, saved)}>保存团队设置</Button>
         </div>

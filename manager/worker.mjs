@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
+import { get } from 'node:http'
 
 // Only this process imports a release. A replacement gets a fresh module graph.
 const { entry, updates, dir, host, port } = JSON.parse(process.argv[2])
@@ -33,11 +34,14 @@ try {
   await once(server, 'listening')
   const bound = server.address()
   const address = bound.address === '0.0.0.0' ? '127.0.0.1' : bound.address === '::' ? '::1' : bound.address
-  const target = address.includes(':') ? `[${address}]` : address
-  const response = await fetch(`http://${target}:${bound.port}/updates/health`, {
-    signal: AbortSignal.timeout(5000), redirect: 'error', headers: { connection: 'close' },
+  // Probe only our own listener, never Node's environment-proxied global agent.
+  const response = await new Promise((resolve, reject) => {
+    get({ hostname: address, port: bound.port, path: '/updates/health',
+      agent: false, signal: AbortSignal.timeout(5000) }, resolve).on('error', reject)
   })
-  if (!response.ok || (await response.json()).version !== updates.version) throw new Error('健康检查失败：服务版本或响应异常')
+  let body = ''
+  for await (const chunk of response.setEncoding('utf8')) body += chunk
+  if (response.statusCode !== 200 || JSON.parse(body).version !== updates.version) throw new Error('健康检查失败：服务版本或响应异常')
   if (!stopping) send({ type: 'ready', port: bound.port })
 } catch (error) {
   stop(error)

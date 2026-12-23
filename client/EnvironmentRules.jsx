@@ -171,6 +171,7 @@ function Document({ env, focus, clear }) {
 // Keep unpublished text and the pending request across navigation to the Router.
 // In-memory only: never put shared documents or preview tokens in localStorage.
 const drafts = new Map()
+export const hasEnvironmentDraft = () => drafts.size > 0
 export function EnvironmentRules({ data, reload, openSession }) {
   if (!data?.connectionId || !data.environment) return null
   const scope = `dsh-nightshift.environment.${data.connectionId}.${data.user}`

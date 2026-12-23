@@ -23,9 +23,7 @@ async function fixture(folder, broken = false) {
   await writeFile(join(folder, 'package.json'), JSON.stringify({ ...plugin, exports: { ...plugin.exports, '.': './loader.mjs', './client': './client.js' } }))
   await writeFile(join(folder, 'selection.mjs'), [
     'function selection(name) {',
-    `  return { dir: import.meta.dirname + '/' + name, version: ${JSON.stringify(plugin.version)}, start(ctx) {`,
-    '    ctx.logger.info(name); return () => ctx.logger.info("closed")',
-    '  } }',
+    `  return { dir: import.meta.dirname + '/' + name, version: ${JSON.stringify(plugin.version)}, status: { installed: ${JSON.stringify(plugin.version)} } }`,
     '}',
     'export function selectRelease() { return { ...selection("next"), fallback: selection("initial") } }',
   ].join('\n'))
@@ -42,7 +40,7 @@ async function check(broken) {
   const expected = broken ? 'initial' : 'next'
   // Replace the fixture's business logic so we can test update start/disposal
   // without requiring any host services, a network connection or user data.
-  await writeFile(join(folder, expected, 'backend.mjs'), `export const name='nightshift', inject=[], VERSION='${plugin.version}', apply=async ctx=>ctx.logger.info('applied')`)
+  await writeFile(join(folder, expected, 'backend.mjs'), `export const name='nightshift', inject=[], VERSION='${plugin.version}', apply=async (ctx, config, status)=>{ status.busy=()=>false; ctx.logger.info('${expected}'); ctx.effect(()=>()=>ctx.logger.info('closed')) }`)
   const warnings = []
   const warn = console.warn
   console.warn = (...args) => warnings.push(args)
@@ -54,11 +52,12 @@ async function check(broken) {
   let route, rejected
   await entry.apply({
     effect(start) { disposers.push(start()) },
+    plugin(plugin) { return { await: () => plugin.apply(this) } },
     logger: { info(message) { events.push(message) } },
     connection: { requestRejection: () => rejected },
     webServer: { register(value) { route = value; return () => events.push('unregistered') } },
   })
-  assert.deepEqual(events, ['applied', expected])
+  assert.deepEqual(events, [expected])
   assert.equal(route.path, '/api/nightshift/browser.mjs')
   const request = (method, status) => {
     rejected = status
@@ -79,7 +78,7 @@ async function check(broken) {
   assert.equal(shell.id, 'dsh-nightshift')
   assert.deepEqual([...shell.factory().inject], ['slots'])
   disposers.reverse().forEach(dispose => dispose())
-  assert.deepEqual(events, ['applied', expected, 'closed', 'unregistered'])
+  assert.deepEqual(events, [expected, 'unregistered', 'unregistered', 'closed'])
 }
 
 async function realHost() {

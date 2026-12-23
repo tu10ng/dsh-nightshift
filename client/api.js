@@ -1,9 +1,16 @@
 import React from 'react'
 
 const ROOT = '/api/nightshift'
+const pending = new Map()
+export const hasPendingWrite = () => [...pending.values()].includes('POST')
+export function abortRequests() {
+  for (const controller of pending.keys()) controller.abort()
+  pending.clear()
+}
 
 export async function request(path, { method = 'GET', body } = {}) {
   const controller = new AbortController()
+  pending.set(controller, method)
   const timer = window.setTimeout(() => controller.abort(), method === 'POST' ? 30_000 : 15_000)
   try {
     const response = await fetch(`${ROOT}${path}`, {
@@ -20,6 +27,7 @@ export async function request(path, { method = 'GET', body } = {}) {
     if (error?.name === 'AbortError') throw new Error(method === 'POST' ? '请求超时，结果未知，请稍后查看' : '读取超时')
     throw error
   } finally {
+    pending.delete(controller)
     window.clearTimeout(timer)
   }
 }

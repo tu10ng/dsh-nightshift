@@ -193,7 +193,7 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
     setTyped('')
   }
   return (
-    <div className="nw-mpick">
+    <div className="nw-mpick" data-nw-draft={typed ? true : undefined}>
       <span className="nw-mpick-label">{label}</span>
       {value.length === 0 ? <span className="nw-dim">还没选</span> : null}
       {value.map(name => {

@@ -46,7 +46,9 @@ function ReleaseStatus() {
       {info.reportError ? <p>上报失败，将自动重试：{info.reportError}</p> : null}
       {info.checkError ? <p>{info.checkError}</p> : null}
       <button type="button" className="nw-btn" disabled={info.checking} onClick={check}>{info.checking ? '正在检查…' : '检查更新'}</button>
-      {info.state === '更新失败' ? <p>继续使用当前版本，稍后自动重试。{info.error}</p> : pending ? <p>无需手动安装。未结束的计划会保留当前版本，结束后下次启动 DSH 时切换。</p> : null}
+      {info.state === '更新失败' ? <p>继续使用当前版本。{info.hot ? '' : '稍后自动重试。'}{info.error}</p>
+        : info.hot ? <p>无需重启 DSH。计划结束后自动切换；正在编辑的页面会等到保存或退出编辑后再更新。</p>
+          : pending ? <p>无需手动安装。未结束的计划会保留当前版本，结束后下次启动 DSH 时切换。</p> : null}
       <div style={{ whiteSpace: 'pre-wrap', maxHeight: '45vh', overflow: 'auto', marginBottom: 16 }}>{info.notes}</div>
       <button className="nw-btn" type="button" onClick={() => dialog.current.close()}>关闭</button>
     </dialog>
@@ -1407,7 +1409,7 @@ export function NightshiftOverview(props) {
   }
 
   return (
-    <div className="nw nw-ov">
+    <div className="nw nw-ov" data-nw-draft={asking ? true : undefined}>
       <style>{CSS}</style>
       <header className="nw-header">
         <strong>夜班</strong>

@@ -11,8 +11,9 @@ async function optional(file, fallback) {
   try { return await json(file) } catch (e) { if (e.code === 'ENOENT') return fallback; throw e }
 }
 
-// Never swap code under an existing DSH session. Only a cold start can promote a staged build.
-export async function selectRelease() {
+// At boot prefer the last mounted build. Live promotion additionally requires a
+// fresh, verified target from this connection and an idle in-memory backend.
+export async function selectRelease({ boot = false, target } = {}) {
   const base = import.meta.dirname
   const dir = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'nightshift')
   const pkg = await json(path.join(base, 'package.json'))
@@ -98,10 +99,15 @@ export async function selectRelease() {
     let timer = setTimeout(tick, 1500).unref()
     return () => { status.closed = true; clearTimeout(timer) }
   }
+  if (target) {
+    const saved = await json(pointer)
+    if (saved.installed !== pkg.version || saved.target !== target || !saved.team || saved.team !== (await connection()).serverId) return null
+    return materialize(target)
+  }
   try {
     const saved = await optional(pointer, {})
     if (saved.installed !== pkg.version) return initial
-    if (saved.team === (await connection()).serverId && !(await busy())) {
+    if (!boot && saved.team === (await connection()).serverId && !(await busy())) {
       try {
         const next = await materialize(saved.target)
         if (saved.target !== saved.active) {

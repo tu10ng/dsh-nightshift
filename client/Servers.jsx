@@ -505,7 +505,7 @@ function Board({ snapshot, onReference, openSession }) {
     setView(next)
     setFeedback(null)
   }
-  return <div className="nw-env">
+  return <div className="nw-env" data-nw-draft={selection.length || purpose ? true : undefined}>
     {data.environment && <EnvironmentRules data={data} reload={load} openSession={openSession} />}
     <div className="nw-env-line">
       {['nodes', 'claims', 'history'].map((key, index) => <button className="nw-env-tab" key={key} type="button" aria-pressed={view === key} onClick={() => switchView(key)}>{['资源看板', `登记与声明 ${claims.length}`, '使用历史'][index]}</button>)}

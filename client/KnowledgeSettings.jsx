@@ -39,7 +39,7 @@ function TeamSettings({ team, onSaved }) {
     }
   }
   return <>
-    <section className="nw-card">
+    <section className="nw-card" data-nw-draft={busy || url !== (team.url ?? '') || user !== (team.user ?? '') || undefined}>
       <div className="nw-card-head"><h3>团队服务</h3></div>
       <fieldset className="nw-row" disabled={busy}>
         <label>服务器地址 <input className="nw-input" placeholder="http://127.0.0.1:3191" value={url} onChange={event => setUrl(event.target.value)} /></label>
@@ -72,7 +72,7 @@ function Personal({ personal, onSaved }) {
       setBusy(false)
     }
   }
-  return <section className="nw-card nw-personal">
+  return <section className="nw-card nw-personal" data-nw-draft={changed || busy || undefined}>
     <div className="nw-card-head"><h3>个人配置</h3>{missing > 0 && <span className="nw-error-text">{missing} 项没填</span>}</div>
     <p className="nw-hint">知识库里写成 <code>{'{个人:名称}'}</code> 的地方，每个人填自己的值。只存在本机 <code>{personal.file}</code>；Router 和 Worker 读条目及使用脚本时替换。</p>
     {!personal.items.length ? <p className="nw-hint">知识库里还没有用到个人配置。</p> : <>

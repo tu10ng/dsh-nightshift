@@ -1,4 +1,5 @@
-import { request, stateUrl } from './api.js'
+import { abortRequests, hasPendingWrite, request, stateUrl } from './api.js'
+import { hasEnvironmentDraft } from './EnvironmentRules.jsx'
 import { NightshiftBadge } from './Badge.jsx'
 import { NightshiftGlyph, NightshiftOverview } from './Overview.jsx'
 import { NightshiftPanel } from './Panel.jsx'
@@ -67,7 +68,15 @@ function guarded(label, register) {
 
 export default {
   inject: ['slots'],
+  // The release shell checks again after import, just before tearing down
+  // this fiber. Environment drafts can outlive their mounted page.
+  editing() {
+    return hasPendingWrite() || hasEnvironmentDraft() || Boolean(document.querySelector(
+      '[data-nw-draft], .nw-editor, .nw-edit-dialog, .nw-order-editor, .nw-night-settings, .nw-map-frame.editing, .nw-input:focus',
+    ))
+  },
   apply(ctx) {
+    ctx.effect(() => abortRequests, 'nightshift: pending browser requests')
     // A sidebar reference can open the main page before it has mounted.
     let pendingReference = null
     let referenceListener = null

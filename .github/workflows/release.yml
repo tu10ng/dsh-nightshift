@@ -1,0 +1,45 @@
+name: Publish Nightshift
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and test
+        run: |
+          npm ci --replace-registry-host=always --registry=https://registry.npmjs.org
+          npm run build
+          npm run test:team
+          node scripts/loader-smoke.mjs
+          node scripts/service-smoke.mjs
+          node scripts/update-smoke.mjs
+      - name: Sign release
+        env:
+          NIGHTSHIFT_SIGNING_KEY: ${{ secrets.NIGHTSHIFT_SIGNING_KEY }}
+        run: node scripts/release.mjs "${GITHUB_REF_NAME#v}" dist/bundled RELEASE.md
+      - name: Package Windows manager
+        run: |
+          mkdir dist/manager dist/release
+          cp manager/*.mjs manager/index.html dist/manager/
+          cp manager/*.cmd dist/
+          cp release/verify.mjs dist/release/
+          cp docs/updates.md dist/README.md
+          cd dist
+          zip -qr nightshift-windows.zip bundled manager release *.cmd README.md
+          sha256sum nightshift-windows.zip bundled/plugin.tgz > SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "夜班 $GITHUB_REF_NAME" --notes-file RELEASE.md \
+            dist/bundled/{plugin.tgz,server.mjs,runtime.gz,release.json,public.pem} dist/{nightshift-windows.zip,SHA256SUMS}

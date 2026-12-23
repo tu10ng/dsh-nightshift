@@ -60,7 +60,7 @@ async function lockDirectory(dir) {
   return release
 }
 
-export async function createTeamServer({ dir = '.nightwatch-server', logger = console } = {}) {
+export async function createTeamServer({ dir = '.nightwatch-server', logger = console, updates } = {}) {
   dir = path.resolve(dir)
   const release = await lockDirectory(dir)
   try {
@@ -72,7 +72,7 @@ export async function createTeamServer({ dir = '.nightwatch-server', logger = co
       settings: await settingsDomain(options),
       submissions: await submissionsDomain(options),
     }
-    const server = await teamHttp({ dir, logger, domains })
+    const server = await teamHttp({ dir, logger, domains, updates })
     const resources = await createResources(options)
     domains.servers = resources.dispatch
     // close(callback) must not report completion until the final checkpoint

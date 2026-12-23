@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夜班 · 服务管理</title>
+<style>
+:root{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#17283e;background:#f3f6fa;--line:#dce4ed;--muted:#586d83;--blue:#2355c8}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,pre{margin:0}
+header{background:#12263f;color:white}
+.wrap{width:min(1100px,92%);margin:auto}
+.row,.actions,.brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.row{justify-content:space-between}
+header .row{padding:18px 0}
+h1{font-size:19px;letter-spacing:1px}
+h2{font-size:17px}
+h3{font-size:14px;margin-bottom:6px}
+.brand svg{color:#9cdaff;width:28px}
+header small{color:#c1d1e6}
+main{padding:24px 0 50px;display:grid;gap:18px;grid-template-columns:3fr 2fr}
+section,dialog{background:white;border:1px solid var(--line);padding:22px;border-radius:15px;box-shadow:0 3px 12px #142c5005;min-width:0;overflow-wrap:anywhere}
+.wide{grid-column:1/-1}
+.stack{display:grid;align-content:start;gap:16px}
+small,.muted,summary{font-size:13px;color:var(--muted)}
+summary{cursor:pointer}
+button,.button{font:inherit;font-weight:550;font-size:14px;line-height:1.5;background:white;color:#203552;border:1px solid #cbd6e4;border-radius:8px;padding:8px 14px;cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.button:hover{background:#edf3ff}
+.primary{background:var(--blue);color:white;border-color:transparent}
+.primary:hover{background:#1843a9}
+[aria-disabled=true]{opacity:.5;cursor:not-allowed;pointer-events:none}
+:focus-visible{outline:3px solid #6495fd;outline-offset:3px}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;font-size:13px;border-radius:20px;color:#596d83;background:#eef3fa}
+.pill:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.good{background:#e1f7ee;color:#087652}
+.bad{background:#ffebea;color:#aa352a}
+.notice{padding:12px 16px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.info{background:#e1edff;color:#234fa4}
+:empty.notice{display:none}
+#version{font:bold 30px/1.4 ui-monospace,Consolas,monospace;letter-spacing:-1px}
+.release{background:#f0f5ff;border-radius:10px;padding:16px;color:#183977}
+pre,code{font:13px/1.65 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{font-family:inherit;max-height:240px;overflow:auto}
+#notes{padding-top:8px}
+code,#logs{display:block;background:#14283f;color:#d5e7fd;padding:14px 16px;border-radius:9px;font-family:ui-monospace,Consolas,monospace}
+#logs{max-height:320px}
+.scroll{overflow:auto;max-height:380px}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-size:14px}
+th,td{padding:11px 12px;border-bottom:1px solid #ebeff4}
+th{position:sticky;top:0;background:#f5f8fc;color:var(--muted);font-size:13px;font-weight:500}
+td:nth-child(4){white-space:normal;min-width:120px}
+td small{display:block}
+#empty{text-align:center;padding:18px}
+#backups{margin:0;padding:0;list-style:none;font-size:14px;max-height:220px;overflow:auto}
+li{padding:8px 0;border-bottom:1px solid #ebeff4}
+.dialog{width:min(430px,92%);color:inherit}
+dialog::backdrop{background:#10243d73}
+dialog p{margin:14px 0 22px;white-space:pre-line}
+dialog .actions{justify-content:flex-end}
+@media(max-width:760px){main{grid-template-columns:100%;gap:12px;padding-top:14px}section{padding:16px}.actions{gap:8px}header .row{padding:14px 0}}
+</style>
+</head>
+<body>
+<header><div class="wrap row">
+  <div class="brand"><svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M15 2a14 14 0 1 0 15 17A12 12 0 0 1 15 2Z"/><path d="m24 2 1.5 5.5L31 9l-5.5 1.5L24 16l-1.5-5.5L17 9l5.5-1.5Z"/></svg><h1>夜班 · 服务管理</h1></div>
+  <small>本机管理　/　<span id="sync">正在连接…</span></small>
+</div></header>
+<main class="wrap">
+  <div class="wide notice bad" role="alert" id="error"></div>
+  <div class="wide notice info" role="status" id="activity"></div>
+  <section class="stack">
+    <div class="row"><h2>团队服务</h2><span id="running" class="pill">连接中</span></div>
+    <div><div id="version">—</div><p id="address" class="muted"></p></div>
+    <details><summary>当前版本说明</summary><pre id="notes"></pre></details>
+    <div id="release" class="release" hidden><h3 id="next"></h3><pre id="changes"></pre></div>
+    <div class="actions">
+      <button id="update" class="primary" aria-disabled="true">更新团队版本</button>
+      <button id="check" aria-disabled="true">检查更新</button>
+      <button id="rollback" aria-disabled="true">回退版本</button>
+    </div>
+    <small>团队版本切换后，成员的插件在下次启动 DSH 时切换，不会主动重启成员的 DSH。</small>
+  </section>
+  <section class="stack">
+    <h2>首次安装插件</h2>
+    <p>在成员电脑上下载团队安装包，另存为 <strong>nightshift.tgz</strong>。</p>
+    <div><a class="button" id="download" download="nightshift.tgz" rel="noreferrer" aria-disabled="true">↓ 下载插件安装包</a></div>
+    <button id="share" type="button">复制给同事的安装说明</button>
+    <small>首次安装请通过可信渠道发送说明，核对 SHA-256 后安装。请保留安装包。</small>
+    <small>安装完成后启动 dsh web，在夜班中连接上方的团队服务地址。</small>
+  </section>
+  <section class="wide stack">
+    <div class="row"><h2>团队客户端</h2><small id="count"></small></div>
+    <div class="scroll"><table>
+      <thead><tr><th>成员 / 客户端</th><th>插件版本</th><th>目标版本</th><th>上报状态</th><th>最近上报</th></tr></thead>
+      <tbody id="clients"></tbody>
+    </table><p id="empty" class="muted">暂无客户端上报</p></div>
+  </section>
+  <section class="stack">
+    <div class="row"><h2>运行日志</h2><small>最新在前</small></div>
+    <pre id="logs">暂无日志</pre>
+  </section>
+  <section class="stack">
+    <div class="row"><h2>数据备份</h2><button id="backup" aria-disabled="true">立即备份</button></div>
+    <ul id="backups"></ul>
+  </section>
+</main>
+<dialog id="confirm" class="dialog" aria-labelledby="title" aria-describedby="description">
+  <h2 id="title"></h2><p id="description"></p>
+  <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button value="ok" class="primary">确认执行</button></form>
+</dialog>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+function text(id, value) {
+  const node = byId(id);
+  if (node.textContent !== value) node.textContent = value;
+}
+const actions = {check: '检查更新', update: '更新团队版本', rollback: '回退版本', backup: '立即备份'};
+const dialog = byId('confirm');
+let statusData, selection, pending = '', message = '', problem = '', offline = '', polling = null;
+let lastClients, lastBackups;
+function target(action) {
+  if (!statusData) return '';
+  if (action === 'update') return statusData.available?.version;
+  if (action === 'rollback') return statusData.previous;
+  return statusData.version;
+}
+function blocked(action) {
+  return !!(offline || pending || statusData?.busy || !target(action) ||
+    (action === 'update' && target(action) === statusData.version));
+}
+function controls() {
+  for (const action of Object.keys(actions)) byId(action).setAttribute('aria-disabled', String(blocked(action)));
+  text('error', [...new Set([offline, problem, statusData?.error].filter(Boolean))].join('\n'));
+  text('activity', statusData?.busy || pending || (offline || problem || statusData?.error ? '' : message));
+}
+function showClients(clients) {
+  const key = JSON.stringify(clients);
+  if (key === lastClients) return;
+  const rows = clients.map(client => {
+    const row = document.createElement('tr');
+    const seen = client.seen ? new Date(client.seen).toLocaleString('zh-CN', {hour12:false}) : '—';
+    for (const value of [client.user, client.version, client.target, client.state, seen]) row.insertCell().textContent = value || '—';
+    const id = document.createElement('small');
+    id.textContent = client.id;
+    row.cells[0].append(id);
+    return row;
+  });
+  byId('clients').replaceChildren(...rows);
+  byId('empty').hidden = rows.length > 0;
+  text('count', `共 ${rows.length} 台`);
+  lastClients = key;
+}
+function render(data) {
+  text('sync', `同步于 ${new Date().toLocaleTimeString('zh-CN', {hour12:false})}`);
+  text('running', data.running ? '运行中' : '已停止');
+  byId('running').className = data.running ? 'pill good' : 'pill bad';
+  text('version', data.version || '—');
+  text('address', data.address || '');
+  text('notes', data.notes || '暂无版本说明');
+  byId('release').hidden = !data.available;
+  text('next', `可用版本 ${data.available?.version || ''}`);
+  text('changes', data.available?.notes || '暂无版本说明');
+  text('rollback', data.previous ? `回退至 ${data.previous}` : '回退版本');
+  const link = byId('download');
+  let url;
+  try { url = new URL(data.address); } catch {}
+  if (url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+    url.search = url.hash = '';
+    url.pathname = url.pathname.replace(/\/+$/, '') + '/updates/plugin.tgz';
+    if (link.href !== url.href) link.href = url.href;
+  } else link.removeAttribute('href');
+  link.setAttribute('aria-disabled', String(!link.hasAttribute('href')));
+  byId('share').disabled = !data.running || !data.pluginHash || !link.hasAttribute('href');
+  showClients(data.clients);
+  const backups = JSON.stringify(data.backups);
+  if (backups !== lastBackups) {
+    byId('backups').replaceChildren(...(data.backups.length ? data.backups : ['暂无备份']).map(name => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+    lastBackups = backups;
+  }
+  text('logs', [...data.logs].reverse().join('\n') || '暂无日志');
+}
+byId('share').addEventListener('click', async () => {
+  if (!statusData?.running || !statusData.pluginHash || !byId('download').href) return;
+  const instructions = [
+    `夜班 v${statusData.version} 首次安装（Windows PowerShell）`,
+    `下载 ${byId('download').href} 另存为 nightshift.tgz，放在固定目录，在该目录运行：`,
+    `if ((Get-FileHash ./nightshift.tgz -Algorithm SHA256).Hash -eq '${statusData.pluginHash}') { dsh plugin --profile web add ./nightshift.tgz } else { throw '安装包校验失败，请联系管理员' }`,
+    `安装成功后启动 dsh web，在夜班 → 知识库连接 ${statusData.address}，填写自己的名字。以后无需手动安装更新。`,
+  ].join('\n');
+  try { await navigator.clipboard.writeText(instructions); message = '安装说明已复制，可发给同事。'; controls(); }
+  catch { window.prompt('复制以下安装说明', instructions); }
+});
+async function request(path, options) {
+  const response = await fetch(path, {cache:'no-store', ...options});
+  const data = await response.json();
+  if (!response.ok || (options.method === 'POST' && data.error)) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+async function refresh() {
+  if (polling) return polling;
+  polling = fetchStatus();
+  return polling;
+}
+async function fetchStatus() {
+  try {
+    const data = await request('/status', {signal:AbortSignal.timeout(10000)});
+    render(data);
+    statusData = data;
+    offline = '';
+  } catch (error) {
+    offline = `无法获取服务状态，显示的是上次同步的数据。将自动重试。${error.message}`;
+    text('sync', '连接中断');
+    text('running', '状态未知');
+    byId('running').className = 'pill';
+  } finally {
+    polling = null;
+    controls();
+  }
+}
+for (const [action, title] of Object.entries(actions)) {
+  byId(action).addEventListener('click', () => {
+    if (blocked(action)) return;
+    const version = target(action);
+    selection = {action, version, current:statusData.version};
+    text('title', `确认${title}？`);
+    const description = action === 'check' ? `当前版本 ${version}。检查正式发布版本，不会安装或停服。` :
+      action === 'backup' ? `备份 ${version} 的团队数据期间，服务会短暂停止。请先确认没有关键写入。此操作不会切换插件版本。` :
+      `${statusData.version} → ${version}\n\n切换期间会短暂停服并备份团队数据。请确认没有正在执行的任务或未保存的编辑。成员插件将在下次启动 DSH 时切换版本。`;
+    text('description', description);
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+  });
+}
+dialog.addEventListener('close', async () => {
+  if (dialog.returnValue !== 'ok') return;
+  const {action, version, current} = selection;
+  if (blocked(action) || version !== target(action) || current !== statusData.version) {
+    problem = '服务状态或版本已变化，请重新确认。';
+    controls();
+    return;
+  }
+  pending = `正在${actions[action]}…`;
+  message = problem = '';
+  controls();
+  try {
+    await request('/' + action, {method:'POST', headers:{'x-nightshift':'manage','content-type':'application/json'}, body:JSON.stringify({version})});
+    message = `${actions[action]}请求已受理，请查看服务状态和运行日志。`;
+  } catch (error) {
+    problem = `${actions[action]}：${error.message}。请核对运行日志。`;
+  } finally {
+    if (polling) await polling;
+    await refresh();
+    pending = '';
+    controls();
+  }
+});
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

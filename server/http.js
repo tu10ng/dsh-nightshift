@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import path from 'node:path'
 import { writeAtomic } from '../lib/atomic.js'
 import { fail } from '../lib/model.js'
+import { serveUpdates } from './updates.js'
 
 const version = 2
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -63,7 +64,7 @@ async function readRequest(req) {
 const statuses = new Map(Object.entries({ forbidden: 403, 'identity-changed': 409, 'not-found': 404, conflict: 409,
   'version-mismatch': 409, 'too-large': 413, 'invalid-request': 400 }))
 
-export async function teamHttp({ dir, domains, logger }) {
+export async function teamHttp({ dir, domains, logger, updates }) {
   const members = await membership(dir)
   const queues = new Map()
   async function dispatch(req) {
@@ -91,6 +92,7 @@ export async function teamHttp({ dir, domains, logger }) {
       res.end(json)
     }
     try {
+      if (updates && req.url?.startsWith('/updates/')) return await serveUpdates(req, res, updates)
       const result = await dispatch(req)
       reply(200, { result: result ?? null })
     } catch (error) {

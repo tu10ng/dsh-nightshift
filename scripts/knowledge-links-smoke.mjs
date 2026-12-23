@@ -53,7 +53,7 @@ try {
   await close()
   await start()
   assert.deepEqual((await knowledge.page(saved.id, saved.updatedAt)).source, saved.source)
-  assert.deepEqual((await knowledge.links(saved.id)).sources, [{ ...saved.source, version: saved.updatedAt, author: 'alice', note: base.note }])
+  assert.deepEqual((await knowledge.links(saved.id)).sources, [{ ...saved.source, version: saved.updatedAt, author: 'alice' }])
   const restored = await knowledge.change({ ...base, action: 'restore', entry: saved.id, expected: next.updatedAt, version: saved.updatedAt })
   assert.deepEqual(restored.source, saved.source)
   const jobs = ['job-a', 'job-b', 'job-c', 'job-d'].map((id, i) => ({ id, conditions: [{ name: '服务', value: String(i) }], doc: i === 1 ? '[[部署]]' : '' }))

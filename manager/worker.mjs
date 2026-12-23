@@ -1,0 +1,44 @@
+import { pathToFileURL } from 'node:url'
+import { once } from 'node:events'
+
+// Only this process imports a release. A replacement gets a fresh module graph.
+const { entry, updates, dir, host, port } = JSON.parse(process.argv[2])
+let server, stopping = false
+function send(message) {
+  if (process.connected) process.send(message, error => { if (error) stop() })
+}
+
+function stop(error) {
+  if (stopping) return
+  stopping = true
+  if (error) send({ type: 'error', message: error.message })
+  if (!server) process.exit(error ? 1 : 0)
+  // Close idle connections immediately, allow in-flight requests to finish. The
+  // team's close callback also waits for disconnected writers and checkpoints.
+  setTimeout(() => server.closeAllConnections?.(), 15_000).unref()
+  server.close(failure => {
+    if (failure) send({ type: 'error', message: failure.message })
+    process.exit(error || failure ? 1 : 0)
+  })
+}
+process.on('disconnect', () => stop())
+process.on('message', message => { if (message?.type === 'stop') stop() })
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop())
+
+try {
+  const { createTeamServer } = await import(pathToFileURL(entry).href)
+  server = await createTeamServer({ dir, updates: { ...updates, report: value => send({ type: 'report', value }) } })
+  server.on('error', stop)
+  server.listen({ host, port, exclusive: true })
+  await once(server, 'listening')
+  const bound = server.address()
+  const address = bound.address === '0.0.0.0' ? '127.0.0.1' : bound.address === '::' ? '::1' : bound.address
+  const target = address.includes(':') ? `[${address}]` : address
+  const response = await fetch(`http://${target}:${bound.port}/updates/health`, {
+    signal: AbortSignal.timeout(5000), redirect: 'error', headers: { connection: 'close' },
+  })
+  if (!response.ok || (await response.json()).version !== updates.version) throw new Error('健康检查失败：服务版本或响应异常')
+  if (!stopping) send({ type: 'ready', port: bound.port })
+} catch (error) {
+  stop(error)
+}

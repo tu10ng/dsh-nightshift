@@ -18,6 +18,32 @@ import { exportJobTable } from './jobTableExport.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
 import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
 
+function ReleaseStatus() {
+  const [info, setInfo] = React.useState(null)
+  const dialog = React.useRef(null)
+  React.useEffect(() => {
+    let disposed = false
+    const refresh = () => request('/version').then(value => { if (!disposed) setInfo(value) }).catch(() => {})
+    refresh()
+    const timer = setInterval(refresh, 60_000)
+    return () => { disposed = true; clearInterval(timer) }
+  }, [])
+  if (!info?.version) return null
+  const pending = info.target && info.version !== info.target
+  return <>
+    <button type="button" className="nw-link" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }} onClick={() => dialog.current.showModal()}>
+      v{info.version}{pending || info.state === '更新失败' ? ` · ${info.state}` : ''}
+    </button>
+    <dialog ref={dialog} style={{ maxWidth: 'min(440px, 85vw)', padding: 24, border: '1px solid #8885', borderRadius: 12, colorScheme: 'light dark' }}>
+      <strong>夜班 v{info.version}</strong>
+      <p>{pending ? `团队版本 v${info.target} · ` : ''}{info.state}</p>
+      {info.state === '更新失败' ? <p>继续使用当前版本，稍后自动重试。{info.error}</p> : pending ? <p>无需手动安装。未结束的计划会保留当前版本，结束后下次启动 DSH 时切换。</p> : null}
+      <div style={{ whiteSpace: 'pre-wrap', maxHeight: '45vh', overflow: 'auto', marginBottom: 16 }}>{info.notes}</div>
+      <button className="nw-btn" type="button" onClick={() => dialog.current.close()}>关闭</button>
+    </dialog>
+  </>
+}
+
 /**
  * The shared 作业 page in the main column, opened from the left Sidebar.
  *
@@ -1383,6 +1409,7 @@ export function NightshiftOverview(props) {
             </React.Fragment>
           ))}
         </nav>
+        <ReleaseStatus />
       </header>
       <div className="nw-ov-body">
       <nav className="nw-ov-side" aria-label="夜班">

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { gzipSync } from 'node:zlib'
-import { assets, channel, digest, validVersion } from '../release/verify.mjs'
+import { assets, channel, digest, isPreview, validVersion } from '../release/verify.mjs'
 
 const [version, destination, notesFile] = process.argv.slice(2)
 if (!validVersion(version) || !destination || !notesFile) throw new Error('用法：node scripts/release.mjs 0.7.0 输出目录 更新说明.md')
@@ -17,34 +17,37 @@ delete process.env.NIGHTSHIFT_SIGNING_KEY
 const publicKey = createPublicKey(key).export({ type: 'spki', format: 'pem' })
 const out = path.resolve(destination)
 await mkdir(out, { recursive: true })
-const temp = await mkdtemp(path.join(tmpdir(), 'nightshift-pack-'))
-const plugin = path.join(temp, 'package')
-await mkdir(path.join(plugin, 'initial'), { recursive: true })
+const preview = isPreview(version)
 const pkg = JSON.parse(await readFile('package.json'))
-const manifest = { name: pkg.name, version, license: pkg.license, type: 'module', engines: pkg.engines, dsh: pkg.dsh,
-  exports: { ...pkg.exports, '.': './loader.mjs', './client': './client.js' } }
-await writeFile(path.join(plugin, 'package.json'), JSON.stringify(manifest, null, 2))
-await writeFile(path.join(plugin, 'public.pem'), publicKey)
-for (const name of ['locale', 'cordis.patch.yml', 'icon.svg']) await cp(name, path.join(plugin, name), { recursive: true })
-for (const name of ['client.js', 'loader.mjs', 'selection.mjs', 'verify.mjs']) await cp(`release/${name}`, path.join(plugin, name))
-await cp('lib/atomic.js', path.join(plugin, 'atomic.js'))
 const bundle = async entry => (await build({ entryPoints: [entry], platform: 'node', target: 'node22', format: 'esm', bundle: true,
   write: false, define: { NIGHTSHIFT_RELEASE_VERSION: JSON.stringify(version),
     NIGHTSHIFT_RELEASE_TRUST: JSON.stringify({ key: publicKey, ...pkg.engines }) } })).outputFiles[0].text
 const files = { 'backend.mjs': await bundle('lib/index.js'), 'browser.js': await readFile('lib/client.js', 'utf8') }
-for (const [name, content] of Object.entries(files)) await writeFile(path.join(plugin, 'initial', name), content)
 await writeFile(path.join(out, 'runtime.gz'), gzipSync(JSON.stringify(files)))
-await writeFile(path.join(out, 'server.mjs'), await bundle('server/index.js'))
-const tar = spawnSync('tar', ['-czf', 'plugin.tgz', '-C', temp, 'package'], { cwd: out, stdio: 'inherit' })
-if (tar.status !== 0) throw tar.error || new Error('插件打包失败')
-const manager = { 'index.mjs': await bundle('manager/index.mjs'), 'worker.mjs': await readFile('manager/worker.mjs', 'utf8'),
-  'index.html': await readFile('manager/index.html', 'utf8') }
-await writeFile(path.join(out, 'manager.gz'), gzipSync(JSON.stringify(manager)))
+if (!preview) {
+  const temp = await mkdtemp(path.join(tmpdir(), 'nightshift-pack-'))
+  const plugin = path.join(temp, 'package')
+  await mkdir(path.join(plugin, 'initial'), { recursive: true })
+  const manifest = { name: pkg.name, version, license: pkg.license, type: 'module', engines: pkg.engines, dsh: pkg.dsh,
+    exports: { ...pkg.exports, '.': './loader.mjs', './client': './client.js' } }
+  await writeFile(path.join(plugin, 'package.json'), JSON.stringify(manifest, null, 2))
+  await writeFile(path.join(plugin, 'public.pem'), publicKey)
+  for (const name of ['locale', 'cordis.patch.yml', 'icon.svg']) await cp(name, path.join(plugin, name), { recursive: true })
+  for (const name of ['client.js', 'loader.mjs', 'selection.mjs', 'verify.mjs']) await cp(`release/${name}`, path.join(plugin, name))
+  await cp('lib/atomic.js', path.join(plugin, 'atomic.js'))
+  for (const [name, content] of Object.entries(files)) await writeFile(path.join(plugin, 'initial', name), content)
+  await writeFile(path.join(out, 'server.mjs'), await bundle('server/index.js'))
+  const tar = spawnSync('tar', ['-czf', 'plugin.tgz', '-C', temp, 'package'], { cwd: out, stdio: 'inherit' })
+  if (tar.status !== 0) throw tar.error || new Error('插件打包失败')
+  const manager = { 'index.mjs': await bundle('manager/index.mjs'), 'worker.mjs': await readFile('manager/worker.mjs', 'utf8'),
+    'index.html': await readFile('manager/index.html', 'utf8') }
+  await writeFile(path.join(out, 'manager.gz'), gzipSync(JSON.stringify(manager)))
+  await writeFile(path.join(out, 'public.pem'), publicKey)
+}
 const hashes = {}
-for (const name of [...assets, 'manager.gz']) hashes[name] = digest(await readFile(path.join(out, name)))
-const payload = JSON.stringify({ format: 1, channel, version, protocol: 2, data: 1, loader: 1, ...pkg.engines, notes, files: hashes })
+for (const name of preview ? ['runtime.gz'] : [...assets, 'manager.gz']) hashes[name] = digest(await readFile(path.join(out, name)))
+const payload = JSON.stringify({ format: 1, channel, version, protocol: 2, data: 1, loader: preview ? 2 : 1, ...pkg.engines, notes, files: hashes })
 await writeFile(path.join(out, 'release.json'), JSON.stringify({ payload, signature: sign(null, Buffer.from(payload), key).toString('base64') }))
-await writeFile(path.join(out, 'public.pem'), publicKey)
 // Fixed names only. The importing machine supplies its own trusted public key.
 const offline = {}
 for (const name of ['release.json', ...Object.keys(hashes)]) offline[name] = await readFile(path.join(out, name), 'base64')

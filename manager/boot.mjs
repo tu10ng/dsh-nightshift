@@ -3,18 +3,24 @@ import { cp, readFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { gunzipSync } from 'node:zlib'
-import { authenticate, checked, validVersion } from '../release/verify.mjs'
+import { authenticate, checked, isPreview, newer, validVersion } from '../release/verify.mjs'
+
+const stable = version => validVersion(version) && !isPreview(version)
 
 export async function boot(options) {
   const { root, bundled } = options
   const key = await readFile(path.join(bundled, 'public.pem'))
-  const manifest = async dir => authenticate(await readFile(path.join(dir, 'release.json')), key)
+  const manifest = async dir => {
+    const info = authenticate(await readFile(path.join(dir, 'release.json')), key)
+    if (!stable(info.version)) throw new Error('管理程序只支持正式版本')
+    return info
+  }
   const initial = await manifest(bundled)
   const shared = { clients: new Map(), logs: [] }
   let active, switching, closing = false
   const loaded = new Map()
   async function load(version) {
-    if (!validVersion(version)) throw new Error('管理版本号无效')
+    if (!stable(version)) throw new Error('管理版本号无效')
     const folder = version === initial.version ? bundled : path.join(root, 'versions', version)
     const info = await manifest(folder)
     if (info.version !== version) throw new Error('管理程序与目标版本不匹配')
@@ -60,11 +66,12 @@ export async function boot(options) {
   let saved
   try { saved = JSON.parse(await readFile(path.join(root, 'service.json'), 'utf8')) }
   catch (e) { if (e.code !== 'ENOENT') throw e }
+  if (isPreview(saved?.version)) throw new Error('管理程序只支持正式版本')
   if (options.upgradeFrom && saved?.version !== initial.version) {
     // One-time cold upgrade for managers that veto maintenance on client reports.
     // Retain the old bundled release for rollback, even if it was never downloaded.
     const old = await manifest(options.upgradeFrom)
-    if (!saved || !validVersion(saved.version) || initial.version.localeCompare(saved.version, 'en', { numeric: true }) <= 0) {
+    if (!saved || !stable(saved.version) || !newer(initial.version, saved.version)) {
       throw new Error('原管理目录缺少有效版本记录或不是较早版本，请检查设置')
     }
     if (old.version === saved.version) {

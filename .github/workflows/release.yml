@@ -1,11 +1,41 @@
 name: Publish Nightshift
 on:
   push:
+    branches: [main]
     tags: ['v*']
-permissions:
-  contents: write
+  workflow_dispatch:
+permissions: {}
 jobs:
+  preview-tag:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Reserve a new preview tag at the main tip
+        id: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/preview-version.mjs
+      # GITHUB_TOKEN tag creation does not trigger a push workflow. Dispatch explicitly
+      # so only the tag run can enter the protected release environment.
+      - name: Dispatch the tagged build
+        if: steps.preview.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.preview.outputs.tag }}
+        run: gh workflow run release.yml --ref "$TAG"
   release:
+    if: startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -25,11 +55,22 @@ jobs:
           node scripts/reconnect-smoke.mjs
           node scripts/github-smoke.mjs
           node scripts/update-smoke.mjs
+      - name: Prepare preview notes from the tagged commit
+        if: contains(github.ref_name, '-preview.')
+        run: git log -1 --format='%s%n%n%H' HEAD > RELEASE.md
       - name: Sign release
         env:
           NIGHTSHIFT_SIGNING_KEY: ${{ secrets.NIGHTSHIFT_SIGNING_KEY }}
         run: node scripts/release.mjs "${GITHUB_REF_NAME#v}" dist/bundled RELEASE.md
+      - name: Publish plugin preview
+        if: contains(github.ref_name, '-preview.')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "夜班 $GITHUB_REF_NAME" --notes-file RELEASE.md \
+            dist/bundled/{runtime.gz,release.json,update.nightshift}
       - name: Package Windows manager
+        if: "!contains(github.ref_name, '-preview.')"
         run: |
           mkdir dist/manager dist/release
           cp manager/boot.mjs dist/manager/
@@ -41,6 +82,7 @@ jobs:
           zip -qr nightshift-windows.zip bundled manager release *.cmd README.md
           sha256sum nightshift-windows.zip bundled/plugin.tgz > SHA256SUMS
       - name: Publish GitHub release
+        if: "!contains(github.ref_name, '-preview.')"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

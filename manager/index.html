@@ -28,7 +28,7 @@ button,.button{font:inherit;font-weight:550;font-size:14px;line-height:1.5;backg
 button:hover,.button:hover{background:#edf3ff}
 .primary{background:var(--blue);color:white;border-color:transparent}
 .primary:hover{background:#1843a9}
-[aria-disabled=true]{opacity:.5;cursor:not-allowed;pointer-events:none}
+button:disabled,[aria-disabled=true]{opacity:.5;cursor:not-allowed;pointer-events:none}
 :focus-visible{outline:3px solid #6495fd;outline-offset:3px}
 .pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;font-size:13px;border-radius:20px;color:#596d83;background:#eef3fa}
 .pill:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
@@ -54,7 +54,12 @@ code,#logs{display:block;background:#14283f;color:#d5e7fd;padding:14px 16px;bord
 table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-size:14px}
 th,td{padding:11px 12px;border-bottom:1px solid #ebeff4}
 th{position:sticky;top:0;background:#f5f8fc;color:var(--muted);font-size:13px;font-weight:500}
-td:nth-child(4){white-space:normal;min-width:120px}
+td:first-child,td:nth-child(6){white-space:normal;min-width:120px}
+td:first-child small{max-width:160px}
+td button{padding:4px 9px;font-size:13px}
+.preview{background:#f4efff;color:#6841ad}
+#previewVersion{font-size:17px;font-weight:600}
+#previewNotes{padding-top:8px}
 td small{display:block}
 #empty{text-align:center;padding:18px}
 #backups{margin:0;padding:0;list-style:none;font-size:14px;max-height:220px;overflow:auto}
@@ -92,7 +97,7 @@ dialog .actions{justify-content:flex-end}
         <input type="file" id="package" accept=".nightshift" aria-describedby="packageHint">
         <button type="button" id="import" aria-disabled="true">导入更新包</button>
       </div>
-      <small id="packageHint">选择一个 .nightshift 文件（最大 96 MiB）。导入只校验并准备版本，不停服。查看说明后，点击「更新团队版本」确认安装。</small>
+      <small id="packageHint">选择正式版或预览版 .nightshift 文件（最大 96 MiB）。导入只校验并准备版本，不停服。查看说明后，点击「更新团队版本」或「更新预览版」确认安装。</small>
     </div>
   </section>
   <section class="stack">
@@ -104,9 +109,25 @@ dialog .actions{justify-content:flex-end}
     <small>安装完成后启动 dsh web，在夜班中连接上方的团队服务地址。</small>
   </section>
   <section class="wide stack">
+    <div class="row"><div class="brand"><h2>插件预览版</h2><span class="pill preview" id="previewVersion">—</span><span class="pill" id="previewAuto">—</span></div><small id="previewCount"></small></div>
+    <p class="muted">每次推送到 main 都会发布预览版，管理端默认自动跟进。仅预览组的插件在本机夜班空闲时切换，不重启团队服务。正式版仍需管理员确认更新。</p>
+    <p class="muted">暂停预览让全组跟随正式版；回退则固定在所选预览版。两者都会停止自动跟进。手动检查只准备版本，手动更新预览版会重新开启自动跟进。</p>
+    <details id="previewDetails" hidden><summary>当前预览版说明</summary><pre id="previewNotes"></pre></details>
+    <div id="previewRelease" class="release preview" hidden><h3 id="previewNext"></h3><pre id="previewChanges"></pre></div>
+    <div class="notice bad" role="alert" id="previewError"></div>
+    <div class="actions">
+      <button id="previewUpdate" class="primary" aria-disabled="true">更新预览版</button>
+      <button id="previewCheck" aria-disabled="true">检查预览版</button>
+      <button id="previewPause" aria-disabled="true">暂停预览</button>
+      <button id="previewResume" aria-disabled="true">恢复自动跟进</button>
+      <button id="previewRollback" aria-disabled="true">回退预览版</button>
+    </div>
+  </section>
+  <section class="wide stack">
     <div class="row"><h2>团队客户端</h2><small id="count"></small></div>
+    <small>仅在线且支持预览的正式发布客户端可加入。旧引导需一次性更换为支持预览的正式引导包。移出预览组后，该实例重新跟随正式版。</small>
     <div class="scroll"><table>
-      <thead><tr><th>成员 / 客户端</th><th>电脑</th><th>类型</th><th>插件版本</th><th>目标版本</th><th>上报状态</th><th>在线状态</th><th>最近上报</th></tr></thead>
+      <thead><tr><th>成员 / 客户端</th><th>电脑</th><th>通道 / 类型</th><th>插件版本</th><th>目标版本</th><th>上报状态</th><th>在线状态</th><th>预览组</th><th>最近上报</th></tr></thead>
       <tbody id="clients"></tbody>
     </table><p id="empty" class="muted">暂无客户端上报</p></div>
   </section>
@@ -130,7 +151,10 @@ function text(id, value) {
   const node = byId(id);
   if (node.textContent !== value) node.textContent = value;
 }
-const actions = {check: '检查更新', update: '更新团队版本', rollback: '回退版本', backup: '立即备份'};
+const actions = {
+  check: '检查更新', update: '更新团队版本', rollback: '回退版本', backup: '立即备份',
+  previewCheck: '检查预览版', previewUpdate: '更新预览版', previewRollback: '回退预览版', previewPause: '暂停预览', previewResume: '恢复自动跟进',
+};
 const dialog = byId('confirm');
 let statusData, selection, pending = '', message = '', problem = '', offline = '', polling = null;
 let lastClients, lastBackups, pageVersion, switchingTo;
@@ -150,27 +174,56 @@ function target(action) {
   if (!statusData) return '';
   if (action === 'update') return statusData.available?.version;
   if (action === 'rollback') return statusData.previous;
+  if (action === 'previewUpdate') return statusData.preview?.available?.version;
+  if (action === 'previewRollback') return statusData.preview?.previous;
   return statusData.version;
 }
 function blocked(action) {
+  const preview = statusData?.preview;
   return !!(offline || pending || statusData?.busy || !target(action) ||
-    (action === 'update' && target(action) === statusData.version));
+    (action === 'update' && target(action) === statusData.version) ||
+    ((action.startsWith('preview') || action === 'assign') && !preview) ||
+    (action === 'previewUpdate' && target(action) === preview.version) ||
+    (action === 'previewPause' && !preview.auto && !preview.version) ||
+    (action === 'previewResume' && preview.auto));
 }
 function controls() {
   for (const action of Object.keys(actions)) byId(action).setAttribute('aria-disabled', String(blocked(action)));
+  for (const button of byId('clients').querySelectorAll('button')) button.disabled = blocked('assign');
   packageInput.disabled = !!pending;
   byId('import').setAttribute('aria-disabled', String(blocked('import') || !!packageProblem(packageInput.files[0])));
   text('error', [...new Set([offline, problem, statusData?.error].filter(Boolean))].join('\n'));
   text('activity', statusData?.busy || pending || (offline || problem || statusData?.error ? '' : message));
 }
 const online = client => Date.now() - client.seen < (client.kind && client.kind !== 'legacy' ? 90_000 : 660_000);
+function nextChannel(client) {
+  if (client?.channel === 'preview') return 'stable';
+  if (client?.channel === 'stable' && client.kind === 'release' && client.previewCapable && online(client)) return 'preview';
+}
 function showClients(clients) {
   const key = JSON.stringify([clients, clients.map(online)]);
   if (key === lastClients) return;
   const rows = clients.map(client => {
     const row = document.createElement('tr');
     const seen = client.seen ? new Date(client.seen).toLocaleString('zh-CN', {hour12:false}) : '—';
-    for (const value of [client.member || client.user, client.computer, client.kind === 'development' ? '开发版' : '正式版', client.version, client.target, online(client) ? [client.detail || client.state, client.busy && (client.activity || '客户端忙碌')].filter(Boolean).join(' · ') : '—', online(client) ? '在线' : '离线', seen]) row.insertCell().textContent = value || '—';
+    const connected = online(client);
+    const state = [client.detail || client.state, client.busy && (client.activity || '客户端忙碌')].filter(Boolean).join(' · ');
+    const type = client.channel === 'preview' ? '预览组' : client.kind === 'development' ? '开发版' : '正式版';
+    for (const value of [client.member || client.user, client.computer, type, client.version, client.desired,
+      connected ? state : '—', connected ? '在线' : '离线']) row.insertCell().textContent = value || '—';
+    if (client.channel === 'preview') row.cells[2].className = 'preview';
+    const cell = row.insertCell();
+    const channel = nextChannel(client);
+    if (channel) {
+      const button = document.createElement('button');
+      button.textContent = channel === 'preview' ? '加入预览组' : '移出预览组';
+      button.addEventListener('click', () => confirmAssignment(client, channel, button.textContent));
+      cell.append(button);
+    } else {
+      cell.className = 'muted';
+      cell.textContent = client.kind === 'development' ? '不适用' : !client.previewCapable ? '需更换引导' : '等待上线';
+    }
+    row.insertCell().textContent = seen;
     const id = document.createElement('small');
     id.textContent = client.id;
     row.cells[0].append(id);
@@ -178,7 +231,8 @@ function showClients(clients) {
   });
   byId('clients').replaceChildren(...rows);
   byId('empty').hidden = rows.length > 0;
-  text('count', `共 ${rows.length} 台`);
+  text('count', `共 ${rows.length} 个实例`);
+  text('previewCount', `预览组 · ${clients.filter(client => client.channel === 'preview').length} 个实例`);
   lastClients = key;
 }
 function render(data) {
@@ -194,6 +248,18 @@ function render(data) {
   text('next', `可用版本 ${data.available?.version || ''}`);
   text('changes', data.available?.notes || '暂无版本说明');
   text('rollback', data.previous ? `回退至 ${data.previous}` : '回退版本');
+  const preview = data.preview || {};
+  text('previewVersion', preview.version || '跟随正式版');
+  text('previewAuto', preview.auto ? '自动跟进中' : '自动跟进已暂停');
+  byId('previewAuto').className = preview.auto ? 'pill good' : 'pill';
+  byId('previewDetails').hidden = !preview.version;
+  text('previewNotes', preview.notes || '暂无版本说明');
+  byId('previewRelease').hidden = !preview.available;
+  text('previewNext', `${preview.available?.offline ? '本地预览包' : '可用预览版'} ${preview.available?.version || ''}`);
+  text('previewChanges', preview.available?.notes || '暂无版本说明');
+  text('previewError', preview.error || '');
+  actions.previewRollback = preview.version || !preview.previous ? '回退预览版' : '恢复并固定预览版';
+  text('previewRollback', preview.previous ? `${actions.previewRollback} ${preview.previous}` : actions.previewRollback);
   const link = byId('download');
   let url;
   try { url = new URL(data.address); } catch {}
@@ -272,34 +338,67 @@ byId('import').addEventListener('click', () => {
   if (blocked('import') || packageProblem(file)) return;
   submit('import', null, file);
 });
-for (const [action, title] of Object.entries(actions)) {
+function confirmAction(action, title, description, assignment) {
+  selection = {action, version:target(action), current:statusData.version, preview:statusData.preview?.version, auto:statusData.preview?.auto, assignment};
+  text('title', `确认${title}？`);
+  text('description', description);
+  dialog.returnValue = 'cancel';
+  dialog.showModal();
+}
+function confirmAssignment(client, channel, title) {
+  if (blocked('assign') || channel !== nextChannel(client)) return;
+  const preview = statusData.preview.version;
+  const destination = channel === 'preview' && preview ? `切换至预览版 ${preview}` : `跟随正式版 ${statusData.version}`;
+  const instance = [client.member || client.user, client.computer, client.id].filter(Boolean).join(' · ');
+  const follow = channel === 'preview' && statusData.preview.auto ? '此后将自动跟进新预览版。' : '';
+  confirmAction('assign', title, `${instance}\n\n仅此实例将在本机夜班空闲时${destination}。${follow}不重启团队服务。`, {id:client.id, channel});
+}
+for (const action of Object.keys(actions)) {
   byId(action).addEventListener('click', () => {
     if (blocked(action)) return;
     const version = target(action);
-    selection = {action, version, current:statusData.version};
-    text('title', `确认${title}？`);
-    const description = action === 'check' ? `当前版本 ${version}。检查正式发布版本，不会安装或停服。` :
-      action === 'backup' ? `备份 ${version} 的团队数据期间，服务会短暂停止。请先确认没有关键写入。此操作不会切换插件版本。` :
-      `${statusData.version} → ${version}\n\n切换期间会短暂停服并备份团队数据。请避开关键写入，旧客户端可能需要手动重试。`;
-    const active = statusData.clients.filter(client => online(client) && client.busy).length;
-    text('description', description + (action !== 'check' && active ? `\n\n${active} 台在线客户端正忙。可以继续，成员的计划不会被取消。` : ''));
-    dialog.returnValue = 'cancel';
-    dialog.showModal();
+    const stable = `正式版 ${statusData.version}`;
+    let description;
+    if (action === 'check') {
+      description = `当前版本 ${version}。检查正式发布版本，不会安装或停服。`;
+    } else if (action === 'previewCheck') {
+      description = '本次只检查并准备最新预览版，不会安装，也不改变自动跟进状态。';
+    } else if (action.startsWith('preview')) {
+      const current = statusData.preview.version;
+      const from = current ? `预览版 ${current}` : stable;
+      if (action === 'previewPause') {
+        description = `停止自动跟进，预览组全员跟随${stable}。保留组内成员。`;
+      } else if (action === 'previewResume') {
+        description = `当前为${from}。立即检查并自动应用最新预览版，此后持续跟进新版本。`;
+      } else {
+        const effect = action === 'previewRollback' ? '自动跟进将暂停，新预览版不会自动覆盖此版本。' : '应用后将自动跟进后续预览版。';
+        description = `${from} → 预览版 ${version}。${effect}`;
+      }
+      description += '\n\n仅预览组的插件在本机夜班空闲时切换，不重启团队服务。';
+    } else {
+      description = action === 'backup' ? `备份 ${version} 的团队数据期间，服务会短暂停止。请先确认没有关键写入。此操作不会切换插件版本。` :
+        `${statusData.version} → ${version}\n\n切换期间会短暂停服并备份团队数据。请避开关键写入，旧客户端可能需要手动重试。`;
+      const active = statusData.clients.filter(client => online(client) && client.busy).length;
+      if (active) description += `\n\n${active} 台在线客户端正忙。可以继续，成员的计划不会被取消。`;
+    }
+    confirmAction(action, actions[action], description);
   });
 }
 dialog.addEventListener('close', () => {
   if (dialog.returnValue !== 'ok') return;
-  const {action, version, current} = selection;
-  if (blocked(action) || version !== target(action) || current !== statusData.version || pageVersion !== (statusData.managerVersion || null)) {
+  const {action, version, current, preview, assignment} = selection;
+  if (blocked(action) || version !== target(action) || current !== statusData.version || pageVersion !== (statusData.managerVersion || null) ||
+      ((assignment || action.startsWith('preview')) && (preview !== statusData.preview?.version || selection.auto !== statusData.preview?.auto)) ||
+      (assignment && nextChannel(statusData.clients.find(client => client.id === assignment.id)) !== assignment.channel)) {
     problem = '服务状态或版本已变化，请重新确认。';
     controls();
     return;
   }
-  submit(action, version);
+  submit(action, version, null, assignment);
 });
-async function submit(action, version, file) {
+async function submit(action, version, file, assignment) {
   const switching = action === 'update' || action === 'rollback';
-  const title = file ? '导入更新包' : actions[action];
+  const title = file ? '导入更新包' : assignment ? '调整预览组' : actions[action];
   pending = file ? `正在上传并校验 ${file.name}…` : `正在${title}…`;
   switchingTo = switching ? version : null;
   message = problem = '';
@@ -308,7 +407,7 @@ async function submit(action, version, file) {
     // A manager switch can drop the connection. Only poll status; never repeat a POST.
     await request('/' + action, {method:'POST', signal:AbortSignal.timeout(300000),
       headers:{'x-nightshift':'manage','content-type':file ? 'application/octet-stream' : 'application/json'},
-      body:file || JSON.stringify({version})});
+      body:file || JSON.stringify({version, ...assignment})});
     if (file) packageInput.value = '';
     message = file ? '更新包已导入，尚未安装。请查看可用版本和更新说明。' : `${title}请求已受理，请查看服务状态和运行日志。`;
   } catch (error) {

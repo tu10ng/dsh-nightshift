@@ -23,12 +23,22 @@ function stop(error) {
   })
 }
 process.on('disconnect', () => stop())
-process.on('message', message => { if (message?.type === 'stop') stop() })
+const configured = Promise.withResolvers()
+process.on('message', message => {
+  if (message?.type === 'stop') stop()
+  if (message?.type === 'routing') {
+    const { members = [], preview } = message.value ?? {}
+    updates.routing = { members: new Set(members), preview }
+    configured.resolve()
+  }
+})
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop())
 
 try {
   const { createTeamServer } = await import(pathToFileURL(entry).href)
-  server = await createTeamServer({ dir, updates: { ...updates, report: value => send({ type: 'report', value }) } })
+  await configured.promise
+  updates.report = value => send({ type: 'report', value })
+  server = await createTeamServer({ dir, updates })
   server.on('error', stop)
   server.listen({ host, port, exclusive: true })
   await once(server, 'listening')

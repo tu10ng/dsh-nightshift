@@ -1,6 +1,21 @@
 import childProcess from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { assets, channel, download, validVersion } from '../release/verify.mjs'
+import { assets, channel, download, isPreview, newer, validVersion } from '../release/verify.mjs'
+
+const releases = `https://api.github.com/repos/${channel}/releases?per_page=100&page=`
+export async function latestPreview(fetchAsset) {
+  let latest = null
+  for (let page = 1; ; page++) {
+    const list = JSON.parse(await fetchAsset(`${releases}${page}`, 8 * 1024 * 1024, true))
+    if (!Array.isArray(list)) throw new Error('GitHub 发布列表无效')
+    for (const item of list) {
+      if (item?.draft !== false || item.prerelease !== true || typeof item.tag_name !== 'string' || !item.tag_name.startsWith('v')) continue
+      const version = item.tag_name.slice(1)
+      if (isPreview(version) && (!latest || newer(version, latest))) latest = version
+    }
+    if (list.length < 100) return latest
+  }
+}
 
 const base = `https://github.com/${channel}/releases/`
 const cli = 'GitHub CLI (gh)'
@@ -8,9 +23,13 @@ const native = 'HTTPS (fetch)'
 
 function assetSpec(url) {
   if (url === `${base}latest/download/release.json`) return { name: 'release.json', tag: [] }
+  if (url.startsWith(releases) && /^[1-9]\d*$/.test(url.slice(releases.length))) {
+    return { name: '发布列表', api: url.slice('https://api.github.com'.length) }
+  }
   if (url.startsWith(`${base}download/v`)) {
     const parts = url.slice(`${base}download/v`.length).split('/')
-    if (parts.length === 2 && validVersion(parts[0]) && [...assets, 'manager.gz'].includes(parts[1])) {
+    const allowed = isPreview(parts[0]) ? ['release.json', 'runtime.gz'] : [...assets, 'manager.gz']
+    if (parts.length === 2 && validVersion(parts[0]) && allowed.includes(parts[1])) {
       return { name: parts[1], tag: [`v${parts[0]}`] }
     }
   }
@@ -29,9 +48,10 @@ function explain(stderr, exit) {
   return `下载失败（退出码 ${exit ?? '未知'}）`
 }
 
-function viaCli({ name, tag }, max) {
+function viaCli({ name, tag, api }, max) {
   return new Promise((resolve, reject) => {
-    const args = ['release', 'download', ...tag, '--repo', `github.com/${channel}`, '--pattern', name, '--output', '-']
+    const args = api ? ['api', '--hostname', 'github.com', api]
+      : ['release', 'download', ...tag, '--repo', `github.com/${channel}`, '--pattern', name, '--output', '-']
     const child = childProcess.spawn('gh', args, {
       windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1' },

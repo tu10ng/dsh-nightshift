@@ -43,6 +43,9 @@ function ReleaseStatus({ openSession, sessionLabel }) {
     </button>
     <dialog ref={dialog} onClose={() => setOpen(false)} style={{ maxWidth: 'min(440px, 85vw)', padding: 24, border: '1px solid #8885', borderRadius: 12, colorScheme: 'light dark' }}>
       <strong>夜班 {label}</strong>
+      {!info.development && <p>更新通道：{info.channel === 'preview' ? '预览' : info.channel === 'stable' ? '正式' : '待确认'}
+        {info.channel === 'preview' && info.target && !info.target.includes('-preview.') ? '（当前跟随正式版）' : ''}</p>}
+      {!info.development && info.previewCapable === false && <p>当前引导仅支持正式版。要加入预览，请先一次性换装最新的正式版引导包，再请管理员为本机开启预览。</p>}
       <p>{info.target ? `团队版本 v${info.target} · ` : ''}{info.state || '尚未取得团队版本'}</p>
       {info.blockers?.length ? <div aria-label="暂缓更新的原因" style={{ maxHeight: '32vh', overflow: 'auto' }}>
         {info.blockers.map(({ sessionId, reason, count }) => <p key={`${sessionId}:${reason}`}>

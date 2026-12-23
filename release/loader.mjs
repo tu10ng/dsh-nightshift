@@ -41,7 +41,7 @@ export async function apply(ctx, config) {
   let current, previous, rejected, closed = false, switching = false
   async function mount(build, failure) {
     const { backend, release } = build
-    const status = { installed: release.status.installed, hot: true, failure }
+    const status = { installed: release.status.installed, hot: true, previewCapable: true, failure }
     const fiber = ctx.plugin({ name: 'nightshift-runtime', inject: backend.inject,
       async apply(child) {
         await backend.apply(child, config, status)

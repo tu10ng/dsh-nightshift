@@ -35,6 +35,9 @@ function launch(options, log, onReport, onCrash) {
   })
   return {
     pid: child.pid, ready: ready.promise,
+    route(value) {
+      if (child.connected) child.send({ type: 'routing', value }, failure => { if (failure) log(failure.message) })
+    },
     get exited() { return exited },
     async stop() {
       stopping = true
@@ -48,7 +51,7 @@ function launch(options, log, onReport, onCrash) {
   }
 }
 
-export async function createSupervisor({ root, dir, host, port, initial, activateVersion, coldUpgrade, log = () => {}, onReport = () => {}, resolveVersion }) {
+export async function createSupervisor({ root, dir, host, port, initial, activateVersion, coldUpgrade, log = () => {}, onReport = () => {}, resolveVersion, routing = () => null }) {
   await mkdir(root, { recursive: true, mode: 0o700 })
   await mkdir(dir, { recursive: true, mode: 0o700 })
   root = await realpath(root)
@@ -114,6 +117,8 @@ export async function createSupervisor({ root, dir, host, port, initial, activat
       failed(error)
       schedule()
     })
+    // Send large membership lists over IPC, not the Windows command line.
+    worker.route(routing(target))
     try {
       const listening = await worker.ready
       if (!persisted || target !== version) {
@@ -196,6 +201,7 @@ export async function createSupervisor({ root, dir, host, port, initial, activat
   } else await run(() => start(version)).catch(() => {})
   return {
     status,
+    refreshRouting: () => active?.route(routing(version)),
     prepareHandoff: () => run(async () => {
       await stop()
       await snapshot()

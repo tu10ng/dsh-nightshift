@@ -4,6 +4,11 @@ import { once } from 'node:events'
 import { createCatalog } from './catalog.mjs'
 import { createSupervisor } from './service.mjs'
 import { createDownloader } from './github.mjs'
+import { createPreview } from './preview.mjs'
+import { isPreview } from '../release/verify.mjs'
+
+const previewActions = { previewCheck: '检查预览版', previewUpdate: '更新预览版', previewRollback: '回退预览版',
+  previewPause: '暂停预览', previewResume: '恢复预览', assign: '切换更新通道' }
 
 const titles = { check: '检查更新', update: '更新团队版本', rollback: '回退版本', backup: '备份团队数据' }
 export async function startManager({ root, dir, host, port, managementPort, bundled, fetchAsset, autoCheck = true, periodic = autoCheck, managerVersion, handoff, shared, activateVersion, coldUpgrade }) {
@@ -15,6 +20,7 @@ export async function startManager({ root, dir, host, port, managementPort, bund
   }
   const downloader = createDownloader(log)
   const catalog = await createCatalog(root, bundled, log, fetchAsset ?? downloader.fetchAsset)
+  const preview = await createPreview(root, catalog, log)
   const html = await readFile(new URL('index.html', import.meta.url))
   let supervisor, busy = '', error = '', available = null, operation, closed = false
   function onReport(row) {
@@ -26,7 +32,7 @@ export async function startManager({ root, dir, host, port, managementPort, bund
     const state = supervisor.status()
     const info = await catalog.info(state.version).catch(() => null)
     return { ...state, available, managerVersion: managerVersion ?? catalog.initial, method: downloader.method(), notes: info?.notes ?? '', pluginHash: info?.files['plugin.tgz'],
-      clients: [...clients.values()].reverse(), address: `http://${host}:${state.port}`, logs,
+      preview: preview.view(state.version), clients: preview.rows(clients, state.version), address: `http://${host}:${state.port}`, logs,
       busy: busy || (state.busy ? '正在恢复服务' : ''), error: error || state.error }
   }
   async function importPackage(req) {
@@ -41,11 +47,27 @@ export async function startManager({ root, dir, host, port, managementPort, bund
         if (size > 96 * 1024 * 1024) throw new Error('离线包不得超过 96 MiB')
         chunks.push(chunk)
       }
-      available = await catalog.importPackage(supervisor.status().version, Buffer.concat(chunks))
-      log(`离线包 ${available.version} 已验证，等待确认`)
+      const stable = supervisor.status().version
+      const info = await catalog.importPackage(stable, Buffer.concat(chunks), preview.view(stable).version)
+      if (isPreview(info.version)) preview.stage(info)
+      else available = info
+      log(`离线包 ${info.version} 已验证，等待确认`)
     } catch (e) {
       error = `离线导入失败：${e.message}`
       log(error)
+      throw e
+    } finally { busy = '' }
+  }
+  async function changePreview(action, input) {
+    if (closed || busy || supervisor.status().busy) throw new Error('正在处理其他操作')
+    busy = previewActions[action] || '自动检查预览版'
+    error = ''
+    try {
+      await preview.perform(action, input, supervisor.status().version, clients)
+      supervisor.refreshRouting()
+    } catch (e) {
+      if (action !== 'automatic') error = `${busy}失败：${e.message}`
+      log(`${busy}失败：${e.message}`)
       throw e
     } finally { busy = '' }
   }
@@ -73,6 +95,7 @@ export async function startManager({ root, dir, host, port, managementPort, bund
             await supervisor.prepareHandoff()
             closed = true
             clearInterval(timer)
+            clearInterval(previewTimer)
             server.close()
           }, log)
         } else await supervisor.switchTo(target)
@@ -107,16 +130,17 @@ export async function startManager({ root, dir, host, port, managementPort, bund
         await operation
         return reply(200, {})
       }
-      if (req.method !== 'POST' || !Object.hasOwn(titles, action)) return reply(404, {})
+      const isChannelAction = Object.hasOwn(previewActions, action)
+      if (req.method !== 'POST' || (!isChannelAction && !Object.hasOwn(titles, action))) return reply(404, {})
       if (req.headers['x-nightshift'] !== 'manage' || req.headers['content-type'] !== 'application/json') return reply(403, {})
       let raw = ''
       for await (const chunk of req) {
         raw += chunk
         if (raw.length > 1024) return reply(413, {})
       }
-      const { version } = JSON.parse(raw)
+      const input = JSON.parse(raw)
       if (busy) return reply(409, { error: '正在处理其他操作' })
-      operation = perform(action, version)
+      operation = isChannelAction ? changePreview(action, input) : perform(action, input.version)
       await operation
       reply(200, {})
     } catch (e) { reply(409, { error: e.message }) }
@@ -125,16 +149,26 @@ export async function startManager({ root, dir, host, port, managementPort, bund
   await once(server, 'listening')
   const url = `http://127.0.0.1:${server.address().port}`
   log(`管理页面 ${url}`)
-  try { supervisor = await createSupervisor({ ...catalog, root, dir, host, port, log, onReport, activateVersion, coldUpgrade }) }
+  try { supervisor = await createSupervisor({ ...catalog, routing: preview.routing, root, dir, host, port, log, onReport, activateVersion, coldUpgrade }) }
   catch (e) { server.close(); throw e }
+  function follow() {
+    const { version, busy: maintaining } = supervisor.status()
+    const group = preview.view(version)
+    if (!closed && !busy && !maintaining && group.auto && !group.available?.offline) {
+      operation = changePreview('automatic', { version }).catch(() => {})
+    }
+  }
   function check() {
-    if (!available?.offline && !busy && !closed) operation = perform('check', supervisor.status().version).catch(() => {})
+    if (!available?.offline && !busy && !closed) operation = perform('check', supervisor.status().version).catch(() => {}).then(follow)
+    else follow()
   }
   const timer = periodic && setInterval(check, 30 * 60_000)
+  const previewTimer = periodic && setInterval(follow, 5 * 60_000)
   if (autoCheck) check()
   return { url, status, async close() {
     closed = true
     clearInterval(timer)
+    clearInterval(previewTimer)
     server.close()
     await operation?.catch(() => {})
     await supervisor.close()

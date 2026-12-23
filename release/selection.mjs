@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { authenticate, checked, digest, download, validVersion } from './verify.mjs'
+import { authenticate, checked, digest, download, isPreview, validVersion } from './verify.mjs'
 import { writeAtomic } from './atomic.js'
 
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
@@ -67,6 +67,7 @@ export async function selectRelease({ boot = false, target } = {}) {
     try {
       const bytes = await download(`${baseUrl}/release.json`, 128 * 1024)
       const info = verifyManifest(bytes)
+      if (isPreview(info.version)) throw new Error('旧版更新路径不能安装预览版')
       const target = status.target = info.version
       status.notes = info.notes
       if (target !== active && target !== pkg.version) {
@@ -107,7 +108,7 @@ export async function selectRelease({ boot = false, target } = {}) {
   try {
     const saved = await optional(pointer, {})
     if (saved.installed !== pkg.version) return initial
-    if (!boot && saved.team === (await connection()).serverId && !(await busy())) {
+    if (!boot && !isPreview(saved.target) && saved.team === (await connection()).serverId && !(await busy())) {
       try {
         const next = await materialize(saved.target)
         if (saved.target !== saved.active) {
@@ -121,6 +122,7 @@ export async function selectRelease({ boot = false, target } = {}) {
         return next
       } catch (e) { console.warn('夜班待更新版本不可用', e.message) }
     }
+    if (isPreview(saved.active) && (!boot || !saved.team || saved.team !== (await connection()).serverId)) return initial
     return await materialize(saved.active)
   } catch (e) { console.warn('夜班使用内置版本', e.message); return initial }
 }

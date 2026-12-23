@@ -17,7 +17,8 @@ const home = file('profile')
 process.env.DSH_HOME = home
 let manager, stop
 try {
-  for (const version of ['0.7.0', '0.7.1']) {
+  const firstPreview = '0.7.2-preview.2', latestPreview = '0.7.2-preview.10'
+  for (const version of ['0.7.0', '0.7.1', firstPreview, latestPreview]) {
     await writeFile(notes, `版本 ${version}`)
     execFileSync(process.execPath, ['scripts/release.mjs', version, file(version), notes], {
       stdio: 'inherit', env: { ...process.env, NIGHTSHIFT_SIGNING_KEY: key },
@@ -28,7 +29,11 @@ try {
   const pub = await readFile(file('0.7.0', 'public.pem'))
   assert.throws(() => authenticate(JSON.stringify(bad), pub), /签名/)
   let corrupt = true
-  const fetchAsset = async url => corrupt && url.endsWith('runtime.gz') ? Buffer.from('invalid') : readFile(file('0.7.1', path.basename(url)))
+  const fetchAsset = async url => {
+    if (url.startsWith('https://api.github.com/')) return Buffer.from(JSON.stringify([latestPreview, firstPreview].map(v => ({ tag_name: `v${v}`, draft: false, prerelease: true }))))
+    if (corrupt && url.endsWith('runtime.gz')) return Buffer.from('invalid')
+    return readFile(file(url.includes(latestPreview) ? latestPreview : '0.7.1', path.basename(url)))
+  }
   manager = await startManager({ root: file('management'), dir: file('data'), host: '127.0.0.1', port: 0, managementPort: 0, bundled: bundle, autoCheck: false, fetchAsset })
   const api = async (action, version, code = 200) => {
     const response = await fetch(`${manager.url}/${action}`, version ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-nightshift': 'manage' }, body: JSON.stringify({ version }) } : {})
@@ -124,6 +129,42 @@ try {
   await writeFile(file('profile', 'nightshift', 'team-connection.json'), await readFile(file('fresh', 'team-connection.json')))
   assert.equal((await official.check()).state, '已是最新')
   end.forEach(dispose => dispose())
+  const assign = async (id, channel, expected = 200) => {
+    const res = await fetch(manager.url + '/assign', { method: 'POST', headers: { 'content-type': 'application/json', 'x-nightshift': 'manage' },
+      body: JSON.stringify({ version: next.version, id, channel }) })
+    assert.equal(res.status, expected, await res.text())
+  }
+  await assign(old.id, 'preview', 409)
+  const loaderStatus = { hot: true, previewCapable: true, installed: '0.7.0' }
+  const pilot = createClientUpdates({ dir, client, store, version: next.version, trust, loaderStatus, logger: console })
+  await pilot.check()
+  for (let i = 0; i < 50 && !(await api('status')).clients.some(c => c.id === old.id && c.previewCapable); i++) await new Promise(resolve => setTimeout(resolve, 20))
+  await assign(old.id, 'preview')
+  assert.equal((await upload(await readFile(file(firstPreview, 'update.nightshift')))).status, 200)
+  assert.equal((await api('status')).preview.version, null)
+  await api('previewUpdate', firstPreview)
+  assert.equal((await pilot.check()).target, firstPreview)
+  assert.equal(loaderStatus.ready, firstPreview)
+  for (const suffix of ['', `?client=${rows.find(c => c.kind === 'development').id}`]) {
+    const bytes = await (await fetch(next.address + '/updates/release.json' + suffix)).text()
+    assert.equal(authenticate(bytes, pub).version, next.version)
+  }
+  await api('update', firstPreview, 409)
+  await api('previewCheck', next.version)
+  assert.equal((await api('status')).preview.available.version, latestPreview)
+  await api('previewUpdate', latestPreview)
+  assert.equal((await pilot.check()).target, latestPreview)
+  await api('previewRollback', firstPreview)
+  assert.equal((await api('status')).preview.auto, false)
+  assert.equal((await pilot.check()).target, firstPreview)
+  await api('previewPause', next.version)
+  assert.equal((await pilot.check()).target, next.version)
+  await api('previewResume', next.version)
+  assert.equal((await pilot.check()).target, latestPreview)
+  assert.equal((await api('status')).pid, next.pid)
+  await assign(old.id, 'stable')
+  assert.equal((await pilot.check()).target, next.version)
+  await assign(old.id, 'preview')
   await busyReport(next.address)
   await api('backup', '0.7.1')
   assert.equal((await api('status')).backups.length, 2)
@@ -146,7 +187,11 @@ try {
   assert.ok(migrated.running)
   await manager.close()
   manager = await startManager(upgrade)
-  assert.equal((await api('status')).version, '0.7.1')
+  const restarted = await api('status')
+  assert.equal(restarted.version, '0.7.1')
+  assert.equal(restarted.preview.version, latestPreview)
+  assert.equal(restarted.clients.find(row => row.id === old.id).channel, 'preview')
+  await assign(old.id, 'stable')
   await api('rollback', '0.7.0')
   assert.equal((await api('status')).version, '0.7.0')
   console.log('Signed release, offline distribution, busy maintenance, cold migration, restart and rollback passed')

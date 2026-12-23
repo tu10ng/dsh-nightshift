@@ -64,6 +64,17 @@ try {
   const { selectRelease } = await import(pathToFileURL(file('plugin', 'selection.mjs')))
   const first = await selectRelease()
   assert.equal(first.version, '0.7.0')
+  const busyReport = async address => {
+    const response = await fetch(address + '/updates/report', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'a7777777-2222-4444-8888-555555555555', kind: 'release', computer: 'busy-client', version: '0.7.0', target: '', state: '等待计划结束', user: 'busy', busy: true }) })
+    assert.equal(response.status, 204)
+    for (let i = 0; i < 50; i++) {
+      if ((await api('status')).clients.some(row => row.busy)) return
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.fail('client report not received')
+  }
+  await busyReport(status.address)
   await api('update', '0.7.1')
   const next = await api('status')
   assert.equal(next.version, '0.7.1')
@@ -82,7 +93,7 @@ try {
   await plan('running')
   await poll(first, '等待计划结束')
   assert.equal((await selectRelease()).version, '0.7.0')
-  await api('rollback', '0.7.0', 409)
+  assert.ok((await api('status')).clients.some(row => row.busy))
   await plan('finished')
   const current = await selectRelease()
   assert.equal(current.version, '0.7.1')
@@ -113,6 +124,10 @@ try {
   await writeFile(file('profile', 'nightshift', 'team-connection.json'), await readFile(file('fresh', 'team-connection.json')))
   assert.equal((await official.check()).state, '已是最新')
   end.forEach(dispose => dispose())
+  await busyReport(next.address)
+  await api('backup', '0.7.1')
+  assert.equal((await api('status')).backups.length, 2)
+  assert.ok((await api('status')).clients.some(row => row.busy))
   await api('rollback', '0.7.0')
   const rolled = await api('status')
   assert.equal(rolled.version, '0.7.0')
@@ -120,7 +135,21 @@ try {
   await connect(rolled.address)
   await poll(current, '下次启动生效')
   assert.equal((await selectRelease()).version, '0.7.0')
-  console.log('Signed release, offline distribution, management isolation, staging, busy plan and rollback passed')
+  await manager.close()
+  const upgrade = { root: file('management'), dir: file('data'), host: '127.0.0.1', port: 0, managementPort: 0,
+    bundled: file('0.7.1'), autoCheck: false }
+  manager = await startManager({ ...upgrade, upgradeFrom: bundle })
+  const migrated = await api('status')
+  assert.equal(migrated.backups.length, 4)
+  assert.equal(migrated.previous, '0.7.0')
+  assert.equal(migrated.version, '0.7.1')
+  assert.ok(migrated.running)
+  await manager.close()
+  manager = await startManager(upgrade)
+  assert.equal((await api('status')).version, '0.7.1')
+  await api('rollback', '0.7.0')
+  assert.equal((await api('status')).version, '0.7.0')
+  console.log('Signed release, offline distribution, busy maintenance, cold migration, restart and rollback passed')
 } finally {
   stop?.()
   await manager?.close()

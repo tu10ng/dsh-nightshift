@@ -85,7 +85,7 @@ dialog .actions{justify-content:flex-end}
       <button id="check" aria-disabled="true">检查更新</button>
       <button id="rollback" aria-disabled="true">回退版本</button>
     </div>
-    <small>团队版本切换后，成员的插件在下次启动 DSH 时切换，不会主动重启成员的 DSH。</small>
+    <small>成员计划不阻止团队维护。安装了 0.8.0 起的引导包后，插件会在本机夜班空闲时自动切换；旧引导需重启 DSH。</small>
     <div class="offline">
       <h3><label for="package">本地更新包</label></h3>
       <div class="actions">
@@ -163,14 +163,14 @@ function controls() {
   text('error', [...new Set([offline, problem, statusData?.error].filter(Boolean))].join('\n'));
   text('activity', statusData?.busy || pending || (offline || problem || statusData?.error ? '' : message));
 }
+const online = client => Date.now() - client.seen < (client.kind && client.kind !== 'legacy' ? 90_000 : 660_000);
 function showClients(clients) {
-  const online = client => Date.now() - client.seen < (client.kind && client.kind !== 'legacy' ? 90_000 : 660_000);
   const key = JSON.stringify([clients, clients.map(online)]);
   if (key === lastClients) return;
   const rows = clients.map(client => {
     const row = document.createElement('tr');
     const seen = client.seen ? new Date(client.seen).toLocaleString('zh-CN', {hour12:false}) : '—';
-    for (const value of [client.member || client.user, client.computer, client.kind === 'development' ? '开发版' : '正式版', client.version, client.target, client.detail || client.state, online(client) ? '在线' : '离线', seen]) row.insertCell().textContent = value || '—';
+    for (const value of [client.member || client.user, client.computer, client.kind === 'development' ? '开发版' : '正式版', client.version, client.target, [client.detail || client.state, client.busy && online(client) && '计划未结束'].filter(Boolean).join(' · '), online(client) ? '在线' : '离线', seen]) row.insertCell().textContent = value || '—';
     const id = document.createElement('small');
     id.textContent = client.id;
     row.cells[0].append(id);
@@ -280,8 +280,9 @@ for (const [action, title] of Object.entries(actions)) {
     text('title', `确认${title}？`);
     const description = action === 'check' ? `当前版本 ${version}。检查正式发布版本，不会安装或停服。` :
       action === 'backup' ? `备份 ${version} 的团队数据期间，服务会短暂停止。请先确认没有关键写入。此操作不会切换插件版本。` :
-      `${statusData.version} → ${version}\n\n切换期间会短暂停服并备份团队数据。请确认没有正在执行的任务或未保存的编辑。成员插件将在下次启动 DSH 时切换版本。`;
-    text('description', description);
+      `${statusData.version} → ${version}\n\n切换期间会短暂停服并备份团队数据。请避开关键写入，旧客户端可能需要手动重试。`;
+    const active = statusData.clients.filter(client => online(client) && client.busy).length;
+    text('description', description + (action !== 'check' && active ? `\n\n${active} 台在线客户端有未结束的计划。可以继续，成员的计划不会被取消。` : ''));
     dialog.returnValue = 'cancel';
     dialog.showModal();
   });

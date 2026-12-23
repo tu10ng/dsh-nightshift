@@ -6,7 +6,7 @@ import { createSupervisor } from './service.mjs'
 import { createDownloader } from './github.mjs'
 
 const titles = { check: '检查更新', update: '更新团队版本', rollback: '回退版本', backup: '备份团队数据' }
-export async function startManager({ root, dir, host, port, managementPort, bundled, fetchAsset, autoCheck = true, periodic = autoCheck, managerVersion, handoff, shared, activateVersion }) {
+export async function startManager({ root, dir, host, port, managementPort, bundled, fetchAsset, autoCheck = true, periodic = autoCheck, managerVersion, handoff, shared, activateVersion, coldUpgrade }) {
   const { logs, clients } = shared ?? { logs: [], clients: new Map() }
   const log = message => {
     logs.push(`${new Date().toLocaleString('zh-CN')}  ${message}`)
@@ -54,12 +54,13 @@ export async function startManager({ root, dir, host, port, managementPort, bund
     const state = supervisor.status()
     const target = action === 'update' ? available?.version : action === 'rollback' ? state.previous : state.version
     if (!target || target !== version) throw new Error('目标版本已变化，请重新确认')
-    if (action !== 'check' && [...clients.values()].some(row => row.busy && Date.now() - row.seen < (row.kind && row.kind !== 'legacy' ? 90_000 : 660_000))) {
-      throw new Error('近期有客户端上报未结束的计划，暂不停止团队服务')
-    }
     busy = titles[action]
     error = ''
     log(busy)
+    if (action !== 'check') {
+      const count = [...clients.values()].filter(row => row.busy && Date.now() - row.seen < (row.kind && row.kind !== 'legacy' ? 90_000 : 660_000)).length
+      if (count) log(`${count} 台客户端上报未结束的计划；继续维护，不操作成员的计划`)
+    }
     try {
       if (action === 'check') {
         available = await catalog.check(version)
@@ -124,7 +125,7 @@ export async function startManager({ root, dir, host, port, managementPort, bund
   await once(server, 'listening')
   const url = `http://127.0.0.1:${server.address().port}`
   log(`管理页面 ${url}`)
-  try { supervisor = await createSupervisor({ ...catalog, root, dir, host, port, log, onReport, activateVersion }) }
+  try { supervisor = await createSupervisor({ ...catalog, root, dir, host, port, log, onReport, activateVersion, coldUpgrade }) }
   catch (e) { server.close(); throw e }
   function check() {
     if (!available?.offline && !busy && !closed) operation = perform('check', supervisor.status().version).catch(() => {})

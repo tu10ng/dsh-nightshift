@@ -1,5 +1,5 @@
 // Stable entry point: only load a manager authenticated by the original installation.
-import { readFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { cp, readFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { gunzipSync } from 'node:zlib'
@@ -37,8 +37,8 @@ export async function boot(options) {
     loaded.set(hash, result)
     return result
   }
-  async function launch(manager, activateVersion) {
-    return manager.startManager({ ...options, shared, activateVersion, managerVersion: manager.version,
+  async function launch(manager, activateVersion, coldUpgrade = false) {
+    return manager.startManager({ ...options, shared, activateVersion, coldUpgrade, managerVersion: manager.version,
       autoCheck: options.autoCheck !== false && !activateVersion, periodic: options.autoCheck !== false,
       handoff(target, stop, log) {
         if (switching || closing) throw new Error('管理服务正在切换或退出')
@@ -60,7 +60,20 @@ export async function boot(options) {
   let saved
   try { saved = JSON.parse(await readFile(path.join(root, 'service.json'), 'utf8')) }
   catch (e) { if (e.code !== 'ENOENT') throw e }
-  try { active = await launch(await load(saved?.version ?? initial.version)) }
+  if (options.upgradeFrom && saved?.version !== initial.version) {
+    // One-time cold upgrade for managers that veto maintenance on client reports.
+    // Retain the old bundled release for rollback, even if it was never downloaded.
+    const old = await manifest(options.upgradeFrom)
+    if (!saved || !validVersion(saved.version) || initial.version.localeCompare(saved.version, 'en', { numeric: true }) <= 0) {
+      throw new Error('原管理目录缺少有效版本记录或不是较早版本，请检查设置')
+    }
+    if (old.version === saved.version) {
+      const dest = path.join(root, 'versions', old.version)
+      await cp(options.upgradeFrom, dest, { recursive: true, force: false })
+    }
+    await load(saved.version)
+    active = await launch(await load(initial.version), initial.version, true)
+  } else try { active = await launch(await load(saved?.version ?? initial.version)) }
   catch (error) {
     if (!saved || saved.version === initial.version) throw error
     console.warn(`当前管理程序不可用，使用初始管理程序：${error.message}`)
@@ -77,7 +90,8 @@ if (import.meta.main) {
   const env = process.env
   const port = Number(env.NIGHTWATCH_PORT || 3191), managementPort = Number(env.NIGHTWATCH_MANAGEMENT_PORT || 3192)
   if (![port, managementPort].every(n => Number.isInteger(n) && n > 0 && n <= 65535) || port === managementPort) throw new Error('请指定两个不同的有效端口')
-  const app = await boot({ port, managementPort, host: env.NIGHTWATCH_HOST || '127.0.0.1',
+  const upgradeFrom = env.NIGHTWATCH_UPGRADE_FROM && path.resolve(env.NIGHTWATCH_UPGRADE_FROM, 'bundled')
+  const app = await boot({ port, managementPort, upgradeFrom, host: env.NIGHTWATCH_HOST || '127.0.0.1',
     root: path.resolve(env.NIGHTWATCH_MANAGEMENT_DIR || '.nightwatch-management'),
     dir: path.resolve(env.NIGHTWATCH_DIR || '.nightwatch-server'), bundled: path.resolve(import.meta.dirname, '../bundled') })
   const stop = () => app.close().catch(e => { console.error(e); process.exitCode = 1 })

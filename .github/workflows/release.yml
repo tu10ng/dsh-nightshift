@@ -22,6 +22,7 @@ jobs:
           npm run test:team
           node scripts/loader-smoke.mjs
           node scripts/service-smoke.mjs
+          node scripts/reconnect-smoke.mjs
           node scripts/github-smoke.mjs
           node scripts/update-smoke.mjs
       - name: Sign release

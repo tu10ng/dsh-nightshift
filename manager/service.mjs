@@ -48,7 +48,7 @@ function launch(options, log, onReport, onCrash) {
   }
 }
 
-export async function createSupervisor({ root, dir, host, port, initial, activateVersion, log = () => {}, onReport = () => {}, resolveVersion }) {
+export async function createSupervisor({ root, dir, host, port, initial, activateVersion, coldUpgrade, log = () => {}, onReport = () => {}, resolveVersion }) {
   await mkdir(root, { recursive: true, mode: 0o700 })
   await mkdir(dir, { recursive: true, mode: 0o700 })
   root = await realpath(root)
@@ -182,7 +182,16 @@ export async function createSupervisor({ root, dir, host, port, initial, activat
     }
   }
   if (activateVersion) {
-    try { await run(() => start(activateVersion)) }
+    try {
+      await run(async () => {
+        if (coldUpgrade) {
+          await resolve(version)
+          await resolve(activateVersion)
+          await snapshot()
+        }
+        await start(activateVersion)
+      })
+    }
     catch (error) { closing = true; clearTimeout(retry); throw error }
   } else await run(() => start(version)).catch(() => {})
   return {

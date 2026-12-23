@@ -121,6 +121,20 @@ async function realHost() {
     assert.equal(module.status(), 200)
     await page.getByText('夜班', { exact: true }).first().waitFor({ state: 'attached', timeout: 10000 })
     assert.equal(await page.evaluate(async () => (await fetch('/api/nightshift/overview')).status), 200)
+    if (process.env.NIGHTSHIFT_TEST_TEAM) {
+      const team = new URL(process.env.NIGHTSHIFT_TEST_TEAM)
+      assert.equal(team.hostname, '127.0.0.1')
+      const result = await page.evaluate(async url => {
+        const call = async (path, body) => (await fetch('/api/nightshift/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
+        const connected = await call('team', { action: 'configure', url, user: 'pilot' })
+        if (!connected.ok) throw Error(connected.error)
+        return call('version', {})
+      }, team.origin)
+      assert.equal(result.data?.state, '已是最新', JSON.stringify(result))
+      assert.equal(result.data.development, false)
+      assert.equal(result.data.reportError, '')
+      console.log('Connected and manually checked', result.data.version)
+    }
     console.log('Isolated DSH: browser module, sidebar and backend OK')
   } catch (error) {
     console.error(logs.replace(/token=\S+/g, 'token=REDACTED').slice(-2200))

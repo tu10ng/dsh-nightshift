@@ -49,6 +49,10 @@ try {
   await mkdir(plugin)
   const res = await fetch(status.address + '/updates/plugin.tgz')
   execFileSync('tar', ['-xzf', '-', '--strip-components=1'], { cwd: plugin, input: Buffer.from(await res.arrayBuffer()) })
+  if (process.env.NIGHTSHIFT_OLD_PLUGIN) {
+    // Use the released loader verbatim with the fixture's ephemeral signing key.
+    execFileSync('tar', ['-xzf', '-', '--strip-components=1', 'package/selection.mjs', 'package/loader.mjs'], { cwd: plugin, input: await readFile(process.env.NIGHTSHIFT_OLD_PLUGIN) })
+  }
   const { selectRelease } = await import(pathToFileURL(file('plugin', 'selection.mjs')))
   const first = await selectRelease()
   assert.equal(first.version, '0.7.0')
@@ -75,6 +79,31 @@ try {
   assert.equal(current.version, '0.7.1')
   assert.equal((await import(pathToFileURL(path.join(current.dir, 'backend.mjs')))).VERSION, '0.7.1')
   await poll(current, '已是最新')
+  const { createClientUpdates } = await import('../lib/client-updates.js')
+  const { createTeamClient } = await import('../lib/team-client.js')
+  const dir = file('profile', 'nightshift')
+  const store = { sessions: () => [], subscribe: () => () => {} }
+  const info = authenticate(await readFile(file('0.7.1', 'release.json')), pub)
+  const trust = { key: pub, dsh: info.dsh, node: info.node }
+  const client = await createTeamClient({ dir: file('fresh'), logger: console })
+  const official = createClientUpdates({ dir, client, store, version: '0.7.1', trust, logger: console })
+  const dev = createClientUpdates({ dir, client, store, version: '0.6.0', logger: console })
+  const end = [official.start(), dev.start()]
+  await client.configure({ url: next.address, user: 'pilot' })
+  for (let i = 0; i < 60 && (await api('status')).clients.filter(c => c.member === 'pilot').length !== 2; i++) await new Promise(resolve => setTimeout(resolve, 50))
+  const rows = (await api('status')).clients.filter(c => c.member === 'pilot')
+  assert.deepEqual(rows.map(c => c.kind).sort(), ['development', 'release'])
+  assert.equal(new Set(rows.map(c => c.id)).size, 2)
+  assert.ok(rows.every(c => c.computer === os.hostname() && c.state.startsWith('在线')))
+  const old = rows.find(row => row.kind === 'release')
+  const legacyReport = await fetch(next.address + '/updates/report', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: old.id, version: old.version, target: '', state: '旧版', user: 'pilot' }) })
+  assert.equal(legacyReport.status, 204)
+  assert.equal((await api('status')).clients.find(row => row.id === old.id).kind, 'release')
+  assert.equal((await dev.check()).target, '0.7.1')
+  await writeFile(file('profile', 'nightshift', 'team-connection.json'), await readFile(file('fresh', 'team-connection.json')))
+  assert.equal((await official.check()).state, '已是最新')
+  end.forEach(dispose => dispose())
   await api('rollback', '0.7.0')
   const rolled = await api('status')
   assert.equal(rolled.version, '0.7.0')

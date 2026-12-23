@@ -29,7 +29,8 @@ for (const name of ['locale', 'cordis.patch.yml', 'icon.svg']) await cp(name, pa
 for (const name of ['client.js', 'loader.mjs', 'selection.mjs', 'verify.mjs']) await cp(`release/${name}`, path.join(plugin, name))
 await cp('lib/atomic.js', path.join(plugin, 'atomic.js'))
 const bundle = async entry => (await build({ entryPoints: [entry], platform: 'node', target: 'node22', format: 'esm', bundle: true,
-  write: false, define: { NIGHTSHIFT_RELEASE_VERSION: JSON.stringify(version) } })).outputFiles[0].text
+  write: false, define: { NIGHTSHIFT_RELEASE_VERSION: JSON.stringify(version),
+    NIGHTSHIFT_RELEASE_TRUST: JSON.stringify({ key: publicKey, ...pkg.engines }) } })).outputFiles[0].text
 const files = { 'backend.mjs': await bundle('lib/index.js'), 'browser.js': await readFile('lib/client.js', 'utf8') }
 for (const [name, content] of Object.entries(files)) await writeFile(path.join(plugin, 'initial', name), content)
 await writeFile(path.join(out, 'runtime.gz'), gzipSync(JSON.stringify(files)))

@@ -29,14 +29,23 @@ function ReleaseStatus() {
     return () => { disposed = true; clearInterval(timer) }
   }, [])
   if (!info?.version) return null
-  const pending = info.target && info.version !== info.target
+  const pending = !info.development && info.target && info.version !== info.target
+  const label = info.development ? `开发版 v${info.version}` : `v${info.version}`
+  const check = async () => {
+    setInfo({ ...info, checking: true })
+    try { setInfo(await request('/version', { method: 'POST' })) }
+    catch (error) { setInfo({ ...info, checkError: error.message }) }
+  }
   return <>
     <button type="button" className="nw-link" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }} onClick={() => dialog.current.showModal()}>
-      v{info.version}{pending || info.state === '更新失败' ? ` · ${info.state}` : ''}
+      {label}{pending || info.state === '更新失败' ? ` · ${info.state}` : ''}
     </button>
     <dialog ref={dialog} style={{ maxWidth: 'min(440px, 85vw)', padding: 24, border: '1px solid #8885', borderRadius: 12, colorScheme: 'light dark' }}>
-      <strong>夜班 v{info.version}</strong>
-      <p>{pending ? `团队版本 v${info.target} · ` : ''}{info.state}</p>
+      <strong>夜班 {label}</strong>
+      <p>{info.target ? `团队版本 v${info.target} · ` : ''}{info.state || '尚未取得团队版本'}</p>
+      {info.reportError ? <p>上报失败，将自动重试：{info.reportError}</p> : null}
+      {info.checkError ? <p>{info.checkError}</p> : null}
+      <button type="button" className="nw-btn" disabled={info.checking} onClick={check}>{info.checking ? '正在检查…' : '检查更新'}</button>
       {info.state === '更新失败' ? <p>继续使用当前版本，稍后自动重试。{info.error}</p> : pending ? <p>无需手动安装。未结束的计划会保留当前版本，结束后下次启动 DSH 时切换。</p> : null}
       <div style={{ whiteSpace: 'pre-wrap', maxHeight: '45vh', overflow: 'auto', marginBottom: 16 }}>{info.notes}</div>
       <button className="nw-btn" type="button" onClick={() => dialog.current.close()}>关闭</button>

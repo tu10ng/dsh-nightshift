@@ -91,7 +91,7 @@ dialog .actions{justify-content:flex-end}
   <section class="wide stack">
     <div class="row"><h2>团队客户端</h2><small id="count"></small></div>
     <div class="scroll"><table>
-      <thead><tr><th>成员 / 客户端</th><th>插件版本</th><th>目标版本</th><th>上报状态</th><th>最近上报</th></tr></thead>
+      <thead><tr><th>成员 / 客户端</th><th>电脑</th><th>类型</th><th>插件版本</th><th>目标版本</th><th>上报状态</th><th>在线状态</th><th>最近上报</th></tr></thead>
       <tbody id="clients"></tbody>
     </table><p id="empty" class="muted">暂无客户端上报</p></div>
   </section>
@@ -135,12 +135,13 @@ function controls() {
   text('activity', statusData?.busy || pending || (offline || problem || statusData?.error ? '' : message));
 }
 function showClients(clients) {
-  const key = JSON.stringify(clients);
+  const online = client => Date.now() - client.seen < (client.kind && client.kind !== 'legacy' ? 90_000 : 660_000);
+  const key = JSON.stringify([clients, clients.map(online)]);
   if (key === lastClients) return;
   const rows = clients.map(client => {
     const row = document.createElement('tr');
     const seen = client.seen ? new Date(client.seen).toLocaleString('zh-CN', {hour12:false}) : '—';
-    for (const value of [client.user, client.version, client.target, client.state, seen]) row.insertCell().textContent = value || '—';
+    for (const value of [client.member || client.user, client.computer, client.kind === 'development' ? '开发版' : '正式版', client.version, client.target, client.detail || client.state, online(client) ? '在线' : '离线', seen]) row.insertCell().textContent = value || '—';
     const id = document.createElement('small');
     id.textContent = client.id;
     row.cells[0].append(id);

@@ -23,7 +23,7 @@ export async function selectRelease() {
   const stateFile = path.join(dir, 'state.json')
   const busy = async () => Object.values((await optional(stateFile, {})).sessions || {}).some(({ plan }) =>
     plan && !['finished', 'stopped'].includes(plan.status))
-  const status = { state: '', target: '', notes: '' }
+  const status = { state: '', target: '', notes: '', installed: pkg.version }
   const initial = { version: pkg.version, status, dir: path.join(base, 'initial'), start: ctx => start(ctx, pkg.version) }
   function verifyManifest(bytes) {
     const info = authenticate(bytes, key)
@@ -89,6 +89,8 @@ export async function selectRelease() {
   }
   function start(ctx, version) {
     status.closed = false
+    // New backends own the heartbeat and staging; keep this path for rollback to 0.7.0.
+    if (status.managed) return () => { status.closed = true }
     const tick = async () => {
       try { await startPoll(version, status) } catch (e) { ctx.logger.warn(`夜班更新：${e.message}`) }
       if (!status.closed) timer = setTimeout(tick, 5 * 60_000).unref()

@@ -23,6 +23,7 @@
   },
   "files": [
     "lib",
+    "release/verify.mjs",
     "server",
     "scripts/team-smoke.mjs",
     "scripts/environment-smoke.mjs",

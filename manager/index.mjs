@@ -33,7 +33,7 @@ export async function startManager({ root, dir, host, port, managementPort, bund
     const state = supervisor.status()
     const target = action === 'update' ? available?.version : action === 'rollback' ? state.previous : state.version
     if (!target || target !== version) throw new Error('目标版本已变化，请重新确认')
-    if (action !== 'check' && [...clients.values()].some(row => row.busy && Date.now() - row.seen < 660_000)) {
+    if (action !== 'check' && [...clients.values()].some(row => row.busy && Date.now() - row.seen < (row.kind && row.kind !== 'legacy' ? 90_000 : 660_000))) {
       throw new Error('近期有客户端上报未结束的计划，暂不停止团队服务')
     }
     busy = titles[action]

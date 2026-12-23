@@ -125,7 +125,7 @@ dialog .actions{justify-content:flex-end}
   </section>
   <section class="wide stack">
     <div class="row"><h2>团队客户端</h2><small id="count"></small></div>
-    <small>仅在线且支持预览的正式发布客户端可加入。旧引导需一次性更换为支持预览的正式引导包。移出预览组后，该实例重新跟随正式版。</small>
+    <small>仅在线且支持预览的正式发布客户端可加入。0.8.x 热更新引导无需重装，等待本机插件更新至支持预览的正式版即可。移出预览组后，该实例重新跟随正式版。</small>
     <div class="scroll"><table>
       <thead><tr><th>成员 / 客户端</th><th>电脑</th><th>通道 / 类型</th><th>插件版本</th><th>目标版本</th><th>上报状态</th><th>在线状态</th><th>预览组</th><th>最近上报</th></tr></thead>
       <tbody id="clients"></tbody>
@@ -221,7 +221,7 @@ function showClients(clients) {
       cell.append(button);
     } else {
       cell.className = 'muted';
-      cell.textContent = client.kind === 'development' ? '不适用' : !client.previewCapable ? '需更换引导' : '等待上线';
+      cell.textContent = client.kind === 'development' ? '不适用' : !client.previewCapable ? '待插件更新' : '等待上线';
     }
     row.insertCell().textContent = seen;
     const id = document.createElement('small');

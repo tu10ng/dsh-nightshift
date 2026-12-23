@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { gzipSync } from 'node:zlib'
-import { assets, channel, digest, isPreview, validVersion } from '../release/verify.mjs'
+import { assets, channel, digest, isPreview, loaderVersion, reservedVersion, validVersion } from '../release/verify.mjs'
 
 const [version, destination, notesFile] = process.argv.slice(2)
-if (!validVersion(version) || !destination || !notesFile) throw new Error('用法：node scripts/release.mjs 0.7.0 输出目录 更新说明.md')
+if (!validVersion(version) || reservedVersion(version) || !destination || !notesFile) throw new Error('用法：node scripts/release.mjs 0.7.0 输出目录 更新说明.md')
 const notes = (await readFile(notesFile, 'utf8')).trim()
 if (!notes || Buffer.byteLength(notes) > 24000) throw new Error('请提供不超过 24 KB 的更新说明')
 const key = createPrivateKey(process.env.NIGHTSHIFT_SIGNING_KEY || '')
@@ -46,8 +46,16 @@ if (!preview) {
 }
 const hashes = {}
 for (const name of preview ? ['runtime.gz'] : [...assets, 'manager.gz']) hashes[name] = digest(await readFile(path.join(out, name)))
-const payload = JSON.stringify({ format: 1, channel, version, protocol: 2, data: 1, loader: preview ? 2 : 1, ...pkg.engines, notes, files: hashes })
-await writeFile(path.join(out, 'release.json'), JSON.stringify({ payload, signature: sign(null, Buffer.from(payload), key).toString('base64') }))
+function signed(info) {
+  const payload = JSON.stringify(info)
+  return { payload, signature: sign(null, Buffer.from(payload), key).toString('base64') }
+}
+const common = { format: 1, channel, protocol: 2, data: 1, ...pkg.engines }
+// 0.8.0/1 require all three digest fields but only materialize runtime.gz.
+// Bind every field to the same runtime, never to an installable server or plugin.
+const hotLoader = preview ? signed({ ...common, version: loaderVersion(version), preview: version, loader: 1, notes: version,
+  files: Object.fromEntries(assets.map(name => [name, hashes['runtime.gz']])) }) : undefined
+await writeFile(path.join(out, 'release.json'), JSON.stringify(signed({ ...common, version, loader: preview ? 2 : 1, notes, files: hashes, hotLoader })))
 // Fixed names only. The importing machine supplies its own trusted public key.
 const offline = {}
 for (const name of ['release.json', ...Object.keys(hashes)]) offline[name] = await readFile(path.join(out, name), 'base64')

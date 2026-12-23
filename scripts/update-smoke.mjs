@@ -6,7 +6,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { boot as startManager } from '../manager/boot.mjs'
-import { authenticate } from '../release/verify.mjs'
+import { authenticate, loaderVersion } from '../release/verify.mjs'
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'nightshift-updates-'))
 const key = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' })
@@ -28,6 +28,9 @@ try {
   bad.payload += ' '
   const pub = await readFile(file('0.7.0', 'public.pem'))
   assert.throws(() => authenticate(JSON.stringify(bad), pub), /签名/)
+  const previewInfo = authenticate(await readFile(file(firstPreview, 'release.json')), pub)
+  assert.throws(() => authenticate(JSON.stringify(previewInfo.hotLoader), pub), /引导专用/)
+  assert.notEqual(loaderVersion(firstPreview), loaderVersion(latestPreview))
   let corrupt = true
   const fetchAsset = async url => {
     if (url.startsWith('https://api.github.com/')) return Buffer.from(JSON.stringify([latestPreview, firstPreview].map(v => ({ tag_name: `v${v}`, draft: false, prerelease: true }))))
@@ -65,6 +68,10 @@ try {
   if (process.env.NIGHTSHIFT_OLD_PLUGIN) {
     // Use the released loader verbatim with the fixture's ephemeral signing key.
     execFileSync('tar', ['-xzf', '-', '--strip-components=1', 'package/selection.mjs', 'package/loader.mjs'], { cwd: plugin, input: await readFile(process.env.NIGHTSHIFT_OLD_PLUGIN) })
+  }
+  if (process.env.NIGHTSHIFT_NUMERIC_LOADER) {
+    execFileSync('tar', ['-xzf', '-', '--strip-components=1', 'package/selection.mjs', 'package/loader.mjs', 'package/verify.mjs'],
+      { cwd: plugin, input: await readFile(process.env.NIGHTSHIFT_NUMERIC_LOADER) })
   }
   const { selectRelease } = await import(pathToFileURL(file('plugin', 'selection.mjs')))
   const first = await selectRelease()
@@ -154,10 +161,30 @@ try {
   assert.equal((await api('status')).preview.available.version, latestPreview)
   await api('previewUpdate', latestPreview)
   assert.equal((await pilot.check()).target, latestPreview)
+  // Exercise the original numeric-only loader separately from the 0.8.2 path.
+  const legacy = { hot: true, installed: first.version }
+  const checkLegacy = async (version, target) => {
+    const updater = createClientUpdates({ dir, client, store, version, trust, loaderStatus: legacy, logger: console })
+    const result = await updater.check()
+    assert.equal(result.version, version)
+    assert.equal(result.target, target, result.error)
+    assert.equal(legacy.ready, loaderVersion(target), result.error)
+    if (process.env.NIGHTSHIFT_NUMERIC_LOADER) {
+      const loaded = await selectRelease({ target: legacy.ready })
+      assert.equal(loaded.version, legacy.ready)
+      const backend = await import(pathToFileURL(path.join(loaded.dir, 'backend.mjs')))
+      assert.equal(backend.VERSION, loaded.version)
+      assert.equal(backend.HOT_UPDATE, 1)
+      assert.equal((await selectRelease({ boot: true })).version, next.version)
+    }
+  }
+  await checkLegacy(next.version, latestPreview)
   await api('previewRollback', firstPreview)
+  await checkLegacy(latestPreview, firstPreview)
   assert.equal((await api('status')).preview.auto, false)
   assert.equal((await pilot.check()).target, firstPreview)
   await api('previewPause', next.version)
+  await checkLegacy(firstPreview, next.version)
   assert.equal((await pilot.check()).target, next.version)
   await api('previewResume', next.version)
   assert.equal((await pilot.check()).target, latestPreview)

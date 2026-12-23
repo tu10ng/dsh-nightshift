@@ -51,7 +51,7 @@ export function runLines(goal, result, earlier, revision = result?.revision) {
 function rowTitle(line) {
   if (!line.row) return `${line.id}：还没测过`
   const head = `${line.id}：${GOAL_LABEL[line.row.status] ?? line.row.status}`
-  return [head, line.stale ? sourceTitle(line.row) : line.row.revision?.commit ? `代码 ${line.row.revision.commit}` : '版本未知', line.before ? `对比：${sourceTitle(line.before).replace(/^沿用/, '')}` : '', line.row.note].filter(Boolean).join('\n')
+  return [head, line.stale ? sourceTitle(line.row) : line.row.revision?.commit ? `代码 ${line.row.revision.commit}` : '版本未知', !line.stale && line.row.endedAt ? `执行于 ${new Date(line.row.endedAt).toLocaleString('zh-CN', { hour12: false })}` : '', line.before ? `对比：${sourceTitle(line.before).replace(/^沿用/, '')}` : '', line.row.note].filter(Boolean).join('\n')
 }
 
 /** Whether a row's key value in column `index` repeats the row above's, along with every column before it. */
@@ -82,10 +82,11 @@ function DegradationCell({ goal, degrade, line, name }) {
 /**
  * The grid itself. Rows carried over from an earlier run are dimmed;
  * `sources` adds a column saying where they came from (otherwise only their
- * tooltip does). `degrade` adds a 劣化 column for each metric the goal
+ * tooltip does). `recentOf` tells which of the job table's latest executions a
+ * row is from, for its tint. `degrade` adds a 劣化 column for each metric the goal
  * compares with its group's base job.
  */
-export function TableGrid({ goal, lines, folded = false, sources = true, showRevision = false, degrade = null, parts, grip, editMetric, editCases }) {
+export function TableGrid({ goal, lines, folded = false, sources = true, showRevision = false, degrade = null, recentOf, parts, grip, editMetric, editCases }) {
   const keys = tableKeys(goal)
   if (folded) {
     return (
@@ -126,7 +127,7 @@ export function TableGrid({ goal, lines, folded = false, sources = true, showRev
       </thead>
       <tbody>
         {lines.map((line, at) => (
-          <tr key={line.id} className={line.stale ? 'nw-tg-stale' : line.row ? '' : 'nw-tg-none'} title={rowTitle(line)}>
+          <tr key={line.id} data-recent={recentOf?.(line.row)} className={line.stale ? 'nw-tg-stale' : line.row ? '' : 'nw-tg-none'} title={rowTitle(line)}>
             {keys.map((column, index) => (
               <th key={column.name} {...editCases} scope={index === 0 ? 'row' : undefined} className={`nw-tg-key${index === keys.length - 1 ? ' nw-tg-key-last' : ''}`}>
                 {index === 0 ? <i className={`nw-gdot nw-tone-${line.row ? goalTone(line.row.status) : 'muted'}`} /> : null}

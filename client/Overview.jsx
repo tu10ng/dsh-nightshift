@@ -338,6 +338,34 @@ const GOAL_FILTERS = [
   ['none', '有目标还没结果'],
 ]
 
+/** How many of the latest executions are tinted. */
+const RECENT = 5
+
+/**
+ * The latest executions among the results the rows show, newest first, each
+ * with those jobs. One whose results have all been measured again since shows
+ * nowhere and takes no place, so a job run again and again uses up no tints.
+ */
+function recentRuns(rows) {
+  const runs = new Map()
+  for (const { job, latest } of rows) {
+    for (const goal of job.goals) {
+      const result = latest[goal.name]
+      for (const { runId, endedAt } of result?.rows ? Object.values(result.rows) : result ? [result] : []) {
+        if (!(endedAt > 0)) continue
+        if (!runs.has(runId)) runs.set(runId, { runId, endedAt, jobs: new Set() })
+        runs.get(runId).jobs.add(job)
+      }
+    }
+  }
+  return [...runs.values()].sort((a, b) => b.endedAt - a.endedAt).slice(0, RECENT)
+}
+
+function recentTitle(run, index) {
+  const names = [...run.jobs].map(job => job.name)
+  return [`${index ? `往前第 ${index} 次` : '最近一次'}：${new Date(run.endedAt).toLocaleString('zh-CN', { hour12: false })} 结束，表里有它 ${names.length} 个作业的结果`, ...names.slice(0, 12), names.length > 12 ? '…' : ''].filter(Boolean).join('\n')
+}
+
 function goalMatch(filter, job, latest) {
   const results = job.goals.map(goal => latest[goal.name])
   if (filter === 'fail') return results.some(result => result?.status === 'fail')
@@ -463,6 +491,9 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const rows = listed.map(job => ({ job, latest: latestGoals(job), last: job.runs[0] ?? null }))
   // A table goal's 劣化: its group's base job and that job's current rows.
   const latestOf = new Map(rows.map(row => [row.job.id, row.latest]))
+  // Recent results are tinted by the execution they come from; a filter changes no tint.
+  const recent = recentRuns(rows)
+  const recentOf = result => recent.findIndex(run => run.runId === result?.runId) + 1 || undefined
   const degradeOf = (goal, job) => {
     const found = degradationBase(goal, job, jobs, features)
     return found?.base && !found.self ? { ...found, rows: latestOf.get(found.base.id)?.[goal.name]?.rows ?? {} } : found
@@ -648,7 +679,10 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                     ),
                   })
                 })}
-                {head('last', '最近执行')}
+                {head('last', '最近执行', {
+                  title: recent.length ? `点击排序。底色标的是结果来自最近 ${recent.length} 次执行里的哪一次，越深越新` : undefined,
+                  extra: recent.length ? <span className="nw-jt-recent">{recent.map((run, index) => <i key={run.runId} data-recent={index + 1} title={recentTitle(run, index)} />)}</span> : null,
+                })}
                 <th />
               </tr>
             </thead>
@@ -682,18 +716,18 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                     const own = Boolean(goal)
                     if (isTableGoal(goal)) {
                       return (
-                        <td key={`g-${name}`} className={`nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`}>
-                          <TableGrid goal={goal} parts={layout.byKey.get(`g:${name}`).parts} grip={layout.grip} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} degrade={degradeOf(goal, job)} editMetric={metricCell(job, name)} editCases={bind(!job.archivedAt && (() => caseEdit(job, goal)))} />
+                        <td key={`g-${name}`} data-recent={folded.includes(name) ? recentOf(latest[name]) : undefined} className={`nw-jt-tg${index === 0 ? ' nw-jt-goals' : ''}`}>
+                          <TableGrid goal={goal} parts={layout.byKey.get(`g:${name}`).parts} grip={layout.grip} lines={latestLines(goal, latest[name])} folded={folded.includes(name)} sources={false} recentOf={recentOf} degrade={degradeOf(goal, job)} editMetric={metricCell(job, name)} editCases={bind(!job.archivedAt && (() => caseEdit(job, goal)))} />
                         </td>
                       )
                     }
                     return (
-                      <td key={`g-${name}`} {...goalCell(job, name, own && latest[name])} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.executionId)) : '这个作业没有这个目标'}>
+                      <td key={`g-${name}`} {...goalCell(job, name, own && latest[name])} data-recent={own ? recentOf(latest[name]) : undefined} className={`${index === 0 ? 'nw-jt-goals' : ''}${own ? '' : ' nw-jt-na'}`} title={own ? resultTitle(name, latest[name], ranWith(job, latest[name]?.executionId)) : '这个作业没有这个目标'}>
                         {own ? <GoalValue result={latest[name]} /> : null}
                       </td>
                     )
                   })}
-                  <td className="nw-jt-last">
+                  <td className="nw-jt-last" data-recent={recentOf(last)}>
                     {last ? <><Time value={last.endedAt} />{last.status === 'stopped' ? <span className="nw-dim"> · 已停止</span> : null}</> : <span className="nw-dim">还没跑过</span>}
                     {last?.revision?.commit || revisionEdit(last) ? <div className="nw-dim nw-mono" {...bind(last.tasks.length === 1 && (() => revisionEdit(last)))}>{shortHash(last.revision?.commit) || '版本未统一'}</div> : null}
                   </td>

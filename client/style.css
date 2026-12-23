@@ -311,6 +311,16 @@
 .nw-jt-cond { color: var(--nw-text); white-space: nowrap; }
 .nw-jt-na { background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--nw-line) 60%, transparent) 5px 6px); }
 .nw-jt-last { white-space: nowrap; }
+/* Results of the latest executions, the newest the strongest: when, never how good. */
+.nw-jt { --nw-recent: #8b5cf6; }
+.nw [data-recent] { background-image: linear-gradient(var(--nw-tint), var(--nw-tint)) !important; }
+.nw [data-recent='1'] { --nw-tint: color-mix(in srgb, var(--nw-recent) 30%, transparent); }
+.nw [data-recent='2'] { --nw-tint: color-mix(in srgb, var(--nw-recent) 20%, transparent); }
+.nw [data-recent='3'] { --nw-tint: color-mix(in srgb, var(--nw-recent) 13%, transparent); }
+.nw [data-recent='4'] { --nw-tint: color-mix(in srgb, var(--nw-recent) 8%, transparent); }
+.nw [data-recent='5'] { --nw-tint: color-mix(in srgb, var(--nw-recent) 4%, transparent); }
+.nw-jt-recent { display: inline-flex; margin: 0 6px 0 2px; overflow: hidden; border: 1px solid var(--nw-line-2); border-radius: 3px; background: var(--nw-bg); vertical-align: middle; }
+.nw-jt-recent i { width: 11px; height: 10px; }
 .nw-jt td.nw-jt-act { text-align: right; white-space: nowrap; }
 .nw-jt tbody tr.nw-jt-picked > * { background: color-mix(in srgb, var(--nw-brand) 12%, var(--nw-bg)); }
 /* An archived job, shown when asked for: greyed. */

@@ -364,32 +364,33 @@ const GOAL_FILTERS = [
   ['none', '有目标还没结果'],
 ]
 
-/** How many of the latest executions are tinted. */
+/** How many of the latest days are tinted. */
 const RECENT = 5
+/** The day an execution ended on, as 最近执行 shows it: a night counts whole for the morning it ended. */
+const dayOf = time => (time > 0 ? new Date(time).toDateString() : null)
 
 /**
- * The latest executions among the results the rows show, newest first, each
- * with those jobs. One whose results have all been measured again since shows
- * nowhere and takes no place, so a job run again and again uses up no tints.
+ * The latest days the shown results and last executions are from, newest
+ * first, each with those jobs. A day whose results have all been measured
+ * again since shows nowhere and takes no place, nor does one without tests.
  */
-function recentRuns(rows) {
-  const runs = new Map()
-  for (const { job, latest } of rows) {
-    for (const goal of job.goals) {
-      const result = latest[goal.name]
-      for (const { runId, endedAt } of result?.rows ? Object.values(result.rows) : result ? [result] : []) {
-        if (!(endedAt > 0)) continue
-        if (!runs.has(runId)) runs.set(runId, { runId, endedAt, jobs: new Set() })
-        runs.get(runId).jobs.add(job)
-      }
+function recentDays(rows) {
+  const days = new Map()
+  for (const { job, latest, last } of rows) {
+    const results = job.goals.map(goal => latest[goal.name]).filter(Boolean)
+    for (const { endedAt } of [last, ...results.flatMap(result => (result.rows ? Object.values(result.rows) : [result]))].filter(Boolean)) {
+      const day = dayOf(endedAt)
+      if (!day) continue
+      if (!days.has(day)) days.set(day, { day, at: endedAt, jobs: new Set() })
+      days.get(day).jobs.add(job)
     }
   }
-  return [...runs.values()].sort((a, b) => b.endedAt - a.endedAt).slice(0, RECENT)
+  return [...days.values()].sort((a, b) => b.at - a.at).slice(0, RECENT)
 }
 
-function recentTitle(run, index) {
-  const names = [...run.jobs].map(job => job.name)
-  return [`${index ? `往前第 ${index} 次` : '最近一次'}：${new Date(run.endedAt).toLocaleString('zh-CN', { hour12: false })} 结束，表里有它 ${names.length} 个作业的结果`, ...names.slice(0, 12), names.length > 12 ? '…' : ''].filter(Boolean).join('\n')
+function recentTitle({ at, jobs }) {
+  const names = [...jobs].map(job => job.name)
+  return [`${new Date(at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric', weekday: 'short' })}：表里有这天测的 ${names.length} 个作业`, ...names.slice(0, 12), names.length > 12 ? '…' : ''].filter(Boolean).join('\n')
 }
 
 function goalMatch(filter, job, latest) {
@@ -517,9 +518,9 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
   const rows = listed.map(job => ({ job, latest: latestGoals(job), last: job.runs[0] ?? null }))
   // A table goal's 劣化: its group's base job and that job's current rows.
   const latestOf = new Map(rows.map(row => [row.job.id, row.latest]))
-  // Recent results are tinted by the execution they come from; a filter changes no tint.
-  const recent = recentRuns(rows)
-  const recentOf = result => recent.findIndex(run => run.runId === result?.runId) + 1 || undefined
+  // Recent results are tinted by the day they are from; a filter changes no tint.
+  const recent = recentDays(rows)
+  const recentOf = result => recent.findIndex(({ day }) => day === dayOf(result?.endedAt)) + 1 || undefined
   const degradeOf = (goal, job) => {
     const found = degradationBase(goal, job, jobs, features)
     return found?.base && !found.self ? { ...found, rows: latestOf.get(found.base.id)?.[goal.name]?.rows ?? {} } : found
@@ -706,8 +707,8 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
                   })
                 })}
                 {head('last', '最近执行', {
-                  title: recent.length ? `点击排序。底色标的是结果来自最近 ${recent.length} 次执行里的哪一次，越深越新` : undefined,
-                  extra: recent.length ? <span className="nw-jt-recent">{recent.map((run, index) => <i key={run.runId} data-recent={index + 1} title={recentTitle(run, index)} />)}</span> : null,
+                  title: recent.length ? `点击排序。底色标的是结果来自最近 ${recent.length} 个测试日里的哪一天，越深越新` : undefined,
+                  extra: recent.length ? <span className="nw-jt-recent">{recent.map((day, index) => <i key={day.day} data-recent={index + 1} title={recentTitle(day)} />)}</span> : null,
                 })}
                 <th />
               </tr>

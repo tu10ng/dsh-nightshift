@@ -82,7 +82,7 @@ function DegradationCell({ goal, degrade, line, name }) {
 /**
  * The grid itself. Rows carried over from an earlier run are dimmed;
  * `sources` adds a column saying where they came from (otherwise only their
- * tooltip does). `recentOf` tells which of the job table's latest executions a
+ * tooltip does). `recentOf` tells which of the job table's latest days a
  * row is from, for its tint. `degrade` adds a 劣化 column for each metric the goal
  * compares with its group's base job.
  */

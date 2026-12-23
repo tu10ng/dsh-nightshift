@@ -48,7 +48,7 @@ function launch(options, log, onReport, onCrash) {
   }
 }
 
-export async function createSupervisor({ root, dir, host, port, initial, log = () => {}, onReport = () => {}, resolveVersion }) {
+export async function createSupervisor({ root, dir, host, port, initial, activateVersion, log = () => {}, onReport = () => {}, resolveVersion }) {
   await mkdir(root, { recursive: true, mode: 0o700 })
   await mkdir(dir, { recursive: true, mode: 0o700 })
   root = await realpath(root)
@@ -181,9 +181,17 @@ export async function createSupervisor({ root, dir, host, port, initial, log = (
       throw new Error(`${failure.message}；已重新启动 ${version}`)
     }
   }
-  await run(() => start(version)).catch(() => {})
+  if (activateVersion) {
+    try { await run(() => start(activateVersion)) }
+    catch (error) { closing = true; clearTimeout(retry); throw error }
+  } else await run(() => start(version)).catch(() => {})
   return {
     status,
+    prepareHandoff: () => run(async () => {
+      await stop()
+      await snapshot()
+      closing = true
+    }),
     backup: () => run(() => maintain(version)),
     switchTo: target => run(async () => {
       if (target !== version) await maintain(target)

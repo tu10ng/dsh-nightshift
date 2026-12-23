@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { pathToFileURL } from 'node:url'
-import { startManager } from '../manager/index.mjs'
+import { boot as startManager } from '../manager/boot.mjs'
 import { authenticate } from '../release/verify.mjs'
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'nightshift-updates-'))
@@ -42,6 +42,14 @@ try {
   assert.equal((await fetch(status.address + '/status')).status, 404)
   await api('check', '0.7.0', 409)
   assert.equal((await api('status')).available, null)
+  const offline = await readFile(file('0.7.1', 'update.nightshift'))
+  const upload = body => fetch(manager.url + '/import', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-nightshift': 'manage' }, body })
+  const tampered = JSON.parse(offline)
+  tampered['manager.gz'] = 'AAAA'
+  assert.equal((await upload(JSON.stringify(tampered))).status, 409)
+  assert.equal((await upload(offline)).status, 200)
+  assert.equal((await api('status')).available.offline, true)
+  assert.equal((await api('status')).pid, status.pid)
   corrupt = false
   await api('check', '0.7.0')
   assert.equal((await api('status')).available.version, '0.7.1')
@@ -59,6 +67,7 @@ try {
   await api('update', '0.7.1')
   const next = await api('status')
   assert.equal(next.version, '0.7.1')
+  assert.equal(next.managerVersion, next.version)
   assert.equal(next.backups.length, 1)
   await mkdir(file('profile', 'nightshift'), { recursive: true })
   const connect = async url => writeFile(file('profile', 'nightshift', 'team-connection.json'), JSON.stringify({ serverId: 'team', url, user: '测试' }))
@@ -107,6 +116,7 @@ try {
   await api('rollback', '0.7.0')
   const rolled = await api('status')
   assert.equal(rolled.version, '0.7.0')
+  assert.equal(rolled.managerVersion, '0.7.0')
   await connect(rolled.address)
   await poll(current, '下次启动生效')
   assert.equal((await selectRelease()).version, '0.7.0')

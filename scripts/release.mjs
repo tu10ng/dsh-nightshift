@@ -37,8 +37,15 @@ await writeFile(path.join(out, 'runtime.gz'), gzipSync(JSON.stringify(files)))
 await writeFile(path.join(out, 'server.mjs'), await bundle('server/index.js'))
 const tar = spawnSync('tar', ['-czf', 'plugin.tgz', '-C', temp, 'package'], { cwd: out, stdio: 'inherit' })
 if (tar.status !== 0) throw tar.error || new Error('插件打包失败')
+const manager = { 'index.mjs': await bundle('manager/index.mjs'), 'worker.mjs': await readFile('manager/worker.mjs', 'utf8'),
+  'index.html': await readFile('manager/index.html', 'utf8') }
+await writeFile(path.join(out, 'manager.gz'), gzipSync(JSON.stringify(manager)))
 const hashes = {}
-for (const name of assets) hashes[name] = digest(await readFile(path.join(out, name)))
+for (const name of [...assets, 'manager.gz']) hashes[name] = digest(await readFile(path.join(out, name)))
 const payload = JSON.stringify({ format: 1, channel, version, protocol: 2, data: 1, loader: 1, ...pkg.engines, notes, files: hashes })
 await writeFile(path.join(out, 'release.json'), JSON.stringify({ payload, signature: sign(null, Buffer.from(payload), key).toString('base64') }))
 await writeFile(path.join(out, 'public.pem'), publicKey)
+// Fixed names only. The importing machine supplies its own trusted public key.
+const offline = {}
+for (const name of ['release.json', ...Object.keys(hashes)]) offline[name] = await readFile(path.join(out, name), 'base64')
+await writeFile(path.join(out, 'update.nightshift'), JSON.stringify(offline))

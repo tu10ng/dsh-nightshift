@@ -1,19 +1,20 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import path from 'node:path'
 import { once } from 'node:events'
 import { createCatalog } from './catalog.mjs'
 import { createSupervisor } from './service.mjs'
+import { createDownloader } from './github.mjs'
 
 const titles = { check: '检查更新', update: '更新团队版本', rollback: '回退版本', backup: '备份团队数据' }
-export async function startManager({ root, dir, host, port, managementPort, bundled, fetchAsset, autoCheck = true }) {
-  const logs = [], clients = new Map()
+export async function startManager({ root, dir, host, port, managementPort, bundled, fetchAsset, autoCheck = true, periodic = autoCheck, managerVersion, handoff, shared, activateVersion }) {
+  const { logs, clients } = shared ?? { logs: [], clients: new Map() }
   const log = message => {
     logs.push(`${new Date().toLocaleString('zh-CN')}  ${message}`)
     if (logs.length > 200) logs.shift()
     console.log(logs.at(-1))
   }
-  const catalog = await createCatalog(root, bundled, log, fetchAsset)
+  const downloader = createDownloader(log)
+  const catalog = await createCatalog(root, bundled, log, fetchAsset ?? downloader.fetchAsset)
   const html = await readFile(new URL('index.html', import.meta.url))
   let supervisor, busy = '', error = '', available = null, operation, closed = false
   function onReport(row) {
@@ -24,9 +25,29 @@ export async function startManager({ root, dir, host, port, managementPort, bund
   async function status() {
     const state = supervisor.status()
     const info = await catalog.info(state.version).catch(() => null)
-    return { ...state, available, notes: info?.notes ?? '', pluginHash: info?.files['plugin.tgz'],
+    return { ...state, available, managerVersion: managerVersion ?? catalog.initial, method: downloader.method(), notes: info?.notes ?? '', pluginHash: info?.files['plugin.tgz'],
       clients: [...clients.values()].reverse(), address: `http://${host}:${state.port}`, logs,
       busy: busy || (state.busy ? '正在恢复服务' : ''), error: error || state.error }
+  }
+  async function importPackage(req) {
+    if (busy || closed) throw new Error('正在处理其他操作')
+    busy = '验证离线包'
+    error = ''
+    try {
+      const chunks = []
+      let size = 0
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        size += chunk.length
+        if (size > 96 * 1024 * 1024) throw new Error('离线包不得超过 96 MiB')
+        chunks.push(chunk)
+      }
+      available = await catalog.importPackage(supervisor.status().version, Buffer.concat(chunks))
+      log(`离线包 ${available.version} 已验证，等待确认`)
+    } catch (e) {
+      error = `离线导入失败：${e.message}`
+      log(error)
+      throw e
+    } finally { busy = '' }
   }
   async function perform(action, version) {
     if (closed || busy) throw new Error('正在处理其他操作')
@@ -45,7 +66,15 @@ export async function startManager({ root, dir, host, port, managementPort, bund
         log(available ? `已验证 ${available.version}，等待确认` : '当前已是最新版本')
       } else if (action === 'backup') await supervisor.backup()
       else {
-        await supervisor.switchTo(target)
+        if (handoff) {
+          await catalog.resolveVersion(target)
+          await handoff(target, async () => {
+            await supervisor.prepareHandoff()
+            closed = true
+            clearInterval(timer)
+            server.close()
+          }, log)
+        } else await supervisor.switchTo(target)
         available = null
       }
     } catch (e) {
@@ -70,6 +99,13 @@ export async function startManager({ root, dir, host, port, managementPort, bund
       if (!supervisor) return reply(503, { error: '正在启动服务' })
       if (req.method === 'GET' && req.url === '/status') return reply(200, await status())
       const action = req.url.slice(1)
+      if (req.method === 'POST' && action === 'import') {
+        if (req.headers['x-nightshift'] !== 'manage' || req.headers['content-type'] !== 'application/octet-stream') return reply(403, {})
+        if (busy || closed) return reply(409, { error: '正在处理其他操作' })
+        operation = importPackage(req)
+        await operation
+        return reply(200, {})
+      }
       if (req.method !== 'POST' || !Object.hasOwn(titles, action)) return reply(404, {})
       if (req.headers['x-nightshift'] !== 'manage' || req.headers['content-type'] !== 'application/json') return reply(403, {})
       let raw = ''
@@ -88,12 +124,12 @@ export async function startManager({ root, dir, host, port, managementPort, bund
   await once(server, 'listening')
   const url = `http://127.0.0.1:${server.address().port}`
   log(`管理页面 ${url}`)
-  try { supervisor = await createSupervisor({ ...catalog, root, dir, host, port, log, onReport }) }
+  try { supervisor = await createSupervisor({ ...catalog, root, dir, host, port, log, onReport, activateVersion }) }
   catch (e) { server.close(); throw e }
   function check() {
-    if (!busy && !closed) operation = perform('check', supervisor.status().version).catch(() => {})
+    if (!available?.offline && !busy && !closed) operation = perform('check', supervisor.status().version).catch(() => {})
   }
-  const timer = autoCheck && setInterval(check, 30 * 60_000)
+  const timer = periodic && setInterval(check, 30 * 60_000)
   if (autoCheck) check()
   return { url, status, async close() {
     closed = true
@@ -102,16 +138,4 @@ export async function startManager({ root, dir, host, port, managementPort, bund
     await operation?.catch(() => {})
     await supervisor.close()
   } }
-}
-
-if (import.meta.main) {
-  const env = process.env
-  const port = Number(env.NIGHTWATCH_PORT || 3191), managementPort = Number(env.NIGHTWATCH_MANAGEMENT_PORT || 3192)
-  if (![port, managementPort].every(n => Number.isInteger(n) && n > 0 && n <= 65535) || port === managementPort) throw new Error('请指定两个不同的有效端口')
-  const manager = await startManager({ port, managementPort, host: env.NIGHTWATCH_HOST || '127.0.0.1',
-    root: path.resolve(env.NIGHTWATCH_MANAGEMENT_DIR || '.nightwatch-management'),
-    dir: path.resolve(env.NIGHTWATCH_DIR || '.nightwatch-server'), bundled: path.resolve(import.meta.dirname, '../bundled') })
-  const stop = () => manager.close().catch(e => { console.error(e); process.exitCode = 1 })
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
 }

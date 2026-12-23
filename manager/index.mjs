@@ -59,7 +59,7 @@ export async function startManager({ root, dir, host, port, managementPort, bund
     log(busy)
     if (action !== 'check') {
       const count = [...clients.values()].filter(row => row.busy && Date.now() - row.seen < (row.kind && row.kind !== 'legacy' ? 90_000 : 660_000)).length
-      if (count) log(`${count} 台客户端上报未结束的计划；继续维护，不操作成员的计划`)
+      if (count) log(`${count} 台客户端上报忙碌；继续维护，不操作成员的计划`)
     }
     try {
       if (action === 'check') {

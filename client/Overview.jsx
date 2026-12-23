@@ -18,16 +18,17 @@ import { exportJobTable } from './jobTableExport.js'
 import { TableGrid, latestLines } from './TableGoal.jsx'
 import { Badge, Button, ConfirmButton, Empty, Markdown, Time, plainLine } from './ui.jsx'
 
-function ReleaseStatus() {
+function ReleaseStatus({ openSession, sessionLabel }) {
+  const [open, setOpen] = React.useState(false)
   const [info, setInfo] = React.useState(null)
   const dialog = React.useRef(null)
   React.useEffect(() => {
     let disposed = false
     const refresh = () => request('/version').then(value => { if (!disposed) setInfo(value) }).catch(() => {})
     refresh()
-    const timer = setInterval(refresh, 60_000)
+    const timer = setInterval(refresh, open ? 5000 : 60_000)
     return () => { disposed = true; clearInterval(timer) }
-  }, [])
+  }, [open])
   if (!info?.version) return null
   const pending = !info.development && info.target && info.version !== info.target
   const label = info.development ? `开发版 v${info.version}` : `v${info.version}`
@@ -37,17 +38,24 @@ function ReleaseStatus() {
     catch (error) { setInfo({ ...info, checkError: error.message }) }
   }
   return <>
-    <button type="button" className="nw-link" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }} onClick={() => dialog.current.showModal()}>
+    <button type="button" className="nw-link" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }} onClick={() => { dialog.current.showModal(); setOpen(true) }}>
       {label}{pending || info.state === '更新失败' ? ` · ${info.state}` : ''}
     </button>
-    <dialog ref={dialog} style={{ maxWidth: 'min(440px, 85vw)', padding: 24, border: '1px solid #8885', borderRadius: 12, colorScheme: 'light dark' }}>
+    <dialog ref={dialog} onClose={() => setOpen(false)} style={{ maxWidth: 'min(440px, 85vw)', padding: 24, border: '1px solid #8885', borderRadius: 12, colorScheme: 'light dark' }}>
       <strong>夜班 {label}</strong>
       <p>{info.target ? `团队版本 v${info.target} · ` : ''}{info.state || '尚未取得团队版本'}</p>
+      {info.blockers?.length ? <div aria-label="暂缓更新的原因" style={{ maxHeight: '32vh', overflow: 'auto' }}>
+        {info.blockers.map(({ sessionId, reason, count }) => <p key={`${sessionId}:${reason}`}>
+          {reason}{count ? ` × ${count}` : ''} {sessionId && (openSession ?
+            <button type="button" className="nw-link" title={sessionId} onClick={() => { dialog.current.close(); openSession(sessionId) }}>{sessionLabel(sessionId)} ↗</button>
+            : sessionLabel(sessionId))}
+        </p>)}
+      </div> : null}
       {info.reportError ? <p>上报失败，将自动重试：{info.reportError}</p> : null}
       {info.checkError ? <p>{info.checkError}</p> : null}
       <button type="button" className="nw-btn" disabled={info.checking} onClick={check}>{info.checking ? '正在检查…' : '检查更新'}</button>
       {info.state === '更新失败' ? <p>继续使用当前版本。{info.hot ? '' : '稍后自动重试。'}{info.error}</p>
-        : info.hot ? <p>无需重启 DSH。计划结束后自动切换；正在编辑的页面会等到保存或退出编辑后再更新。</p>
+        : info.hot ? <p>无需重启 DSH。空闲后自动切换，不必结束闲置计划；正在编辑的页面会等到保存或退出编辑后再更新。</p>
           : pending ? <p>无需手动安装。未结束的计划会保留当前版本，结束后下次启动 DSH 时切换。</p> : null}
       <div style={{ whiteSpace: 'pre-wrap', maxHeight: '45vh', overflow: 'auto', marginBottom: 16 }}>{info.notes}</div>
       <button className="nw-btn" type="button" onClick={() => dialog.current.close()}>关闭</button>
@@ -1421,7 +1429,7 @@ export function NightshiftOverview(props) {
             </React.Fragment>
           ))}
         </nav>
-        <ReleaseStatus />
+        <ReleaseStatus openSession={openSession} sessionLabel={sessionLabel} />
       </header>
       <div className="nw-ov-body">
       <nav className="nw-ov-side" aria-label="夜班">

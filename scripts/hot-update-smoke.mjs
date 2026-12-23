@@ -31,6 +31,7 @@ function probe(ctx, version) {
       let body = ''
       for await (const chunk of request) body += chunk
       const { name, args } = JSON.parse(body)
+      if (args?.hold !== undefined) globalThis.hotHold = args.hold
       const controller = ctx.sessionController
       if (!globalThis.hotAgent) {
         const { sessionId } = await controller.create({ cwd: process.cwd() })
@@ -67,6 +68,7 @@ async function build() {
   for (const version of [initial, next, badBackend, badBrowser]) {
     const fail = version === badBackend ? 'throw Error("intentional backend failure");' : ''
     const js = instrument(backend, 'async function apply(ctx, config, loaderStatus) {', `\n  (${probe})(ctx, VERSION);`)
+      .replace("agents?.get(sessionId)?.status === 'running'", "(globalThis.hotHold || agents?.get(sessionId)?.status === 'running')")
     await writeFile(file('source', 'lib', 'index.js'), instrument(js, "'nightshift: prompt')", ';' + fail))
     const status = tools.match(/name: 'nightshift_status',\s*description: '/)[0]
     const tagged = instrument(tools, status, `test-${version} `)
@@ -179,8 +181,11 @@ async function test(page) {
     await verify(version)
     console.log('Generation', previous.generation, 'active:', version)
   }
+  await tool(null, { hold: true })
   publish(next)
-  await until('automatic check while busy', () => reports.some(row => row.version === initial && row.target === next && row.busy && row.state.includes('等待计划结束')))
+  await until('automatic check while busy', () => reports.some(row => row.version === initial && row.target === next && row.busy && row.activity?.includes('Router 执行中')))
+  assert.ok((await api('version')).blockers.some(row => row.sessionId === sessionId))
+  assert.ok(!JSON.stringify(reports).includes(sessionId))
   await delay(2200)
   assert.deepEqual(await live(), previous)
   assert.equal((await state()).plan.status, 'running')
@@ -192,8 +197,10 @@ async function test(page) {
     editor.value = 'unsaved'
     document.body.append(editor)
   })
-  await action('stop')
+  await tool(null, { hold: false })
   await until('backend ready', async () => (await live()).version === next)
+  assert.equal((await state()).plan.status, 'running')
+  await action('stop')
   await delay(5500)
   assert.deepEqual(await page.evaluate(() => window.mounts), [initial])
   const draft = page.locator('[data-nw-draft="smoke"]')

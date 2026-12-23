@@ -170,7 +170,7 @@ function showClients(clients) {
   const rows = clients.map(client => {
     const row = document.createElement('tr');
     const seen = client.seen ? new Date(client.seen).toLocaleString('zh-CN', {hour12:false}) : '—';
-    for (const value of [client.member || client.user, client.computer, client.kind === 'development' ? '开发版' : '正式版', client.version, client.target, [client.detail || client.state, client.busy && online(client) && '计划未结束'].filter(Boolean).join(' · '), online(client) ? '在线' : '离线', seen]) row.insertCell().textContent = value || '—';
+    for (const value of [client.member || client.user, client.computer, client.kind === 'development' ? '开发版' : '正式版', client.version, client.target, online(client) ? [client.detail || client.state, client.busy && (client.activity || '客户端忙碌')].filter(Boolean).join(' · ') : '—', online(client) ? '在线' : '离线', seen]) row.insertCell().textContent = value || '—';
     const id = document.createElement('small');
     id.textContent = client.id;
     row.cells[0].append(id);
@@ -282,7 +282,7 @@ for (const [action, title] of Object.entries(actions)) {
       action === 'backup' ? `备份 ${version} 的团队数据期间，服务会短暂停止。请先确认没有关键写入。此操作不会切换插件版本。` :
       `${statusData.version} → ${version}\n\n切换期间会短暂停服并备份团队数据。请避开关键写入，旧客户端可能需要手动重试。`;
     const active = statusData.clients.filter(client => online(client) && client.busy).length;
-    text('description', description + (action !== 'check' && active ? `\n\n${active} 台在线客户端有未结束的计划。可以继续，成员的计划不会被取消。` : ''));
+    text('description', description + (action !== 'check' && active ? `\n\n${active} 台在线客户端正忙。可以继续，成员的计划不会被取消。` : ''));
     dialog.returnValue = 'cancel';
     dialog.showModal();
   });

@@ -42,7 +42,8 @@ export async function serveUpdates(req, res, updates) {
   const type = kind === 'development' ? '开发版' : '正式版'
   // 0.7.0 management renders only the original five columns.
   const row = { id, user: modern ? `${user} · ${computer} · ${type}` : user, member: user,
-    computer: modern ? computer : '', kind: modern ? kind : 'legacy', version, target, state, busy: busy === true, seen: now }
+    computer: modern ? computer : '', kind: modern ? kind : 'legacy', version, target, state, busy: busy === true, seen: now,
+    activity: modern && busy === true && typeof data.activity === 'string' ? data.activity.slice(0, 256) : '' }
   clearTimeout(last?.timer)
   recent.delete(id)
   if (modern) {

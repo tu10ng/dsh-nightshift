@@ -3,6 +3,7 @@ import React from 'react'
 import CSS from './style.css'
 import { useNightshift, useSessionActivity } from './api.js'
 import { CurrentTab } from './Current.jsx'
+import { Timeline } from './Nightly.jsx'
 import { DiagnosticsTab } from './Diagnostics.jsx'
 import { STAGES, STAGE_INDEX } from './labels.js'
 import { KnowledgeBase } from './Knowledge.jsx'
@@ -26,12 +27,14 @@ function NextAction({ view, pending, act }) {
   const { stage, plan, can } = view
   const [notified, setNotified] = React.useState(null)
 
+  const confirmLabel = view.orderMode === 'submission' ? '确认加入夜航' : '确认计划'
+  if (stage === 'submitted') return <div className="nw-next">已加入团队夜航，由指定执行机执行。进度与结果见夜航页面。</div>
   if (stage === 'discuss') return <div className="nw-next"><span>在左侧对话中和 Router 讨论需求</span></div>
   if (stage === 'writing') {
     return (
       <div className="nw-next">
         <span><span className="nw-spin" aria-hidden="true" /> Router 正在写计划（已写 {plan.tasks.length} 项），写完后请你确认</span>
-        <Button tone="primary" disabled title="Router 说写完了才能确认">确认计划</Button>
+        <Button tone="primary" disabled title="Router 说写完了才能确认">{confirmLabel}</Button>
       </div>
     )
   }
@@ -39,7 +42,7 @@ function NextAction({ view, pending, act }) {
     return (
       <div className="nw-next">
         <span>计划已写好 · {plan.tasks.length} 项任务，请检查后确认</span>
-        <Button tone="primary" busy={pending === 'confirm'} disabled={!can.confirm || Boolean(pending)} onClick={() => act('confirm', { planId: plan.id })}>确认计划</Button>
+        <Button tone="primary" busy={pending === 'confirm'} disabled={!can.confirm || Boolean(pending)} onClick={() => act('confirm', { planId: plan.id })}>{confirmLabel}</Button>
       </div>
     )
   }
@@ -151,7 +154,7 @@ export function NightshiftPanel(props) {
 
       {showMain && view.entered ? (
         <>
-          <StageBar stage={view.stage} />
+          {view.orderMode === 'submission' || view.stage === 'submitted' ? <strong className="nw-next">团队夜航 · 本机规划，指定执行机执行</strong> : <StageBar stage={view.stage} />}
           <NextAction view={view} pending={pending} act={act} />
         </>
       ) : null}
@@ -184,6 +187,13 @@ export function NightshiftPanel(props) {
 
       <div className="nw-scroll">
         {body}
+        {showMain && tab === 'current' && view.orderSchedule && ['review', 'writing'].includes(view.stage) ? (
+          <section className="nw-card">
+            <h3>预计排班</h3>
+            {view.orderMode === 'submission' ? <p className="nw-hint">灰色为团队已有任务，彩色为本次待提交任务。</p> : null}
+            <Timeline preview={view.orderSchedule} night={{ machines: view.orderSchedule.lanes.map(lane => lane.machine), machineFeature: view.orderMachineFeature }} />
+          </section>
+        ) : null}
         {showMain && !view.entered ? <Intro pending={pending} act={act} /> : null}
         {showMain && hasData ? (
           tab === 'current' ? (view.entered || view.plan ? <CurrentTab view={view} services={services} /> : null)

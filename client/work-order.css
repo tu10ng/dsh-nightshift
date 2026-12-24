@@ -1,12 +1,3 @@
-.nw-order-editor, .nw-order-inbox { display: flex; flex: none; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
-.nw-order-editor { border-left: 3px solid var(--nw-brand); }
-.nw-order-editor .nw-rerun-job, .nw-order-editor .nw-input { min-width: 0; max-width: 100%; }
+.nw-order-editor { flex: none; min-width: 0; overflow-wrap: anywhere; }
+.nw-order-editor .nw-draft-input, .nw-order-editor .nw-input { min-width: 0; max-width: 100%; }
 .nw-order-editor textarea.nw-input { font: inherit; height: auto; min-height: 58px; resize: vertical; }
-.nw-order-head { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
-.nw-order-head h3 { font-size: 14px; margin: 0; }
-.nw-order-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
-.nw-order-editor summary, .nw-order-inbox summary { cursor: pointer; font-size: 12px; color: var(--nw-dim); }
-.nw-order-editor details[open] > summary { margin-bottom: 8px; }
-.nw-order-row { display: grid; gap: 5px; padding: 9px 0; border-top: 1px solid var(--nw-line); }
-.nw-order-row p { white-space: pre-wrap; }
-.nw-order-result { padding: 8px; background: var(--nw-layer-2); border-radius: 6px; }

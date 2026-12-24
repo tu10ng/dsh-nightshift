@@ -298,7 +298,7 @@ function Sparkline({ points }) {
 }
 
 function RerunButton({ job, rerun }) {
-  return <button type="button" className="nw-btn" disabled={!!rerun.asking} onClick={() => rerun.ask([job])} title="用这项作业填写作业单，独立执行或挂到夜航">重新执行</button>
+  return <button type="button" className="nw-btn" disabled={!!rerun.asking} onClick={() => rerun.ask([job])} title="用这项作业填写作业单，为日常执行或夜航出任务">重新执行</button>
 }
 
 // ------------------------------------------------------------ 作业表
@@ -691,7 +691,7 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
             </button>
           </span>
         ) : null}
-        <button type="button" className="nw-btn nw-btn-primary" disabled={!!rerun.asking} title="编辑作业单，再选择独立执行或挂到夜航" onClick={() => rerun.ask(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}>
+        <button type="button" className="nw-btn nw-btn-primary" disabled={!!rerun.asking} title="编辑作业单，再选择为日常执行或夜航出任务" onClick={() => rerun.ask(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}>
           {pickedLive.length ? '作业单（' + pickedLive.length + '）' : '＋ 作业单'}
         </button>
       </div>
@@ -1450,11 +1450,10 @@ export function NightshiftOverview(props) {
         <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
       ) : (
       <div className="nw-scroll">
-        {asking ? <WorkOrder key={asking.connectionId} connectionId={asking.connectionId} jobs={asking.jobs} catalog={jobs} onCancel={() => setSheet(null)} onSent={(destination, reply) => {
+        {asking ? <WorkOrder key={asking.connectionId} connectionId={asking.connectionId} jobs={asking.jobs} catalog={jobs} machineFeature={data.machineFeature} onCancel={() => setSheet(null)} onSent={(_, reply) => {
           asking.done?.()
           setSheet(null)
-          if (destination === 'night') setSection('nightly')
-          else openSession?.(reply.sessionId)
+          openSession?.(reply.sessionId)
         }} /> : null}
         {jobError ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>

@@ -4,7 +4,7 @@ import { machinePoolText, machineTokens, sameMachineCards, taskCardCounts, withM
 import { sameScope, scopeText } from '../lib/scope.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
-import { NightOrderInbox } from './WorkOrder.jsx'
+import { WorkOrder } from './WorkOrder.jsx'
 import { useServers } from './Servers.jsx'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
 import { ScopeGrid } from './Scope.jsx'
@@ -67,8 +67,8 @@ function useNightly() {
       if (version === revision.current) setError(cause.message)
     }
   }, [])
-  const night = data?.night
-  const lively = Boolean(busy === 'analyze' || data?.analyzing || data?.preparing || (night && (night.updating || (night.stage === 'ready' && night.startedAt) || ['discuss', 'writing', 'running', 'accepting'].includes(night.stage))))
+  const active = night => !night.dropped && (night.updating || (night.stage === 'ready' && night.startedAt) || ['discuss', 'writing', 'running', 'accepting'].includes(night.stage))
+  const lively = Boolean(busy === 'analyze' || data?.analyzing || data?.preparing || (data?.night && active(data.night)) || data?.sharedNights?.some(active))
   React.useEffect(() => {
     void load()
   }, [load])
@@ -125,11 +125,11 @@ function nightStatus(night, now) {
         ? { label: 'Router 正在按调整更新', tone: 'brand', step: 1, spin: true }
         : { label: `Router 正在写计划 · 已写 ${night.plan.tasks.length} 项`, tone: 'brand', step: 0, spin: true }
     case 'review':
-      return night.late ? { label: '到点了还没确认', tone: 'warn', step: 1 } : { label: '等你确认', tone: 'warn', step: 1 }
+      return night.late ? { label: '到点了还没确认', tone: 'warn', step: 1 } : { label: '计划待确认', tone: 'warn', step: 1 }
     case 'ready':
       if (night.startedAt) return { label: '正在开始', tone: 'brand', step: 2, spin: true }
       if (night.missed) return { label: '错过了开跑时间', tone: 'warn', step: 2 }
-      return { label: night.startAt ? `已确认 · ${dated(night.startAt)} 开跑${night.startAt > now ? `（还有 ${until(night.startAt, now)}）` : ''}` : '已确认 · 等你点开始', tone: 'success', step: 2 }
+      return { label: night.startAt ? `已确认 · ${dated(night.startAt)} 开跑${night.startAt > now ? `（还有 ${until(night.startAt, now)}）` : ''}` : '已确认 · 等待开跑', tone: 'success', step: 2 }
     case 'running':
     case 'accepting': return { label: early ? `提前结束收尾中 ${counts.accepted + counts.skipped}/${counts.total}` : `执行中 ${counts.accepted + counts.skipped}/${counts.total}`, tone: 'brand', step: 2, spin: true }
     case 'stopped': return { label: '已停止', tone: 'muted', step: 3 }
@@ -159,7 +159,7 @@ function StepStrip({ step, done }) {
  * machine; its card buttons select a subset, free or busy. The popup stays open
  * through saves until 完成. Chips changed from `base` are marked as new.
  */
-function MachinePicker({ value, machineCards = {}, onChange, servers, disabled = false, saving = false, label = '今晚的机器', base = null, baseMachineCards = {} }) {
+export function MachinePicker({ value, machineCards = {}, onChange, servers, disabled = false, saving = false, label = '今晚的机器', base = null, baseMachineCards = {} }) {
   const [typed, setTyped] = React.useState('')
   const [open, setOpen] = React.useState(false)
   const emit = (machines, cards) => onChange({ machines, machineCards: cards })
@@ -204,7 +204,7 @@ function MachinePicker({ value, machineCards = {}, onChange, servers, disabled =
           <span key={name} className={`nw-mchip${base && changed ? ' nw-mchip-new' : ''}`} title={`${name}：${cards ? `仅授权卡 ${cards.join('、')}` : '已选整台'}`}>
             <strong>{name}</strong>
             <span className="nw-dim">{cards ? `卡 ${cards.join(',')}` : '整台'}</span>
-            {disabled ? null : <button type="button" className="nw-mchip-x" aria-label={`去掉 ${name}`} disabled={saving} onClick={() => toggle(name)}>×</button>}
+            {disabled ? null : <button type="button" className="nw-mchip-x" aria-label={`去掉 ${name}`} disabled={saving} onClick={() => emit(value.filter(item => item !== name), withMachineCards(machineCards, name, null))}>×</button>}
           </span>
         )
       })}
@@ -307,11 +307,11 @@ function barTone(state) {
   return { pending: 'plan', running: 'brand', review: 'warn', accepted: 'success', skipped: 'muted', cancelled: 'muted' }[state.status] ?? 'plan'
 }
 
-function Timeline({ tasks, run, night, origin, now }) {
-  if (tasks.length === 0) return null
+export function Timeline({ tasks, run, night, origin, now, preview }) {
+  if (!preview && tasks.length === 0) return null
   // A night over is drawn as it ran, up to its end.
   const ran = Boolean(run) && run.status !== 'running'
-  const schedule = scheduleOf(tasks, { night, states: run?.tasks ?? null, origin, now: ran ? run.endedAt ?? now : now })
+  const schedule = preview ?? scheduleOf(tasks, { night, states: run?.tasks ?? null, origin, now: ran ? run.endedAt ?? now : now })
   const { bars, from, lanes, unplaced } = schedule
   // A plan gets at least half an hour of axis; a night that ran gets its own length.
   const to = Math.max(from + (ran ? 2 : 30) * 60_000, schedule.to)
@@ -344,7 +344,7 @@ function Timeline({ tasks, run, night, origin, now }) {
               {rows.flatMap((row, index) => row.map(bar => (
                 <span
                   key={bar.task.id}
-                  className={`nw-tl-bar nw-tl-${barTone(bar.state)}`}
+                  className={`nw-tl-bar nw-tl-${preview && bar.task.id.startsWith('团队') ? 'muted' : barTone(bar.state)}`}
                   style={{ left: x(bar.start), width: `max(${((bar.end - bar.start) / span) * 100}%, 4px)`, top: 2 + index * ROW }}
                   title={`${bar.task.job?.name ?? bar.task.title}\n${dated(bar.start)}–${dated(bar.end)}${bar.state?.startedAt ? '' : bar.measured ? '（按以往的耗时估计）' : '（没测过，按计划的时限估计）'}\n${Object.keys(bar.use).map(name => `${name}：${Array.isArray(bar.state?.cards?.[name]) ? `卡 ${bar.state.cards[name].join('、')}` : bar.use[name] === null ? '整台' : `${bar.use[name]} 张卡（下发时定哪几张）`}`).join('\n') || '不占机器'}`}
                 >
@@ -433,12 +433,12 @@ function ScopeRow({ goals, scope, before, change, editable, adjust, jobId }) {
  * running, how each went. Before the start each can be noted to come out;
  * jobs noted to be added (`addable`, also while it runs) can be taken back.
  */
-function RunList({ night, editable, addable, adjust, jobs = [] }) {
-  const { plan, run, machineFeature } = night
-  const coming = onTheWay(night)
+function RunList({ night, editable, addable, adjust = {}, jobs = [], submitted }) {
+  const { run, machineFeature } = night
+  const coming = submitted ? { add: [], drop: [], scope: new Map() } : onTheWay(night)
   const dropping = new Map(coming.drop.map(job => [job.id, job]))
   const goalsOf = id => jobs.find(job => job.id === id)?.goals ?? []
-  const tasks = orderedTasks(night)
+  const tasks = submitted ?? orderedTasks(night)
   // A job's task moves while the night may change: any before the start, one not dispatched while it runs.
   const canReorder = !tasks.some(task => task.orderItem)
   const movable = task => canReorder && Boolean(task.job) && (editable || (addable && run?.status === 'running' && run.tasks?.[task.id]?.status === 'pending'))
@@ -471,15 +471,22 @@ function RunList({ night, editable, addable, adjust, jobs = [] }) {
             <i className={`nw-night-mark nw-tl-${barTone(state)}`} aria-hidden="true" />
             <div className="nw-night-main">
               <div className="nw-night-line">
-                <strong>{task.job?.name ?? task.title}</strong>
-                {task.orderItem ? <Badge>团队作业单</Badge> : null}
+                <strong>{task.orderItem ? task.title : task.job?.name ?? task.title}</strong>
+                {!submitted && task.orderItem ? <Badge>{task.submitter ?? '团队任务'}</Badge> : null}
                 {task.job && besideName(task.job) ? <span className="nw-dim">{besideName(task.job)}</span> : null}
                 {machines.length ? <span className="nw-night-machines">{machines.map(name => <span key={name} className="nw-mchip nw-mchip-sm" title={machineTitle(name, counts, state?.cards, night)}>{name}{Array.isArray(state?.cards?.[name]) ? ` · 卡 ${state.cards[name].join(',')}` : name in counts ? ` · ${counts[name]} 张卡` : ''}</span>)}</span> : task.needsMachine && !state?.startedAt ? <Badge>还没排班</Badge> : null}
                 {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
                 {out ? <Badge tone="warn">{out.sent ? '将去掉 · 已交给 Router' : '将去掉'}</Badge> : null}
               </div>
-              {task.orderItem && task.job ? <div className="nw-dim">{[task.title, ...Object.entries(task.inputs ?? {}).filter(([name]) => name !== machineFeature).map(([name, value]) => `${name} = ${value}`)].join(' · ')}</div> : null}
+              {task.orderItem ? <div className="nw-dim">{[task.job?.name ?? '临时任务', ...Object.entries(task.inputs ?? {}).filter(([name]) => name !== machineFeature).map(([name, value]) => `${name} = ${value}`)].join(' · ')}</div> : null}
+              {task.originalPrompt && task.originalPrompt !== task.why ? <div className="nw-night-why">{task.originalPrompt}</div> : null}
               {task.why ? <div className="nw-night-why">{task.why}</div> : null}
+              {task.steps?.length ? (
+                <details className="nw-night-why">
+                  <summary>{task.steps.map(step => step.title).join(' → ')}</summary>
+                  <ol>{task.steps.map(step => <li key={step.id}><strong>{step.title}</strong>{step.detail ? `：${step.detail}` : ''}</li>)}</ol>
+                </details>
+              ) : null}
               <Decision decision={decision} prs={night.analysis?.prs} showWhy={decision?.why !== task.why} />
               {task.job && !out ? (
                 <ScopeRow
@@ -684,7 +691,7 @@ function dated(at) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hhmm(at)}`
 }
 
-function NightCard({ night, data, act, busy, now, openSession, sessionLabel, servers, current }) {
+function NightCard({ night, data, act, busy, now, openSession, sessionLabel, servers, current, incoming = [] }) {
   const status = nightStatus(night, now)
   const plan = night.plan
   const running = night.run?.status === 'running'
@@ -740,7 +747,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
       ) : null}
       {plan ? (
         <>
-          <Timeline tasks={plan.tasks} run={night.run} night={night} origin={origin} now={now} />
+          <Timeline tasks={[...plan.tasks, ...incoming]} run={night.run} night={night} origin={origin} now={now} />
           <div className="nw-night-section">
             <span className="nw-night-section-title">要跑 <span className="nw-dim">{plan.tasks.length}</span></span>
             {addable && data ? <AddJob jobs={data.jobs} night={night} adjust={adjust} /> : null}
@@ -856,10 +863,10 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
   const recommended = jobs.filter(item => item.automatic).length
   const always = jobs.filter(item => item.automatic && decisions.get(item.id)?.mode === 'always').length
   const orders = []
-  const waiting = data.isRunner ? (data.orders ?? []).filter(row => row.status === 'pending' && !row.problem) : []
+  const waiting = data.isRunner ? (data.orders ?? []).filter(row => row.status === 'pending' && row.tasks?.length && !row.problem) : []
   let capacity = 64 - jobs.length
   for (const row of waiting) {
-    capacity -= Math.max(1, row.jobs.length)
+    capacity -= row.tasks.length
     if (capacity < 0) break
     orders.push({ id: row.id, revision: row.revision })
   }
@@ -879,7 +886,7 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
       <MachinePicker value={pending.machines} machineCards={pending.machineCards} servers={servers} onChange={({ machines, machineCards }) => save({ machines, machineCards })} label="机器和卡" disabled={data.preparing || analyzing} saving={Boolean(busy)} />
       {picker('startAt', '开跑时间', '确认后马上跑', data.next.startAt ?? (Math.floor(now / 60000) + 30) * 60000)}
       {picker('deadlineAt', '截止时间', '不限', (Math.floor(start / 60000) + 480) * 60000)}
-      {waiting.length > orders.length ? <p className="nw-warn-text">一轮最多 64 项，按提交顺序整单纳入，剩余 {waiting.length - orders.length} 张作业单继续等待。</p> : null}
+      {waiting.length > orders.length ? <p className="nw-warn-text">一轮最多 64 项，按提交顺序整批纳入，剩余 {waiting.length - orders.length} 批任务继续等待。</p> : null}
       {invalidTime ? <p role="alert" className="nw-warn-text">{invalidTime}</p> : pending.deadlineAt ? <p className="nw-hint">可执行约 {until(pending.deadlineAt, start)} · 到点自动提前结束，停止下发并通知执行中的任务收尾。</p> : null}
       <div className="nw-night-section nw-night-picks">
         <span className="nw-night-section-title">回归清单 <span className="nw-dim">{jobs.length}</span></span>
@@ -958,7 +965,7 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
           {busy === 'prepare' || data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}
           现在生成
         </button>
-        {!empty ? <span className="nw-dim">{pending.machines.length === 0 ? '先选机器' : orders.length ? `含 ${orders.length} 张团队作业单，不再查 PR。` : '只按当前清单生成计划，不再查 PR。'}</span> : null}
+        {!empty ? <span className="nw-dim">{pending.machines.length === 0 ? '先选机器' : orders.length ? `含 ${orders.length} 批团队已确认任务，不再查 PR。` : '只按当前清单生成计划，不再查 PR。'}</span> : null}
         {pending.edited ? (
           <span className="nw-push">
             <ConfirmButton small disabled={working} question="清空回归清单和分析结果，机器和时间回到夜航设置？" confirmLabel="清空" busy={busy === 'pending-reset'} onConfirm={() => act('pending-reset', { action: 'pending', reset: true })}>清空</ConfirmButton>
@@ -966,6 +973,72 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
         ) : null}
       </div>
     </section>
+  )
+}
+
+// Until the runner imports a submission, task ids and dependencies are local
+// to that submission. The timeline uses a single namespace for the whole night.
+function incomingOrders(data, live) {
+  const included = new Set(live?.plan?.tasks.map(task => task.orderItem))
+  return (data.orders ?? []).filter(row => !included.has(row.id) && ['pending', 'planning', 'scheduled', 'running'].includes(row.status)).map(row => ({
+    ...row,
+    tasks: (row.tasks ?? []).map(task => ({
+      ...task,
+      id: `${row.id}:${task.id}`,
+      dependsOn: (task.dependsOn ?? []).map(id => `${row.id}:${id}`),
+      orderItem: row.id,
+      submitter: row.submitter,
+      limitMinutes: task.limitMinutes ?? task.steps?.reduce((sum, step) => sum + (step.limitMinutes ?? 0), 0),
+    })),
+  }))
+}
+
+function TeamOrders({ data, orders, live, incoming, act, busy, reload, openSession, now }) {
+  const [editing, setEditing] = React.useState(false)
+  const { shared, connectionId } = data
+  const pool = live ? { ...shared, machines: live.machines, machineCards: live.machineCards, machineFeature: live.machineFeature } : shared
+  const start = live?.startAt ?? data.next.startAt
+  const legacy = (data.orders ?? []).filter(row => (row.status === 'done' && !row.tasks?.length) || row.status === 'not-run')
+  return (
+    <>
+      <section className="nw-card nw-night">
+        <div className="nw-night-head">
+          <div className="nw-night-title">
+            <h3>团队夜航作业单</h3>
+            {shared.runner ? <span className="nw-dim">执行机 {shared.runner}{start ? ` · ${dated(start)} 开跑` : ''}{live?.deadlineAt ? ` · ${dated(live.deadlineAt)} 截止` : shared.deadlineAt ? ` · ${shared.deadlineAt} 截止` : ''}</span> : <span className="nw-warn-text">尚未指定团队执行机</span>}
+          </div>
+          {!editing ? <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(busy || data.ordersError || !shared.runner)} onClick={() => setEditing(true)}>＋ 添加任务</button> : null}
+        </div>
+        {data.ordersError ? <p className="nw-warn-text" role="alert">{data.ordersError}</p> : null}
+        {!live && !editing ? <MachinePicker value={pool.machines} machineCards={pool.machineCards} label="机器和卡" disabled /> : null}
+        {!live?.plan ? <Timeline tasks={incoming} night={pool} origin={Math.max(now, start ?? 0)} now={now} /> : null}
+        {!orders.length && !live && !editing && !data.ordersError ? <p className="nw-hint">还没有已确认的任务。选作业或直接描述要验证的问题，让本机夜班出任务，检视确认后加入夜航。</p> : null}
+        {orders.map(row => (
+          <article key={row.id}>
+            <div className="nw-night-section">
+              <strong>{row.submitter}</strong>
+              <span className="nw-dim">{dated(row.createdAt)} · {row.tasks.length ? `${row.tasks.length} 项任务` : '旧版需求'}</span>
+              {row.tasks.length ? <Badge tone="success">{row.status === 'running' ? '执行中' : '已确认'}</Badge> : null}
+              {row.submitter === data.teamUser && row.status === 'pending' ? (
+                <ConfirmButton key={row.revision} small question="撤回这次提交？" confirmLabel="撤回" busy={Boolean(busy)} onConfirm={async () => {
+                  const reply = await act('retract-order', { action: 'retract-order', connectionId, id: row.id, revision: row.revision }, { keep: true })
+                  if (reply) void reload()
+                }}>撤回</ConfirmButton>
+              ) : null}
+            </div>
+            {row.text ? <p className="nw-night-why">{row.text}</p> : null}
+            {row.problem || !row.tasks.length ? <p className="nw-warn-text">{row.problem || '没有已确认的任务，请撤回后重新规划。'}</p> : null}
+            <RunList night={pool} submitted={row.tasks} />
+            {row.result ? <p className="nw-night-summary">{row.result}</p> : null}
+          </article>
+        ))}
+        {legacy.length ? <details><summary>未执行及旧版提交 · {legacy.length}</summary>{legacy.map(row => <p className="nw-night-summary" key={row.id}>{row.submitter} · {dated(row.createdAt)} · {row.text}<br />{row.result || '没有结果'}</p>)}</details> : null}
+      </section>
+      {editing ? <WorkOrder nightOnly shared={pool} connectionId={connectionId} catalog={data.jobs} onCancel={() => setEditing(false)} onSent={(_, reply) => {
+        setEditing(false)
+        openSession(reply.sessionId)
+      }} /> : null}
+    </>
   )
 }
 
@@ -1165,8 +1238,24 @@ export function NightlyPage({ openSession, sessionLabel }) {
 
   if (!data) return error ? <p className="nw-error-text">{error}</p> : <p className="nw-hint">正在读取…</p>
   const ready = data.configured
-  const night = opened ? data.nights.find(item => item.sessionId === opened) : null
+  // Only a local Session can be opened or controlled. Prefer it over its own
+  // published copy, except when the Session is gone and the team kept results.
+  const local = new Map([data.night, ...data.nights].filter(item => item && item.stage !== 'gone').map(item => [item.sessionId, item]))
+  const all = new Map([...data.nights, ...(data.sharedNights ?? []), ...local.values()].map(item => [item.sessionId, item]))
+  const sorted = [...all.values()].sort((a, b) => b.at - a.at)
+  const newest = sorted[0]
+  const ongoing = newest && !newest.dropped && !['gone', 'stopped', 'done'].includes(newest.stage)
+  const live = data.live ? data.night : ongoing ? newest : null
+  // Mirror the runner's six-hour result card. Older reports stay in history.
+  const latest = live ?? (newest && !newest.dropped && newest.stage !== 'gone' && now - (newest.run?.endedAt ?? newest.at) < 6 * 3_600_000 ? newest : null)
+  const history = sorted.filter(item => item !== live)
+  const night = all.get(opened)
+  const orders = incomingOrders(data, live)
+  const incoming = orders.flatMap(row => row.problem ? [] : row.tasks)
   const cardProps = { data, act, busy, now, openSession, sessionLabel, servers }
+  const showNight = (item, current) => item.stage === 'gone' ? <p className="nw-hint">这次夜航的会话已不在。</p> : (
+    <NightCard {...cardProps} night={item} openSession={local.has(item.sessionId) ? openSession : null} current={current && item === data.night && data.live} incoming={current && item === live ? incoming : []} />
+  )
 
   return (
     <>
@@ -1178,32 +1267,20 @@ export function NightlyPage({ openSession, sessionLabel }) {
       {night ? (
         <>
           <button type="button" className="nw-link nw-back" onClick={() => setOpened(null)}>‹ 回到夜航</button>
-          <NightCard night={night} {...cardProps} current={false} />
+          {showNight(night, false)}
         </>
       ) : (
         <>
-          <NightOrderInbox key={data.connectionId ?? data.teamUser} data={data} act={act} busy={busy} reload={reload} />
-          {data.live ? <NightCard night={data.night} {...cardProps} current /> : (
-            <>
-              {data.isRunner || !data.shared.runner || data.pending.jobs.length ? <NextNight {...cardProps} /> : (
-                <details><summary>在本机单独规划夜航</summary><NextNight {...cardProps} /></details>
-              )}
-              {data.night ? <NightCard night={data.night} {...cardProps} current /> : null}
-            </>
-          )}
+          <TeamOrders key={data.connectionId ?? data.teamUser} {...cardProps} orders={orders} live={live} incoming={incoming} reload={reload} />
+          {latest ? showNight(latest, true) : null}
+          {!live && (data.isRunner || !data.shared.runner) ? <NextNight {...cardProps} /> : null}
           {!ready && !editing ? (
             <Empty title="夜航：按 PR 选择要测试的作业">
               在夜航设置里选好名单、填入 PR 查询命令，就能手动分析。需要每天自动生成计划时，再指定执行机和生成时间。
               <span className="nw-row nw-center"><button type="button" className="nw-btn nw-btn-primary" onClick={() => setEditing(true)}>{data.canEditShared ? '设置夜航' : '查看夜航设置'}</button></span>
             </Empty>
           ) : null}
-          {ready && data.shared.runner && data.shared.prepareAt && !data.isRunner ? (
-            <section className="nw-card nw-night-elsewhere">
-              <strong>定时夜航由 {data.shared.runner} 生成，请在那台电脑上确认计划。</strong>
-              <span className="nw-dim">挂到团队夜航后，不需要在本机确认或保持本机在线。</span>
-            </section>
-          ) : null}
-          <PastNights nights={data.nights} onOpen={setOpened} now={now} />
+          <PastNights nights={history} onOpen={setOpened} now={now} />
           {editing ? <Settings data={data} act={act} busy={busy} servers={servers} onClose={() => setEditing(false)} /> : ready ? <SettingsLine data={data} onEdit={() => setEditing(true)} /> : null}
         </>
       )}

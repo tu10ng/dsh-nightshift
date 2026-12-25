@@ -30,13 +30,22 @@ function sourceLabel({ run, task }) {
 }
 
 function codeFields(code) {
-  return [text('branch', '分支', code?.branch), text('commit', '提交', code?.commit), text('committedAt', '提交时间（ISO，可选）', code?.committedAt != null ? new Date(code.committedAt).toISOString() : '')]
+  const time = value => value == null ? '' : new Date(value).toJSON() ?? ''
+  return [
+    text('branch', '分支', code?.branch), text('commit', '提交', code?.commit), text('committedAt', '提交时间（ISO，可选）', time(code?.committedAt)),
+    text('ascendBranch', 'vLLM-Ascend 分支（可选）', code?.ascend?.branch),
+    text('ascendCommit', 'vLLM-Ascend 提交（可选）', code?.ascend?.commit),
+    text('ascendCommittedAt', 'vLLM-Ascend 提交时间（ISO，可选）', time(code?.ascend?.committedAt)),
+  ]
 }
 
 function revisionInput(fields, values) {
   if (fields.every(({ key, value }) => values[key] === value)) return {}
-  if (!values.commit.trim()) throw new Error('请填写提交号。')
-  return { revision: { branch: values.branch, commit: values.commit, committedAt: values.committedAt } }
+  const { branch, commit, committedAt, ascendBranch, ascendCommit, ascendCommittedAt } = values
+  if (!commit.trim() && !ascendCommit.trim()) return {}
+  const revision = { branch, commit, committedAt }
+  if (ascendCommit.trim()) revision.ascend = { branch: ascendBranch, commit: ascendCommit, committedAt: ascendCommittedAt }
+  return { revision }
 }
 
 export function revisionEdit(run) {
@@ -279,7 +288,7 @@ function Draft({ spec, close, saved }) {
   </Dialog>
 }
 
-const fieldNames = { summary: '任务摘要', report: '任务报告', runSummary: '整轮摘要', runReport: '整轮报告', goals: '目标', revision: '版本', branch: '分支', commit: '提交', committedAt: '提交时间', rows: '行', values: '指标', value: '结果', number: '趋势值', note: '说明', status: '结论', doc: '文档', conditions: '条件', cases: '参数行' }
+const fieldNames = { summary: '任务摘要', report: '任务报告', runSummary: '整轮摘要', runReport: '整轮报告', goals: '目标', revision: '版本', ascend: 'vLLM-Ascend', branch: '分支', commit: '提交', committedAt: '提交时间', rows: '行', values: '指标', value: '结果', number: '趋势值', note: '说明', status: '结论', doc: '文档', conditions: '条件', cases: '参数行' }
 function differences(before, after, path = []) {
   if (before === after) return []
   if (before && after && typeof before === 'object' && typeof after === 'object' && !Array.isArray(before) && !Array.isArray(after)) {

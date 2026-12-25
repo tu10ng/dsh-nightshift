@@ -10,6 +10,7 @@ import { RunView } from './Current.jsx'
 import { KnowledgeBase } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
 import { useCellHistory } from './CellHistory.jsx'
+import { PrTimeline } from './PrTimeline.jsx'
 import { WorkOrder } from './WorkOrder.jsx'
 import { ServerPage, ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
@@ -1299,7 +1300,7 @@ function useSessionLabel(sessions) {
 }
 
 const SECTION_KEY = 'dsh-nightshift.section'
-const SECTIONS = [['jobs', '作业表'], ['nightly', '夜航'], ['servers', '服务器'], ['knowledge', '知识库']]
+const SECTIONS = [['jobs', '作业表'], ['timeline', 'PR 时间线'], ['nightly', '夜航'], ['servers', '服务器'], ['knowledge', '知识库']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
@@ -1444,7 +1445,11 @@ export function NightshiftOverview(props) {
           }}>{label}</button>
         ))}
       </nav>
-      {section === 'servers' ? (
+      {section === 'timeline' ? (
+        <div className="nw-scroll">{error || !data?.connected ? main : (
+          <PrTimeline key={data.connectionId} connectionId={data.connectionId} jobs={jobs} onOpenRun={id => openReference('run', id)} />
+        )}</div>
+      ) : section === 'servers' ? (
         <div className="nw-scroll"><ServerPage onConnect={() => setSection('knowledge')} onReference={openReference} openSession={openSession} /></div>
       ) : section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} onReference={openReference} /></div> : section === 'nightly' ? (
         <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>

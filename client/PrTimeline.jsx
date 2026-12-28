@@ -2,7 +2,7 @@ import React from 'react'
 import { branchName, sameCommit } from '../lib/cell-history.js'
 import { request } from './api.js'
 import { Time } from './ui.jsx'
-import { defaults, pulls, repoOf, repositories, short, timelineData } from './timeline-data.js'
+import { defaults, pulls, repoOf, repositories, short, timelineData, selectedGroups } from './timeline-data.js'
 import CSS from './pr-timeline.css'
 
 const colors = ['#7972ec', '#119b94', '#d48337', '#b867b1']
@@ -27,18 +27,20 @@ function Settings({ repos, save, close }) {
   </section>
 }
 
-function MetricHeaders({ columns, selected, save }) {
+function GroupHeaders({ groups, selected, save }) {
   const [menu, setMenu] = React.useState(null)
   const [text, setText] = React.useState('')
   const root = React.useRef(null)
   const drag = React.useRef(null)
-  const fields = selected.map(({ id, name }) => ({ id, name }))
+  const fields = selected.map(({ id, name, hidden }) => ({ id, name, hidden }))
   const index = menu?.index
   const current = selected[index]
-  const options = columns.filter(c => !fields.some(f => f.id === c.id) && c.title.toLowerCase().includes(text.trim().toLowerCase()))
+  const options = groups.filter(g => !fields.some(f => f.id === g.id) && g.title.toLowerCase().includes(text.trim().toLowerCase()))
   const open = (index, mode) => {
     setText(mode === 'rename' ? selected[index].name : '')
-    setMenu({ index, mode })
+    const anchor = root.current.children[index].getBoundingClientRect()
+    const table = root.current.closest('.nt-table').getBoundingClientRect()
+    setMenu({ index, mode, top: anchor.bottom - table.top, right: Math.max(4, Math.min(table.width - 340, table.right - anchor.right)) })
   }
   React.useEffect(() => {
     if (!menu) return
@@ -57,37 +59,47 @@ function MetricHeaders({ columns, selected, save }) {
     next[index] = field
     apply(next)
   }
-  const full = fields.length >= colors.length
-  const exhausted = fields.length >= columns.length
+  const exhausted = fields.length >= groups.length
+  const toggle = id => {
+    const hidden = current.hidden.includes(id) ? current.hidden.filter(key => key !== id) : [...current.hidden, id]
+    save(fields.map((f, i) => i === index ? { ...f, hidden } : f))
+  }
   return <div className="nt-headers" ref={root} onKeyDown={e => { if (e.key === 'Escape') setMenu(null) }}>
-    {selected.map((c, i) => <button key={c.id} className="nt-field" title={`${c.title} · 拖动排序`} draggable
+    {selected.map((c, i) => <div key={c.id} className="nt-group" style={{ gridColumn: `span ${c.visible.length}` }}>
+      <button className="nt-field" title={`${c.title} · 拖动排序`} draggable
       onDragStart={e => { drag.current = i; e.dataTransfer.setData('text/plain', c.name); setMenu(null) }} onDragEnd={() => { drag.current = null }}
       onDragOver={e => { if (drag.current != null) e.preventDefault() }} onDrop={e => { e.preventDefault(); if (drag.current != null) move(drag.current, i) }}
       aria-expanded={index === i} onClick={() => index === i ? setMenu(null) : open(i, 'actions')}>
-      <span style={{ color: colors[i] }}>{i % 2 ? '◆' : '●'}</span><b>{c.name}{c.unit && ` (${c.unit})`}</b> ⋮
-    </button>)}
-    <button className="nt-add" aria-label="添加指标列" title={full ? '最多展示 4 列' : exhausted ? '没有更多指标' : '添加指标列'} disabled={full || exhausted} aria-expanded={!!menu && !current} onClick={() => menu && !current ? setMenu(null) : open(fields.length, 'pick')}>＋</button>
-    {menu && <div className="nt-menu" role="dialog" aria-label="指标列设置">
-      <div className="nt-bar"><strong>{current?.title || '添加指标列'}</strong><button className="nw-link" onClick={() => setMenu(null)}>关闭</button></div>
+        <b>{c.name}{!c.table && c.metrics[0].unit && ` (${c.metrics[0].unit})`}</b> ⋮
+      </button>
+      {c.table && c.visible.map(m => <span key={m.id} title={m.title}>{m.name}{m.unit && ` (${m.unit})`}</span>)}
+    </div>)}
+    <button className="nt-add" aria-label="添加对比对象" title={exhausted ? '没有更多测试行或单值目标' : '添加对比对象'} disabled={exhausted} aria-expanded={!!menu && !current} onClick={() => menu && !current ? setMenu(null) : open(fields.length, 'pick')}>＋</button>
+    {menu && <div className="nt-menu" style={{ right: menu.right, top: menu.top }} role="dialog" aria-label="对比对象设置">
+      <div className="nt-bar"><strong>{current?.title || '添加对比对象'}</strong><button className="nw-link" onClick={() => setMenu(null)}>关闭</button></div>
       {menu.mode === 'actions' ? <>
         <button onClick={() => open(index, 'rename')}>修改显示名称</button>
-        <button disabled={exhausted} onClick={() => open(index, 'pick')}>更换指标</button>
+        <button disabled={exhausted} onClick={() => open(index, 'pick')}>更换对比对象</button>
         <button disabled={!index} onClick={() => move(index, index - 1)}>向左移动</button>
         <button disabled={index === fields.length - 1} onClick={() => move(index, index + 1)}>向右移动</button>
-        <button disabled={fields.length === 1} onClick={() => apply(fields.filter((_, i) => i !== index))}>移除此列</button>
-      </> : menu.mode === 'rename' ? <form className="nt-line" onSubmit={e => { e.preventDefault(); put({ id: current.id, name: text.trim() || current.label }) }}>
+        <button disabled={fields.length === 1} onClick={() => apply(fields.filter((_, i) => i !== index))}>{current.table ? '移除此组' : '移除此列'}</button>
+        {current.table && <><small>列表显示 · 对比时仍展示整行</small><div className="nt-options">{current.metrics.map(m => {
+          const checked = !current.hidden.includes(m.id)
+          return <label className="nt-line" key={m.id}><input type="checkbox" checked={checked} disabled={checked && current.visible.length === 1} onChange={() => toggle(m.id)} />{m.name}{m.unit && ` (${m.unit})`}</label>
+        })}</div></>}
+      </> : menu.mode === 'rename' ? <form className="nt-line" onSubmit={e => { e.preventDefault(); put({ ...fields[index], name: text.trim() || current.label }) }}>
         <input className="nt-grow" autoFocus aria-label="显示名称" maxLength={80} value={text} onChange={e => setText(e.target.value)} /><button className="nw-btn">保存</button>
       </form> : <>
-        <input autoFocus type="search" placeholder="搜索作业、目标、表格行或指标" value={text} onChange={e => setText(e.target.value)} />
-        <div className="nt-options">{options.slice(0, 100).map(c => <button key={c.id} className="nw-link" onClick={() => put({ id: c.id, name: selected.some(f => f.name === c.label) ? c.title : c.label })}>{c.title}</button>)}{!options.length ? '没有匹配的指标' : options.length > 100 ? '请搜索以缩小范围' : null}</div>
-        <small>最多展示 4 列 · 保存在本机</small>
+        <input autoFocus type="search" placeholder="搜索作业、目标或表格行" value={text} onChange={e => setText(e.target.value)} />
+        <div className="nt-options">{options.slice(0, 100).map(g => <button key={g.id} className="nw-link" title={g.metrics.map(m => m.label).join('、')} onClick={() => put({ id: g.id, name: selected.some(f => f.name === g.label) ? g.title : g.label })}>{g.title}　<small>{g.table ? `${g.metrics.length} 项指标` : '单值'}</small></button>)}{!options.length ? '没有匹配的测试行或目标' : options.length > 100 ? '请搜索以缩小范围' : null}</div>
+        <small>选择测试行会带入全部指标 · 保存在本机</small>
       </>}
     </div>}
   </div>
 }
 
 function Trend({ records, columns, picked, locate, total, fold, setFold, lanes }) {
-  const [hidden, setHidden] = React.useState([])
+  const [lines, setLines] = React.useState([])
   const [hover, setHover] = React.useState(null)
   const box = React.useRef(null)
   const [width, setWidth] = React.useState(600)
@@ -100,13 +112,17 @@ function Trend({ records, columns, picked, locate, total, fold, setFold, lanes }
   const list = [...records].reverse()
   const x = index => list.length === 1 ? width / 2 : 62 + index * (width - 120) / (list.length - 1)
   const selected = list.flatMap((r, i) => picked.includes(r.key) ? [x(i)] : [])
-  const units = [...new Set(columns.filter(c => c.numeric).map(c => c.unit))]
-  const visible = columns.filter(c => c.numeric && !hidden.includes(c.id))
+  const numeric = columns.filter(c => c.numeric)
+  const chosen = numeric.filter(c => lines.includes(c.id))
+  const visible = chosen.length ? chosen : numeric.slice(0, 2)
+  const units = [...new Set(visible.map(c => c.unit))]
+  const color = i => colors[i] ?? `hsl(${i * 137.5 % 360} 55% 45%)`
   return <section className="nt-card" ref={box}>
     <div className="nt-bar"><strong>指标趋势</strong>
-      {columns.map((c, i) => c.numeric && <button key={c.id} title={c.title} className="nw-link" style={{ color: colors[i], opacity: hidden.includes(c.id) ? 0.5 : 1 }} aria-pressed={!hidden.includes(c.id)} onClick={() => {
-        if (hidden.includes(c.id)) setHidden(hidden.filter(id => id !== c.id))
-        else if (visible.length > 1) setHidden([...hidden, c.id])
+      {!fold && columns.map((c, i) => c.numeric && <button key={c.id} title={c.title} className="nw-link" style={{ color: visible.includes(c) ? color(i) : 'var(--nw-dim)' }} aria-pressed={visible.includes(c)} onClick={() => {
+        const ids = visible.map(m => m.id)
+        if (!visible.includes(c)) setLines([...ids, c.id])
+        else if (visible.length > 1) setLines(ids.filter(id => id !== c.id))
       }}>{i % 2 ? '◆' : '●'} {c.name}</button>)}
       <span className="nw-dim nt-grow">{records.length < total ? `最近 ${records.length} / ${total} 条` : `共 ${total} 条`} · 旧 → 新</span><button className="nw-link" onClick={() => setFold(!fold)}>{fold ? '展开' : '收起'}</button>
     </div>
@@ -126,7 +142,7 @@ function Trend({ records, columns, picked, locate, total, fold, setFold, lanes }
           {selected.length === 2 && <rect x={selected[0]} width={selected[1] - selected[0]} y="8" height="120" fill="currentColor" opacity=".06" />}
           {ticks.map((n, i) => <g key={i}><text x="0" y={y(n) + 4}>{Number(n.toPrecision(4))}</text><path d={`M50 ${y(n)} H${width - 5}`} stroke="var(--nw-line)" /></g>)}
           {list.map((r, i) => (i === list.length - 1 || (i % Math.max(1, Math.ceil(list.length * 128 / width)) === 0 && x(i) + 110 < x(list.length - 1))) && <text key={r.key} x={x(i)} y="148" textAnchor="middle">{date(r.at)}</text>)}
-          {series.map(({ c, points }) => <g key={c.id} style={{ color: colors[columns.indexOf(c)] }}>
+          {series.map(({ c, points }) => <g key={c.id} style={{ color: color(columns.indexOf(c)) }}>
             <polyline fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="5 5" points={points.map(p => `${x(p.i)},${y(p.n)}`).join(' ')} />
             {points.map(({ r, i, n }) => <g key={r.key} transform={`translate(${x(i)},${y(n)})`} role="button" tabIndex={0} aria-label={`${date(r.at)} ${c.name} ${n}`} onClick={() => locate(r)} onKeyDown={e => { if (e.key === 'Enter') locate(r) }} onMouseEnter={() => setHover({ r, i, unit })} onFocus={() => setHover({ r, i, unit })} onBlur={() => setHover(null)}>
               <circle r="10" opacity=".12" fill="currentColor" />
@@ -138,7 +154,7 @@ function Trend({ records, columns, picked, locate, total, fold, setFold, lanes }
         {hover?.unit === unit && <div className="nt-tip" style={{ left: Math.max(0, Math.min(width - 235, x(hover.i) - 110)) }}>
           <Time value={hover.r.at} />
           {lanes.map(i => <div key={i}>{repositories[i]}　{short(hover.r.versions[i]?.commit) || '—'}</div>)}
-          {columns.map(c => <div key={c.id}>{c.name}　{hover.r.cells.get(c.id)?.value ?? '—'}</div>)}
+          {visible.map(c => <div key={c.id}>{c.name}　{hover.r.cells.get(c.id)?.value ?? '—'}</div>)}
         </div>}
       </div>
     })}
@@ -212,17 +228,17 @@ function Interval({ older, newer, lane, repo, lookup, comparing, filter }) {
   </div>
 }
 
-function Comparison({ pair, columns, lanes, repos, lookup, close }) {
+function Comparison({ pair, groups, lanes, repos, lookup, close }) {
   const [newer, older] = pair
   return <section className="nt-card nt-comparison">
     <div className="nt-bar"><strong>版本对比 · 旧 → 新</strong><button className="nw-link" onClick={close}>结束对比 ×</button></div>
-    <div className="nt-changes"><span>指标</span><Time value={older.at} /><Time value={newer.at} /><span>变化</span>
-      {columns.map(c => {
+    {groups.map(g => <div key={g.id} className="nt-changes"><strong title={g.title}>{g.table ? g.name : '单值'}</strong><Time value={older.at} /><Time value={newer.at} /><span>变化</span>
+      {g.metrics.map(c => {
         const a = older.cells.get(c.id), b = newer.cells.get(c.id)
         const change = Number.isFinite(a?.number) && a.number !== 0 && Number.isFinite(b?.number) ? (b.number - a.number) / Math.abs(a.number) * 100 : null
-        return <React.Fragment key={c.id}><span title={c.title}>{c.name}</span><b>{a?.value ?? '—'}</b><b>{b?.value ?? '—'}</b><span className="nw-dim">{change == null ? '—' : `${change > 0 ? '+' : ''}${change.toFixed(2)}%`}</span></React.Fragment>
+        return <React.Fragment key={c.id}><span title={c.title}>{c.name}{c.unit && ` (${c.unit})`}</span><b>{a?.value ?? '—'}</b><b>{b?.value ?? '—'}</b><span className="nw-dim">{change == null ? '—' : `${change > 0 ? '+' : ''}${change.toFixed(2)}%`}</span></React.Fragment>
       })}
-    </div>
+    </div>)}
     <div className="nt-pair">{lanes.map(i => <Interval key={i} comparing older={older} newer={newer} lane={i} repo={repos[i]} lookup={lookup} />)}</div>
   </section>
 }
@@ -242,17 +258,13 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
   const [fold, setFold] = React.useState(() => load(`${storage}.fold`) === true)
   const comparison = React.useRef(null)
   const nodes = React.useRef(new Map())
-  const { columns, records } = React.useMemo(() => timelineData(jobs), [jobs])
+  const { groups, records } = React.useMemo(() => timelineData(jobs), [jobs])
   const repos = settings?.repos ?? defaults
   const lanes = view === -1 ? [0, 1] : [view]
-  const fields = settings?.fields?.flatMap(f => {
-    const column = columns.find(c => c.id === f.id)
-    return column ? [{ ...column, name: f.name.trim() || column.label }] : []
-  })
-  const selected = fields?.length ? fields : columns.slice(0, 2).map((c, i, list) => ({
-    ...c, name: list.some(other => other !== c && other.label === c.label) ? c.title : c.label,
-  }))
-  const ids = selected.map(c => c.id)
+  const selected = selectedGroups(groups, settings)
+  const visible = selected.flatMap(g => g.visible.map((c, i) => ({ ...c, first: !i, group: g.table ? g.name : '' })))
+  const trends = selected.flatMap(g => g.metrics.map(c => ({ ...c, name: g.table ? `${g.name} · ${c.name}` : c.name })))
+  const ids = trends.map(c => c.id)
   const available = records.filter(r => ids.some(id => r.cells.has(id)))
   const names = repositories.map((_, i) => [...new Set(available.map(r => branchName(r.versions[i]?.branch)).filter(Boolean))])
   const active = available.filter(r => lanes.every(i => !branches[i] || !names[i].includes(branches[i]) || branches[i] === branchName(r.versions[i]?.branch)))
@@ -297,7 +309,7 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
     setMarked(r.key)
     requestAnimationFrame(() => nodes.current.get(r.key)?.scrollIntoView({ block: 'center' }))
   }
-  return <div className="nt-page" style={{ '--lanes': lanes.length, '--metrics': selected.length }}>
+  return <div className="nt-page" style={{ '--lanes': lanes.length, '--metrics': visible.length }}>
     <style>{CSS}</style>
     <div className="nt-bar"><strong className="nt-grow">PR 时间线</strong>
       <div className="nt-switch">{['双仓库', ...repositories].map((name, i) => <button key={name} aria-pressed={view === i - 1} onClick={() => setView(i - 1)}>{name}</button>)}</div>
@@ -309,11 +321,11 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
       <span className="nw-dim">仅搜索本地及已查询内容 · 影响趋势和列表</span>
       {(search || lanes.some(i => branches[i])) && <button className="nw-link" onClick={() => { setSearch(''); setBranches(['', '']) }}>清除筛选</button>}
     </div>
-    {page.length > 0 && selected.some(c => c.numeric) && <Trend key={JSON.stringify([...ids].sort())} records={page} columns={selected} picked={picked} locate={locate} total={shown.length} lanes={lanes} fold={fold} setFold={value => {
+    {page.length > 0 && trends.some(c => c.numeric) && <Trend key={JSON.stringify([...ids].sort())} records={page} columns={trends} picked={picked} locate={locate} total={shown.length} lanes={lanes} fold={fold} setFold={value => {
       setFold(value)
       try { localStorage.setItem(`${storage}.fold`, JSON.stringify(value)) } catch { /* private mode */ }
     }} />}
-    {comparing && pair.length === 2 && <div ref={comparison}><Comparison key={JSON.stringify(picked)} pair={pair} columns={selected} lanes={lanes} repos={repos} lookup={lookup} close={() => choose([])} /></div>}
+    {comparing && pair.length === 2 && <div ref={comparison}><Comparison key={JSON.stringify(picked)} pair={pair} groups={selected} lanes={lanes} repos={repos} lookup={lookup} close={() => choose([])} /></div>}
     <section className="nt-card nt-table">
       <div className="nt-bar nt-tools"><strong>测试与提交</strong><span className="nw-dim nt-grow">{shown.length} 条测试记录</span>
         {pair.length ? <div className="nt-line">
@@ -322,6 +334,7 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
           <button className="nw-link" onClick={() => choose([])}>清空选择</button>
         </div> : page.length >= 2 && <button className="nw-btn" onClick={() => choose(page.slice(0, 2).map(r => r.key), true)}>对比最近两次</button>}
       </div>
+      <div className="nt-pan">
       {!!selected.length && <div className="nt-grid nt-head">
         <b>测试时间 ↓</b>
         {lanes.map(i => <div className="nt-line" key={i}>
@@ -330,7 +343,7 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
             <option value="">全部分支</option>{names[i].map(name => <option key={name}>{name}</option>)}
           </select>}
         </div>)}
-        <MetricHeaders key={JSON.stringify(ids)} columns={columns} selected={selected} save={fields => save({ fields })} />
+        <GroupHeaders key={JSON.stringify(ids)} groups={groups} selected={selected} save={groups => save({ groups })} />
       </div>}
       {page.length ? <>
         {page.map(r => {
@@ -343,11 +356,12 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
               {lanes.map(i => <Revision key={i} lane={i} version={r.versions[i]} repo={repos[i]} lookup={lookup}>
                 {older && <Interval key={JSON.stringify([older.key, repos[i]])} older={older} newer={r} lane={i} repo={repos[i]} lookup={lookup} filter={filter} />}
               </Revision>)}
-              {selected.map(c => <div className="nt-value" key={c.id} title={[c.title, r.cells.get(c.id)?.note].filter(Boolean).join('\n')}><span className="nt-mobile">{c.name}　</span>{r.cells.get(c.id)?.value ?? '—'}</div>)}
+              {visible.map(c => <div className={`nt-value${c.first ? ' nt-first' : ''}`} key={c.id} title={[c.title, r.cells.get(c.id)?.note].filter(Boolean).join('\n')}><span className="nt-mobile">{c.group && `${c.group} · `}{c.name}{c.unit && ` (${c.unit})`}　</span>{r.cells.get(c.id)?.value ?? '—'}</div>)}
             </div>
         })}
-        {shown.length > limit && <button className="nw-link" onClick={() => setLimit(limit + 50)}>显示更多记录</button>}
-      </> : <p className="nw-dim">{!columns.length ? '暂无作业结果。有测试记录后会显示在这里。' : '没有匹配的记录，请调整筛选或指标。'}</p>}
+      </> : <p className="nw-dim">{!groups.length ? '暂无作业结果。有测试记录后会显示在这里。' : '没有匹配的记录，请调整筛选或对比对象。'}</p>}
+      </div>
+      {shown.length > limit && <button className="nw-link" onClick={() => setLimit(limit + 50)}>显示更多记录</button>}
       <div className="nt-bar nw-dim">按执行时间排列 · 点击时间查看原始记录 · 查询只发送仓库名和提交号到 GitHub，缺失的版本留空。</div>
     </section>
   </div>

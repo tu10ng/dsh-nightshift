@@ -16,37 +16,83 @@ function load(key) {
   try { return JSON.parse(localStorage.getItem(key)) } catch { return null }
 }
 
-function Settings({ columns, selected, repos, save, close }) {
+function Settings({ repos, save, close }) {
   const [links, setLinks] = React.useState(repos.map(pulls))
-  const [fields, setFields] = React.useState(selected.map(c => ({ id: c.id, name: c.name })))
-  const [filter, setFilter] = React.useState('')
-  const ids = fields.map(field => field.id)
-  const results = columns.filter(c => !ids.includes(c.id) && c.title.toLowerCase().includes(filter.toLowerCase()))
   const valid = links.every(repoOf)
   return <section className="nt-card nt-settings">
-    <div className="nt-bar"><strong>仓库与指标 · 保存在本机</strong><button className="nw-link" onClick={close}>取消</button></div>
+    <div className="nt-bar"><strong>仓库设置 · 保存在本机</strong><button className="nw-link" onClick={close}>取消</button></div>
     {links.map((url, i) => <label key={i}>{repositories[i]}<input value={url} onChange={e => setLinks(links.map((v, j) => i === j ? e.target.value : v))} /></label>)}
     <div className="nt-bar"><span className="nw-dim">{valid ? '展开提交或查询 PR 时，仅向 GitHub 公开接口发送仓库名和提交哈希。' : '请填写 https://github.com/组织/仓库/pulls'}</span><button className="nw-link" onClick={() => setLinks(defaults.map(pulls))}>恢复默认地址</button></div>
-    {fields.map(({ id, name }, i) => <div className="nt-bar" key={id}>
-      <span className="nt-grow">{columns.find(c => c.id === id)?.title}</span>
-      <input aria-label="显示名称" maxLength={20} value={name} onChange={e => setFields(fields.map((f, j) => j === i ? { id, name: e.target.value } : f))} />
-      <button className="nw-link" onClick={() => setFields(fields.filter(f => f.id !== id))}>移除</button>
-    </div>)}
-    {fields.length < colors.length && columns.length > fields.length ? <>
-      <input type="search" placeholder="搜索作业、目标、表格行或指标" value={filter} onChange={e => setFilter(e.target.value)} />
-      <div className="nt-options">{results.slice(0, 100).map(c => <button key={c.id} className="nw-link" onClick={() => setFields([...fields, { id: c.id, name: c.label }])}>＋ {c.title}</button>)}{results.length > 100 ? '请搜索以缩小范围' : null}</div>
-    </> : null}
-    <div className="nt-bar"><span className="nw-dim">最多展示 4 列，可修改显示名称。</span><button className="nw-btn nw-btn-primary" disabled={!valid || (!fields.length && !!columns.length)} onClick={() => save({ repos: links.map(repoOf), fields })}>应用</button></div>
+    <div><button className="nw-btn nw-btn-primary" disabled={!valid} onClick={() => save(links.map(repoOf))}>应用</button></div>
   </section>
 }
 
-function Trend({ records, columns, picked, locate }) {
+function MetricHeaders({ columns, selected, save }) {
+  const [menu, setMenu] = React.useState(null)
+  const [text, setText] = React.useState('')
+  const root = React.useRef(null)
+  const drag = React.useRef(null)
+  const fields = selected.map(({ id, name }) => ({ id, name }))
+  const index = menu?.index
+  const current = selected[index]
+  const options = columns.filter(c => !fields.some(f => f.id === c.id) && c.title.toLowerCase().includes(text.trim().toLowerCase()))
+  const open = (index, mode) => {
+    setText(mode === 'rename' ? selected[index].name : '')
+    setMenu({ index, mode })
+  }
+  React.useEffect(() => {
+    if (!menu) return
+    const outside = e => { if (!root.current?.contains(e.target)) setMenu(null) }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [menu])
+  const apply = next => { save(next); setMenu(null) }
+  const move = (from, to) => {
+    const next = fields.slice()
+    next.splice(to, 0, ...next.splice(from, 1))
+    apply(next)
+  }
+  const put = field => {
+    const next = fields.slice()
+    next[index] = field
+    apply(next)
+  }
+  const full = fields.length >= colors.length
+  const exhausted = fields.length >= columns.length
+  return <div className="nt-headers" ref={root} onKeyDown={e => { if (e.key === 'Escape') setMenu(null) }}>
+    {selected.map((c, i) => <button key={c.id} className="nt-field" title={`${c.title} · 拖动排序`} draggable
+      onDragStart={e => { drag.current = i; e.dataTransfer.setData('text/plain', c.name); setMenu(null) }} onDragEnd={() => { drag.current = null }}
+      onDragOver={e => { if (drag.current != null) e.preventDefault() }} onDrop={e => { e.preventDefault(); if (drag.current != null) move(drag.current, i) }}
+      aria-expanded={index === i} onClick={() => index === i ? setMenu(null) : open(i, 'actions')}>
+      <span style={{ color: colors[i] }}>{i % 2 ? '◆' : '●'}</span><b>{c.name}{c.unit && ` (${c.unit})`}</b> ⋮
+    </button>)}
+    <button className="nt-add" aria-label="添加指标列" title={full ? '最多展示 4 列' : exhausted ? '没有更多指标' : '添加指标列'} disabled={full || exhausted} aria-expanded={!!menu && !current} onClick={() => menu && !current ? setMenu(null) : open(fields.length, 'pick')}>＋</button>
+    {menu && <div className="nt-menu" role="dialog" aria-label="指标列设置">
+      <div className="nt-bar"><strong>{current?.title || '添加指标列'}</strong><button className="nw-link" onClick={() => setMenu(null)}>关闭</button></div>
+      {menu.mode === 'actions' ? <>
+        <button onClick={() => open(index, 'rename')}>修改显示名称</button>
+        <button disabled={exhausted} onClick={() => open(index, 'pick')}>更换指标</button>
+        <button disabled={!index} onClick={() => move(index, index - 1)}>向左移动</button>
+        <button disabled={index === fields.length - 1} onClick={() => move(index, index + 1)}>向右移动</button>
+        <button disabled={fields.length === 1} onClick={() => apply(fields.filter((_, i) => i !== index))}>移除此列</button>
+      </> : menu.mode === 'rename' ? <form className="nt-line" onSubmit={e => { e.preventDefault(); put({ id: current.id, name: text.trim() || current.label }) }}>
+        <input className="nt-grow" autoFocus aria-label="显示名称" maxLength={80} value={text} onChange={e => setText(e.target.value)} /><button className="nw-btn">保存</button>
+      </form> : <>
+        <input autoFocus type="search" placeholder="搜索作业、目标、表格行或指标" value={text} onChange={e => setText(e.target.value)} />
+        <div className="nt-options">{options.slice(0, 100).map(c => <button key={c.id} className="nw-link" onClick={() => put({ id: c.id, name: selected.some(f => f.name === c.label) ? c.title : c.label })}>{c.title}</button>)}{!options.length ? '没有匹配的指标' : options.length > 100 ? '请搜索以缩小范围' : null}</div>
+        <small>最多展示 4 列 · 保存在本机</small>
+      </>}
+    </div>}
+  </div>
+}
+
+function Trend({ records, columns, picked, locate, total, fold, setFold, lanes }) {
   const [hidden, setHidden] = React.useState([])
-  const [fold, setFold] = React.useState(false)
   const [hover, setHover] = React.useState(null)
   const box = React.useRef(null)
   const [width, setWidth] = React.useState(600)
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
+    setWidth(box.current.clientWidth)
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
     observer.observe(box.current)
     return () => observer.disconnect()
@@ -62,7 +108,7 @@ function Trend({ records, columns, picked, locate }) {
         if (hidden.includes(c.id)) setHidden(hidden.filter(id => id !== c.id))
         else if (visible.length > 1) setHidden([...hidden, c.id])
       }}>{i % 2 ? '◆' : '●'} {c.name}</button>)}
-      <span className="nw-dim nt-grow">按执行时间 · 旧 → 新</span><button className="nw-link" onClick={() => setFold(!fold)}>{fold ? '展开' : '收起'}</button>
+      <span className="nw-dim nt-grow">{records.length < total ? `最近 ${records.length} / ${total} 条` : `共 ${total} 条`} · 旧 → 新</span><button className="nw-link" onClick={() => setFold(!fold)}>{fold ? '展开' : '收起'}</button>
     </div>
     {!fold && units.map(unit => {
       const series = visible.filter(c => c.unit === unit).map(c => ({ c, points: list.flatMap((r, i) => {
@@ -91,7 +137,7 @@ function Trend({ records, columns, picked, locate }) {
         </svg>
         {hover?.unit === unit && <div className="nt-tip" style={{ left: Math.max(0, Math.min(width - 235, x(hover.i) - 110)) }}>
           <Time value={hover.r.at} />
-          {repositories.map((name, i) => <div key={name}>{name}　{short(hover.r.versions[i]?.commit) || '—'}</div>)}
+          {lanes.map(i => <div key={i}>{repositories[i]}　{short(hover.r.versions[i]?.commit) || '—'}</div>)}
           {columns.map(c => <div key={c.id}>{c.name}　{hover.r.cells.get(c.id)?.value ?? '—'}</div>)}
         </div>}
       </div>
@@ -121,7 +167,7 @@ function Entry({ entry, repo, lookup }) {
   </div>
 }
 
-function Revision({ version, lane, repo, lookup }) {
+function Revision({ version, lane, repo, lookup, children }) {
   const to = version?.commit
   const { data, query } = lookup(repo, undefined, to)
   const entry = data?.commits?.[0]
@@ -132,24 +178,25 @@ function Revision({ version, lane, repo, lookup }) {
     </div>
     {entry && <a className="nt-title" title={entry.title} target="_blank" rel="noopener noreferrer" href={entry.url}>{entry.number ? `#${entry.number} ` : ''}{entry.title}</a>}
     {data?.error && <a className="nt-title" href={`https://github.com/${repo}/commit/${to}`} target="_blank" rel="noopener noreferrer">GitHub 查看提交 ↗</a>}
+    {children}
   </div>
 }
 
 function Interval({ older, newer, lane, repo, lookup, comparing, filter }) {
   const from = older.versions[lane]?.commit, to = newer.versions[lane]?.commit
   const { data, query } = lookup(repo, from, to)
-  const [open, setOpen] = React.useState(false)
+  const [open, setOpen] = React.useState(null)
   const valid = hash(from) && hash(to) && !sameCommit(from, to)
   const resolved = data?.commits?.map(c => lookup(repo, undefined, c.commit).data?.commits?.[0] ?? c)
   const matches = filter && resolved?.some(c => searchText(c).includes(filter))
-  const show = open || matches
+  const show = open?.filter === filter && open ? open.visible : !!matches
   let content = '—'
   if (from && to && (sameCommit(from, to) || from === to)) content = '代码未变'
   else if (valid) {
     const commits = resolved
     const count = commits ? `已关联 ${new Set(commits.map(c => c.number).filter(Boolean)).size} 个 PR · ${commits.length} 次提交${data.truncated ? '（部分）' : ''}` : '查看中间提交'
     content = <>
-      <button className="nw-link" aria-expanded={!!show} onClick={() => { if (!show && !commits) query(); setOpen(!show) }}>{show ? '▾' : '▸'} {count}</button>
+      <button className="nw-link" aria-expanded={!!show} onClick={() => { if (!show && !commits) query(); setOpen({ filter, visible: !show }) }}>{show ? '▾' : '▸'} {count}</button>
       {show && <div className="nt-commits">
         {data?.pending ? '正在查询…' : data?.error ? <span>{data.error} <button className="nw-link" onClick={query}>重试</button></span> : null}
         {commits?.filter(c => !matches || searchText(c).includes(filter)).map(c => <Entry key={c.commit} entry={c} repo={repo} lookup={lookup} />)}
@@ -157,8 +204,9 @@ function Interval({ older, newer, lane, repo, lookup, comparing, filter }) {
       </div>}
     </>
   }
+  if (!comparing) return content === '—' ? null : <div className="nt-interval">{filter && <small>与 {date(older.at)} 比 · </small>}{content}</div>
   return <div className="nt-repo">
-    <span className={comparing ? '' : 'nt-mobile'}>{repositories[lane]}　</span>
+    <span>{repositories[lane]}　</span>
     {comparing && <div className="nt-line"><Commit value={from} /> → <Commit value={to} /></div>}
     {content}
   </div>
@@ -190,7 +238,8 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
   const [limit, setLimit] = React.useState(50)
   const [marked, setMarked] = React.useState(null)
   const [answers, setAnswers] = React.useState(new Map())
-  const panel = React.useRef(null)
+  const [comparing, setComparing] = React.useState(false)
+  const [fold, setFold] = React.useState(() => load(`${storage}.fold`) === true)
   const comparison = React.useRef(null)
   const nodes = React.useRef(new Map())
   const { columns, records } = React.useMemo(() => timelineData(jobs), [jobs])
@@ -207,7 +256,7 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
   const available = records.filter(r => ids.some(id => r.cells.has(id)))
   const names = repositories.map((_, i) => [...new Set(available.map(r => branchName(r.versions[i]?.branch)).filter(Boolean))])
   const active = available.filter(r => lanes.every(i => !branches[i] || !names[i].includes(branches[i]) || branches[i] === branchName(r.versions[i]?.branch)))
-  const pair = active.filter(r => picked.includes(r.key))
+  const previous = new Map(active.map((r, index) => [r.key, active[index + 1]]))
   const filter = search.trim().toLowerCase()
   const lookup = (repo, from, to) => {
     const key = JSON.stringify([repo, from, to])
@@ -227,59 +276,75 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
     return [to, version?.branch].some(value => value?.toLowerCase().includes(filter)) || [undefined, from].some(start => lookup(repos[i], start, to).data?.commits?.some(c => searchText(lookup(repos[i], undefined, c.commit).data?.commits?.[0] ?? c).includes(filter)))
   }))
   const page = shown.slice(0, limit)
-  const choose = keys => {
+  const pair = page.filter(r => picked.includes(r.key))
+  React.useEffect(() => {
+    if (pair.length !== picked.length) {
+      setPicked(pair.map(r => r.key))
+      setComparing(false)
+    }
+  }, [pair, picked])
+  const choose = (keys, compare = false) => {
     setPicked(keys)
-    if (keys.length === 2) requestAnimationFrame(() => comparison.current?.scrollIntoView({ block: 'nearest' }))
+    setComparing(compare)
+    if (compare) requestAnimationFrame(() => comparison.current?.scrollIntoView({ block: 'nearest' }))
   }
-  const save = value => {
+  const save = patch => {
+    const value = { ...settings, ...patch }
     setSettings(value)
     try { localStorage.setItem(storage, JSON.stringify(value)) } catch { /* private mode */ }
-    setEditing(false)
-    setPicked([])
-    setSearch('')
-    setBranches(['', ''])
   }
   const locate = r => {
     setMarked(r.key)
     requestAnimationFrame(() => nodes.current.get(r.key)?.scrollIntoView({ block: 'center' }))
   }
-  return <div className="nt-page" ref={panel} style={{ '--lanes': lanes.length, '--metrics': selected.length }}>
+  return <div className="nt-page" style={{ '--lanes': lanes.length, '--metrics': selected.length }}>
     <style>{CSS}</style>
     <div className="nt-bar"><strong className="nt-grow">PR 时间线</strong>
-      <div className="nt-switch">{['双仓库', ...repositories].map((name, i) => <button key={name} aria-pressed={view === i - 1} onClick={() => { setView(i - 1); setPicked([]) }}>{name}</button>)}</div>
-      <button className={button} onClick={() => setEditing(!editing)}>仓库与指标</button>
+      <div className="nt-switch">{['双仓库', ...repositories].map((name, i) => <button key={name} aria-pressed={view === i - 1} onClick={() => setView(i - 1)}>{name}</button>)}</div>
+      <button className={button} aria-expanded={editing} onClick={() => setEditing(!editing)}>⚙ 仓库设置</button>
     </div>
-    {editing && <Settings columns={columns} selected={selected} repos={repos} save={save} close={() => setEditing(false)} />}
-    <div className="nt-bar">{lanes.map(i => <div className="nt-line" key={i}>
-      <a href={pulls(repos[i])} target="_blank" rel="noopener noreferrer">{repositories[i]} ↗</a>
-      {!!names[i].length && <select aria-label={`${repositories[i]} 分支`} value={branches[i]} onChange={e => { setBranches(branches.map((v, k) => k === i ? e.target.value : v)); setPicked([]) }}>
-        <option value="">全部分支</option>{names[i].map(name => <option key={name}>{name}</option>)}
-      </select>}
-    </div>)}</div>
-    {page.length > 0 && selected.some(c => c.numeric) && <Trend key={JSON.stringify(ids)} records={page} columns={selected} picked={picked} locate={locate} />}
-    {pair.length === 2 && <div ref={comparison}><Comparison key={JSON.stringify(picked)} pair={pair} columns={selected} lanes={lanes} repos={repos} lookup={lookup} close={() => choose([])} /></div>}
-    <section className="nt-card">
-      <div className="nt-bar"><strong>测试与提交</strong><span className="nw-dim">{shown.length} 条测试记录</span>
-        {pair.length ? <button className="nw-link" onClick={() => choose([])}>{pair.length === 1 ? '再选一次测试 · ' : ''}清空选择 ×</button> : page.length >= 2 && <button className="nw-btn nw-btn-primary" onClick={() => choose(page.slice(0, 2).map(r => r.key))}>对比最近两次</button>}
-        <input type="search" placeholder="搜索提交、已查 PR 或标题" value={search} onChange={e => { setSearch(e.target.value); setLimit(50) }} />
+    {editing && <Settings repos={repos} save={repos => { save({ repos }); setEditing(false) }} close={() => setEditing(false)} />}
+    <div className="nt-line nt-search">
+      <input type="search" aria-label="搜索时间线" placeholder="搜索提交、分支、已查 PR 或标题" value={search} onChange={e => setSearch(e.target.value)} />
+      <span className="nw-dim">仅搜索本地及已查询内容 · 影响趋势和列表</span>
+      {(search || lanes.some(i => branches[i])) && <button className="nw-link" onClick={() => { setSearch(''); setBranches(['', '']) }}>清除筛选</button>}
+    </div>
+    {page.length > 0 && selected.some(c => c.numeric) && <Trend key={JSON.stringify([...ids].sort())} records={page} columns={selected} picked={picked} locate={locate} total={shown.length} lanes={lanes} fold={fold} setFold={value => {
+      setFold(value)
+      try { localStorage.setItem(`${storage}.fold`, JSON.stringify(value)) } catch { /* private mode */ }
+    }} />}
+    {comparing && pair.length === 2 && <div ref={comparison}><Comparison key={JSON.stringify(picked)} pair={pair} columns={selected} lanes={lanes} repos={repos} lookup={lookup} close={() => choose([])} /></div>}
+    <section className="nt-card nt-table">
+      <div className="nt-bar nt-tools"><strong>测试与提交</strong><span className="nw-dim nt-grow">{shown.length} 条测试记录</span>
+        {pair.length ? <div className="nt-line">
+          <span>已选 {pair.length} / 2 条</span>
+          <button className="nw-btn nw-btn-primary" disabled={pair.length !== 2} onClick={() => choose(picked, true)}>{comparing ? '查看对比' : '对比'}</button>
+          <button className="nw-link" onClick={() => choose([])}>清空选择</button>
+        </div> : page.length >= 2 && <button className="nw-btn" onClick={() => choose(page.slice(0, 2).map(r => r.key), true)}>对比最近两次</button>}
       </div>
+      {!!selected.length && <div className="nt-grid nt-head">
+        <b>测试时间 ↓</b>
+        {lanes.map(i => <div className="nt-line" key={i}>
+          <a href={pulls(repos[i])} target="_blank" rel="noopener noreferrer">{repositories[i]} ↗</a>
+          {!!names[i].length && <select aria-label={`${repositories[i]} 分支`} value={names[i].includes(branches[i]) ? branches[i] : ''} onChange={e => setBranches(branches.map((v, k) => k === i ? e.target.value : v))}>
+            <option value="">全部分支</option>{names[i].map(name => <option key={name}>{name}</option>)}
+          </select>}
+        </div>)}
+        <MetricHeaders key={JSON.stringify(ids)} columns={columns} selected={selected} save={fields => save({ fields })} />
+      </div>}
       {page.length ? <>
-        <div className="nt-grid nt-head"><span />{lanes.map(i => <b key={i}>{repositories[i]}</b>)}{selected.map((c, i) => <b className="nt-value" title={c.title} key={c.id}><span style={{ color: colors[i] }}>● </span>{c.name}{c.unit && ` (${c.unit})`}</b>)}</div>
-        {page.map((r, index) => {
-          const older = filter ? active[active.indexOf(r) + 1] : shown[index + 1]
+        {page.map(r => {
+          const older = previous.get(r.key)
           const checked = picked.includes(r.key)
-          return <React.Fragment key={r.key}>
-            <div className={`nt-grid nt-row ${checked || r.key === marked ? 'nt-mark' : ''}`} ref={el => { if (el) nodes.current.set(r.key, el); else nodes.current.delete(r.key) }}>
-              <div className="nt-line nt-date"><input type="checkbox" aria-label={`选择 ${date(r.at)}`} checked={checked} onChange={() => choose(checked ? picked.filter(k => k !== r.key) : [...pair.map(p => p.key), r.key].slice(-2))} />
+          return <div key={r.key} className={`nt-grid nt-row ${checked || r.key === marked ? 'nt-mark' : ''}`} ref={el => { if (el) nodes.current.set(r.key, el); else nodes.current.delete(r.key) }}>
+              <div className="nt-line nt-date"><input type="checkbox" aria-label={`选择 ${date(r.at)}`} checked={checked} disabled={!checked && pair.length === 2} onChange={() => choose(checked ? picked.filter(k => k !== r.key) : [...picked, r.key])} />
                 <button className="nw-link" title="查看这次执行" onClick={() => onOpenRun(r.runId)}>{date(r.at)}</button>
               </div>
-              {lanes.map(i => <Revision key={i} lane={i} version={r.versions[i]} repo={repos[i]} lookup={lookup} />)}
+              {lanes.map(i => <Revision key={i} lane={i} version={r.versions[i]} repo={repos[i]} lookup={lookup}>
+                {older && <Interval key={JSON.stringify([older.key, repos[i]])} older={older} newer={r} lane={i} repo={repos[i]} lookup={lookup} filter={filter} />}
+              </Revision>)}
               {selected.map(c => <div className="nt-value" key={c.id} title={[c.title, r.cells.get(c.id)?.note].filter(Boolean).join('\n')}><span className="nt-mobile">{c.name}　</span>{r.cells.get(c.id)?.value ?? '—'}</div>)}
             </div>
-            {older && <div className="nt-grid nt-gap"><small>{filter ? `与 ${date(older.at)} 比` : '两次测试之间'}</small>
-              {lanes.map(i => <Interval key={JSON.stringify([i, older.key, repos[i]])} older={older} newer={r} lane={i} repo={repos[i]} lookup={lookup} filter={filter} />)}
-            </div>}
-          </React.Fragment>
         })}
         {shown.length > limit && <button className="nw-link" onClick={() => setLimit(limit + 50)}>显示更多记录</button>}
       </> : <p className="nw-dim">{!columns.length ? '暂无作业结果。有测试记录后会显示在这里。' : '没有匹配的记录，请调整筛选或指标。'}</p>}

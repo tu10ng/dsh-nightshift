@@ -33,7 +33,7 @@ function Tree({ entries, current, open, query, depth = 0 }) {
     }
   }
   return <div className="nw-tree">
-    {[...folders].map(([name, children]) => <details key={`folder:${name}`} open>
+    {[...folders].map(([name, children]) => <details key={`folder:${name}`}>
       <summary>{name === 'scripts' ? '脚本' : name} <span className="nw-dim">{children.length}</span></summary>
       <Tree entries={children} current={current} open={open} depth={depth + 1} />
     </details>)}

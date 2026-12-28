@@ -3,6 +3,7 @@ import { hasEnvironmentDraft } from './EnvironmentRules.jsx'
 import { NightshiftBadge } from './Badge.jsx'
 import { NightshiftGlyph, NightshiftOverview } from './Overview.jsx'
 import { NightshiftPanel } from './Panel.jsx'
+import { followNightshiftSessions } from './session-order.js'
 
 const TAB_ID = 'dsh-nightshift'
 /** The left Sidebar row id and the main panel key must match: that is the shell's link. */
@@ -77,6 +78,7 @@ export default {
   },
   apply(ctx) {
     ctx.effect(() => abortRequests, 'nightshift: pending browser requests')
+    ctx.inject(['workspaces', 'uiWorkspace'], scope => guarded('新会话排序', () => followNightshiftSessions(scope)))
     // A sidebar reference can open the main page before it has mounted.
     let pendingReference = null
     let referenceListener = null

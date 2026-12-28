@@ -1,4 +1,5 @@
 import React from 'react'
+import { defaults, pulls, repoOf, repositories, validPair } from '../lib/pr-repositories.js'
 
 import { machinePoolText, machineTokens, sameMachineCards, taskCardCounts, withMachineCards } from '../lib/machine-resources.js'
 import { sameScope, scopeText } from '../lib/scope.js'
@@ -870,7 +871,7 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
         </div>
       ) : !listed ? <p className="nw-hint">在自动回归设置中选择名单，或直接加回归作业。团队成员提交的任务按各单授权执行。</p>
         : data.approval ? <p className="nw-warn-text">请先授权本机运行 PR 查询命令。</p>
-        : !data.shared.prCommand ? <p className="nw-warn-text">未设置 PR 查询命令。按 PR 生成时，名单上的 {listed} 个作业都会视为可能受影响。</p>
+        : !data.shared.prCommand && !analysis ? <p className="nw-hint">查询 {data.shared.prRepos.join('、')} 合入的 PR，从名单的 {listed} 个作业中选出受影响和必跑的作业。</p>
         : !analysis ? <p className="nw-hint">按 PR 从名单的 {listed} 个作业中选出受影响和必跑的作业。可以先分析，再选机器。</p> : null}
       {data.analysisError ? <p role="alert" className="nw-error-text">{data.analysisError}</p> : null}
       {analysis ? (
@@ -1109,6 +1110,10 @@ function Settings({ data, act, busy, servers, onClose, regression }) {
   const [form, setForm] = React.useState(() => ({ ...structuredClone(data.shared), expectedVersion: data.sharedVersion }))
   const [query, setQuery] = React.useState('')
   const [tried, setTried] = React.useState(null)
+  const [links, setLinks] = React.useState(() => form.prRepos.map(pulls))
+  const repos = links.map(repoOf)
+  const valid = validPair(repos)
+  React.useEffect(() => setTried(null), [links, form.prCommand, form.prTimeoutSeconds])
   const set = patch => setForm(current => ({ ...current, ...patch }))
   const entry = id => form.jobs.find(item => item.id === id)
   const setMode = (job, mode) => set({
@@ -1122,11 +1127,11 @@ function Settings({ data, act, busy, servers, onClose, regression }) {
   const inputFeatures = data.features.filter(feature => feature.input)
   const save = async event => {
     event.preventDefault()
-    if (await act('save', { shared: form })) onClose()
+    if (valid && await act('save', { shared: { ...form, prRepos: repos } })) onClose()
   }
   const tryCommand = async () => {
     setTried({ pending: true })
-    const reply = await act('try', { action: 'try', command: form.prCommand }, { keep: true })
+    const reply = await act('try', { action: 'try', command: form.prCommand, repos, timeout: form.prTimeoutSeconds }, { keep: true })
     setTried(reply ?? null)
   }
   return (
@@ -1216,26 +1221,33 @@ function Settings({ data, act, busy, servers, onClose, regression }) {
       <div className="nw-set-row">
         <span className="nw-set-label">PR 查询</span>
         <div className="nw-set-value">
-          <textarea className="nw-input nw-mono nw-set-command" rows={2} value={form.prCommand} placeholder={'gh pr list -R 组织/仓库 --state merged --search "merged:>={since}" --limit 200 --json number,title,author,mergedAt,baseRefName,url,mergeCommit,changedFiles,files'} onChange={event => set({ prCommand: event.target.value })} />
+          {links.map((url, i) => <label key={i} style={{ display: 'block' }}>{repositories[i]}
+            <input className="nw-input nw-mono" style={{ width: '100%' }} value={url} onChange={e => setLinks(links.map((link, j) => i === j ? e.target.value : link))} />
+          </label>)}
+          <p className="nw-hint">与 PR 时间线共用。<button type="button" className="nw-link" onClick={() => setLinks(defaults.map(pulls))}>恢复默认地址</button></p>
+          {!valid && <p className="nw-error-text">请填写两个不同的 https://github.com/组织/仓库/pulls 地址。</p>}
+          <p className="nw-hint">{form.prCommand.trim() ? '当前使用自定义命令，不自动查询以上仓库。清空命令可恢复。' : '通过 GitHub 公开接口查询两个仓库。任一仓库查询失败或结果不全，按全名单回归。'}</p>
+          <details open={Boolean(data.shared.prCommand)}>
+            <summary>高级 · 自定义 PR 查询命令</summary>
+            <textarea className="nw-input nw-mono nw-set-command" rows={2} value={form.prCommand} placeholder="留空使用双仓查询" onChange={event => set({ prCommand: event.target.value })} />
+            <pre className="nw-srv-command">{data.contract}</pre>
+          </details>
           <div className="nw-row">
             <label className="nw-set-inline">超时 <input className="nw-input nw-srv-timeout" type="number" min={5} max={600} value={form.prTimeoutSeconds} onChange={event => set({ prTimeoutSeconds: Number(event.target.value) })} /> 秒</label>
-            <button type="button" className="nw-btn nw-btn-sm" disabled={!form.prCommand.trim() || tried?.pending} onClick={tryCommand}>{tried?.pending ? <span className="nw-spin" aria-hidden="true" /> : null}试运行（最近 7 天）</button>
+            <button type="button" className="nw-btn nw-btn-sm" disabled={!valid || tried?.pending} onClick={tryCommand}>{tried?.pending ? <span className="nw-spin" aria-hidden="true" /> : null}试运行（最近 7 天）</button>
           </div>
           {tried && !tried.pending ? (
             tried.error
               ? <p className="nw-error-text">{tried.error}</p>
-              : <div className="nw-hint">查到 {tried.count} 个 PR{tried.prs.length ? '：' : '。'}{tried.prs.map(pr => <div key={`${pr.repo}#${pr.number}`}>#{pr.number} {pr.title} <span className="nw-dim">· {pr.author} · {pr.base} · {pr.fileCount} 个文件</span></div>)}</div>
+              : <div className="nw-hint">查到 {tried.count} 个 PR{tried.prs.length ? '：' : '。'}{tried.prs.map(pr => <div key={`${pr.repo}#${pr.number}`}>{pr.repo}#{pr.number} {pr.title} <span className="nw-dim">· {pr.author} · {pr.base} · {pr.fileCount} 个文件</span></div>)}</div>
           ) : null}
-          <details>
-            <summary className="nw-dim">命令要输出什么</summary>
-            <pre className="nw-srv-command">{data.contract}</pre>
-          </details>
+          {tried?.warning && <p className="nw-warn-text">{tried.warning}，按全名单回归。</p>}
         </div>
       </div>
 
       </>}
       <div className="nw-row">
-        <button type="submit" className="nw-btn nw-btn-primary" disabled={busy === 'save' || !data.canEditShared}>{busy === 'save' ? <span className="nw-spin" aria-hidden="true" /> : null}保存</button>
+        <button type="submit" className="nw-btn nw-btn-primary" disabled={!valid || busy === 'save' || !data.canEditShared}>{busy === 'save' ? <span className="nw-spin" aria-hidden="true" /> : null}保存</button>
         <button type="button" className="nw-btn" onClick={onClose}>取消</button>
       </div>
     </form>

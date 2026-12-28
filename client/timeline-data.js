@@ -1,10 +1,6 @@
 import { branchName } from '../lib/cell-history.js'
 import { evidenceRevision } from '../lib/table-goal.js'
 
-export const repositories = ['vLLM', 'vLLM-Ascend']
-export const defaults = ['vllm-data-comm/vllm', 'vllm-data-comm/vllm-ascend']
-export const pulls = repo => `https://github.com/${repo}/pulls`
-export const repoOf = value => value.trim().match(/^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\/pulls)?\/?$/i)?.[1]
 export const short = commit => commit?.slice(0, 10)
 
 // Older preferences stored one field per metric. Keep their order and aliases,

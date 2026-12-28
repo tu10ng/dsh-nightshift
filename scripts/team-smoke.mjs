@@ -12,6 +12,48 @@ import { applyReport, beginPlan } from '../lib/model.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { createService } from '../lib/service.js'
 import { createTeamServer } from '../server/index.js'
+import { impactBaselines, impactSince, impactWarnings, missingImpactScope } from '../lib/impact.js'
+import { mergedPrs } from '../lib/merged-prs.js'
+import { defaults, validPair } from '../lib/pr-repositories.js'
+
+// Exercise both public repositories without network access or credentials.
+async function checkPublicPrs() {
+  const now = Date.now()
+  const revision = { commit: 'abcdef1', committedAt: now - 1000, ascend: { commit: 'abcdef2', committedAt: now - 5000 } }
+  const job = { goals: [{ name: '精度' }] }
+  const execution = { status: 'finished', endedAt: now, revision, goals: { 精度: { status: 'pass' } } }
+  const entry = { baselines: impactBaselines(job, [execution], true) }
+  const since = impactSince([entry], now, true)
+  assert.equal(since, revision.ascend.committedAt)
+  assert.equal(validPair(['a/b', 'A/B']), false)
+  assert.equal(validPair(['a/..', 'a/c']), false)
+  const original = globalThis.fetch
+  let failSecond = false
+  try {
+    globalThis.fetch = async url => {
+      const { pathname, searchParams } = new URL(url)
+      if (failSecond && pathname.includes('vllm-ascend')) return new Response('', { status: 404 })
+      if (pathname.endsWith('/files')) return Response.json(Array.from({ length: searchParams.get('page') === '1' ? 100 : 2 }, (_, i) => ({ filename: `src/${i}` })))
+      const time = new Date(now - 2000).toISOString()
+      return Response.json([{ number: 17, merged_at: time, updated_at: time, base: { ref: 'main' }, merge_commit_sha: 'abcdef3' },
+        { number: 18, merged_at: null, updated_at: time }])
+    }
+    const prs = await mergedPrs(defaults, since, 5)
+    assert.deepEqual(prs.list.map(pr => pr.repo), defaults)
+    assert.ok(prs.list.every(pr => pr.files.length === 102))
+    assert.deepEqual(impactWarnings(entry, prs), [])
+    const partial = { ...execution, revision: { ...revision, ascend: null } }
+    const missing = { baselines: impactBaselines(job, [partial, execution], true) }
+    assert.ok(impactWarnings(missing, prs).length)
+    assert.ok(impactWarnings(entry, { ...prs, since: since + 1 }).length)
+    failSecond = true
+    const failed = await mergedPrs(defaults, since, 5)
+    assert.match(failed.error, /vllm-ascend.*404/)
+    assert.ok(impactWarnings(entry, failed).length)
+    assert.ok(missingImpactScope(entry, failed, []).length)
+  } finally { globalThis.fetch = original }
+}
+await checkPublicPrs()
 
 // The schedule recommends an order. Only actual assignments constrain dispatch.
 async function checkNightAssignments() {
@@ -419,6 +461,14 @@ try {
   const prs = [{ number: 17, mergedAt: new Date().toISOString(), files: Array.from({ length: 105 }, (_, i) => `src/${i}`) }]
   await writeFile(query, `console.log(${JSON.stringify(JSON.stringify(prs))})`)
   await b.api('nightly', { shared: { expectedVersion: settings.sharedVersion, jobs: [{ id: nightJob.id }], prCommand: `node "${query}"` } })
+  const prSource = await a.api('nightly', { action: 'repositories' })
+  assert.deepEqual(prSource.repos, ['vllm-data-comm/vllm', 'vllm-data-comm/vllm-ascend'])
+  assert.equal(prSource.custom, true)
+  const addresses = { action: 'set-repositories', repos: ['team/core', 'team/adapter'], expectedVersion: prSource.version }
+  await a.api('nightly', addresses)
+  await a.api('nightly', addresses, 409)
+  assert.ok((await a.api('nightly')).approval, 'editing addresses must not approve a command')
+  assert.deepEqual((await b.api('nightly')).shared.prRepos, addresses.repos)
   const analyzing = await b.api('nightly', { action: 'analyze' })
   assert.equal(analyzing.analyzing.sessionId, 'analysis')
   assert.equal(analyzing.isRunner, false)

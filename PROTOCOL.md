@@ -54,8 +54,10 @@ Ledger (shared by every Session)
   claims.json      server: {version:1,items:[{id,user,resources:[{machine,cards?,role?}],source,purpose,startedAt,endedAt?,sessionId?,planId?,taskId?,jobId?}]}
   nightly-shared.json  夜航's team settings: { runner (user@host), prepareAt, startAt (HH:MM, the runner's clock), machineFeature,
                    machines[], machineCards{machine → [cardLabel]} (the default authorized resources; absent machine = whole),
-                   prCommand, prTimeoutSeconds, jobs[{id, name, mode: always|changed, inputs}] },
-                   stored on the team service
+                   prRepos[vLLM, vLLM-Ascend], prCommand, prTimeoutSeconds, jobs[{id, name, mode: always|changed, inputs}] },
+                   stored on the team service. The PR timeline and regression analysis share owner/name pairs
+                   (vllm-data-comm/vllm and vllm-data-comm/vllm-ascend by default). A nonempty, locally approved
+                   prCommand overrides the public GitHub query for regression. Incomplete queries require full coverage.
   nightly.json     this machine's part: { approved (the PR command agreed to here), nights[{date, sessionId, at, by: auto|page,
                    startAt, startedAt, dropped?, prs{since, list[], error, command}|null, added[{id, inputs, scope}]}] (the
                    nights made here, the latest the one), pending{jobs[{id, inputs, scope}], machines[]|null, machineCards|null, startAt|null}|null

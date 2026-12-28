@@ -2,7 +2,8 @@ import React from 'react'
 import { branchName, sameCommit } from '../lib/cell-history.js'
 import { request } from './api.js'
 import { Time } from './ui.jsx'
-import { defaults, pulls, repoOf, repositories, short, timelineData, selectedGroups } from './timeline-data.js'
+import { short, timelineData, selectedGroups } from './timeline-data.js'
+import { defaults, pulls, repoOf, repositories, validPair } from '../lib/pr-repositories.js'
 import CSS from './pr-timeline.css'
 
 const colors = ['#7972ec', '#119b94', '#d48337', '#b867b1']
@@ -16,14 +17,16 @@ function load(key) {
   try { return JSON.parse(localStorage.getItem(key)) } catch { return null }
 }
 
-function Settings({ repos, save, close }) {
+function Settings({ repos, legacy, custom, save, close }) {
   const [links, setLinks] = React.useState(repos.map(pulls))
-  const valid = links.every(repoOf)
+  const [busy, setBusy] = React.useState(false)
+  const valid = validPair(links.map(repoOf))
   return <section className="nt-card nt-settings">
-    <div className="nt-bar"><strong>仓库设置 · 保存在本机</strong><button className="nw-link" onClick={close}>取消</button></div>
+    <div className="nt-bar"><strong>仓库设置 · 团队共用</strong><button className="nw-link" onClick={close}>取消</button></div>
     {links.map((url, i) => <label key={i}>{repositories[i]}<input value={url} onChange={e => setLinks(links.map((v, j) => i === j ? e.target.value : v))} /></label>)}
-    <div className="nt-bar"><span className="nw-dim">{valid ? '展开提交或查询 PR 时，仅向 GitHub 公开接口发送仓库名和提交哈希。' : '请填写 https://github.com/组织/仓库/pulls'}</span><button className="nw-link" onClick={() => setLinks(defaults.map(pulls))}>恢复默认地址</button></div>
-    <div><button className="nw-btn nw-btn-primary" disabled={!valid} onClick={() => save(links.map(repoOf))}>应用</button></div>
+    <div className="nt-bar"><span className="nw-dim">{!valid ? '请填写两个不同的 https://github.com/组织/仓库/pulls 地址' : custom ? '夜航已设置自定义命令，清空命令后才会使用这两个仓库。' : '时间线和夜航共用这两个仓库，夜航会通过 GitHub 公开接口查询合入的 PR。'}</span><button className="nw-link" onClick={() => setLinks(defaults.map(pulls))}>恢复默认地址</button></div>
+    {validPair(legacy) && legacy.join() !== repos.join() && <button className="nw-link" onClick={() => setLinks(legacy.map(pulls))}>填入旧的本机地址</button>}
+    <div><button className="nw-btn nw-btn-primary" disabled={!valid || busy} onClick={async () => { setBusy(true); await save(links.map(repoOf)); setBusy(false) }}>保存到团队</button></div>
   </section>
 }
 
@@ -259,7 +262,17 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
   const comparison = React.useRef(null)
   const nodes = React.useRef(new Map())
   const { groups, records } = React.useMemo(() => timelineData(jobs), [jobs])
-  const repos = settings?.repos ?? defaults
+  const [source, setSource] = React.useState(null)
+  const [sourceError, setSourceError] = React.useState('')
+  const [retry, setRetry] = React.useState(0)
+  React.useEffect(() => {
+    let active = true
+    request('/nightly', { method: 'POST', body: { action: 'repositories', connectionId } })
+      .then(value => { if (active) { setSource(value); setSourceError('') } })
+      .catch(error => { if (active) setSourceError(error.message) })
+    return () => { active = false }
+  }, [connectionId, retry])
+  const repos = source?.repos ?? defaults
   const lanes = view === -1 ? [0, 1] : [view]
   const selected = selectedGroups(groups, settings)
   const visible = selected.flatMap(g => g.visible.map((c, i) => ({ ...c, first: !i, group: g.table ? g.name : '' })))
@@ -309,13 +322,20 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
     setMarked(r.key)
     requestAnimationFrame(() => nodes.current.get(r.key)?.scrollIntoView({ block: 'center' }))
   }
+  if (!source) return <div className="nw-hint">{sourceError ? <>{sourceError} <button className="nw-link" onClick={() => setRetry(n => n + 1)}>重新读取团队设置</button></> : '正在读取团队仓库…'}</div>
   return <div className="nt-page" style={{ '--lanes': lanes.length, '--metrics': visible.length }}>
     <style>{CSS}</style>
     <div className="nt-bar"><strong className="nt-grow">PR 时间线</strong>
       <div className="nt-switch">{['双仓库', ...repositories].map((name, i) => <button key={name} aria-pressed={view === i - 1} onClick={() => setView(i - 1)}>{name}</button>)}</div>
       <button className={button} aria-expanded={editing} onClick={() => setEditing(!editing)}>⚙ 仓库设置</button>
     </div>
-    {editing && <Settings repos={repos} save={repos => { save({ repos }); setEditing(false) }} close={() => setEditing(false)} />}
+    {sourceError && <div className="nw-error-text">{sourceError} <button className="nw-link" onClick={() => { setEditing(false); setRetry(n => n + 1) }}>重新读取团队设置</button></div>}
+    {editing && source && <Settings repos={repos} custom={source.custom} legacy={settings?.repos} save={async next => {
+      try {
+        const value = await request('/nightly', { method: 'POST', body: { action: 'set-repositories', repos: next, expectedVersion: source.version, connectionId } })
+        setSource(value); setSourceError(''); save({ repos: undefined }); setEditing(false)
+      } catch (error) { setSourceError(error.message) }
+    }} close={() => setEditing(false)} />}
     <div className="nt-line nt-search">
       <input type="search" aria-label="搜索时间线" placeholder="搜索提交、分支、已查 PR 或标题" value={search} onChange={e => setSearch(e.target.value)} />
       <span className="nw-dim">仅搜索本地及已查询内容 · 影响趋势和列表</span>

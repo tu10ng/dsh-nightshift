@@ -26,16 +26,11 @@ export async function selectRelease({ boot = false, target } = {}) {
     plan && !['finished', 'stopped'].includes(plan.status))
   const status = { state: '', target: '', notes: '', installed: pkg.version }
   const initial = { version: pkg.version, status, dir: path.join(base, 'initial'), start: ctx => start(ctx, pkg.version) }
-  function verifyManifest(bytes) {
-    const info = authenticate(bytes, key)
-    if (info.dsh !== pkg.engines.dsh || info.node !== pkg.engines.node) throw new Error('运行环境要求已更改，请检查 DSH 和夜班安装包')
-    return info
-  }
   async function materialize(version) {
     if (version === pkg.version) return initial
     if (!validVersion(version)) throw new Error('无效版本')
     const slot = path.join(cache, version)
-    const info = verifyManifest(await readFile(path.join(slot, 'release.json')))
+    const info = authenticate(await readFile(path.join(slot, 'release.json')), key)
     if (info.version !== version) throw new Error('缓存版本不一致')
     const archive = checked(await readFile(path.join(slot, 'runtime.gz')), info, 'runtime.gz')
     const files = JSON.parse(gunzipSync(archive, { maxOutputLength: 64 * 1024 * 1024 }))
@@ -66,7 +61,7 @@ export async function selectRelease({ boot = false, target } = {}) {
     }
     try {
       const bytes = await download(`${baseUrl}/release.json`, 128 * 1024)
-      const info = verifyManifest(bytes)
+      const info = authenticate(bytes, key)
       if (isPreview(info.version)) throw new Error('旧版更新路径不能安装预览版')
       const target = status.target = info.version
       status.notes = info.notes

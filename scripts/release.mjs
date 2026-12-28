@@ -21,7 +21,7 @@ const preview = isPreview(version)
 const pkg = JSON.parse(await readFile('package.json'))
 const bundle = async entry => (await build({ entryPoints: [entry], platform: 'node', target: 'node22', format: 'esm', bundle: true,
   write: false, define: { NIGHTSHIFT_RELEASE_VERSION: JSON.stringify(version),
-    NIGHTSHIFT_RELEASE_TRUST: JSON.stringify({ key: publicKey, ...pkg.engines }) } })).outputFiles[0].text
+    NIGHTSHIFT_RELEASE_TRUST: JSON.stringify({ key: publicKey }) } })).outputFiles[0].text
 const files = { 'backend.mjs': await bundle('lib/index.js'), 'browser.js': await readFile('lib/client.js', 'utf8') }
 await writeFile(path.join(out, 'runtime.gz'), gzipSync(JSON.stringify(files)))
 if (!preview) {

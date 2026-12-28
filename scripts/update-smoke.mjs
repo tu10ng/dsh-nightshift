@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -24,7 +24,17 @@ try {
       stdio: 'inherit', env: { ...process.env, NIGHTSHIFT_SIGNING_KEY: key },
     })
   }
-  const bad = JSON.parse(await readFile(file('0.7.1', 'release.json')))
+  // Exercise a signed change in engine declarations across manager, loader and client updates.
+  const manifest = file('0.7.1', 'release.json')
+  const release = JSON.parse(await readFile(manifest))
+  const payload = JSON.stringify({ ...JSON.parse(release.payload), dsh: '>=0.2.2', node: '>=22' })
+  const signed = JSON.stringify({ payload, signature: sign(null, Buffer.from(payload), key).toString('base64') })
+  await writeFile(manifest, signed)
+  const offlineFile = file('0.7.1', 'update.nightshift')
+  const offlinePackage = JSON.parse(await readFile(offlineFile))
+  offlinePackage['release.json'] = Buffer.from(signed).toString('base64')
+  await writeFile(offlineFile, JSON.stringify(offlinePackage))
+  const bad = JSON.parse(signed)
   bad.payload += ' '
   const pub = await readFile(file('0.7.0', 'public.pem'))
   assert.throws(() => authenticate(JSON.stringify(bad), pub), /签名/)
@@ -115,8 +125,7 @@ try {
   const { createTeamClient } = await import('../lib/team-client.js')
   const dir = file('profile', 'nightshift')
   const store = { sessions: () => [], subscribe: () => () => {} }
-  const info = authenticate(await readFile(file('0.7.1', 'release.json')), pub)
-  const trust = { key: pub, dsh: info.dsh, node: info.node }
+  const trust = { key: pub }
   const client = await createTeamClient({ dir: file('fresh'), logger: console })
   const official = createClientUpdates({ dir, client, store, version: '0.7.1', trust, logger: console })
   const dev = createClientUpdates({ dir, client, store, version: '0.6.0', logger: console })

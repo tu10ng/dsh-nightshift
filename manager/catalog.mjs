@@ -22,9 +22,6 @@ export async function createCatalog(root, bundled, log, fetchAsset = download) {
     if (!validVersion(version)) throw new Error('无效版本号')
     return version === initial.version ? bundled : path.join(cache, version)
   }
-  function compatible(info) {
-    if (info.node !== initial.node || info.dsh !== initial.dsh) throw new Error('新版更改了运行环境要求，请先核对 DSH 和 Node.js 版本')
-  }
   async function info(version) {
     const result = await manifest(folder(version))
     if (result.version !== version) throw new Error('版本与清单不一致')
@@ -40,7 +37,6 @@ export async function createCatalog(root, bundled, log, fetchAsset = download) {
   async function resolvePreview(version) {
     if (!isPreview(version)) throw new Error('需要预览版本号')
     const release = await info(version)
-    compatible(release)
     const runtime = path.join(folder(version), 'runtime.gz')
     checked(await readFile(runtime), release, 'runtime.gz')
     return { version, manifest: path.join(folder(version), 'release.json'), runtime }
@@ -77,7 +73,6 @@ export async function createCatalog(root, bundled, log, fetchAsset = download) {
     const preview = isPreview(info.version)
     if (!preview && !/^[a-f0-9]{64}$/.test(info.files['manager.gz'])) throw new Error('此版本缺少已签名的管理程序')
     const names = preview ? ['runtime.gz'] : [...assets, 'manager.gz']
-    compatible(info)
     const target = folder(info.version)
     try {
       const cached = await readFile(path.join(target, 'release.json'))

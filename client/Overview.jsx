@@ -4,7 +4,7 @@ import { listedRows, scopeText } from '../lib/scope.js'
 import { currentPicture, evidenceRevision, foldLatest, isTableGoal, tableHead, tableKeys, thresholdText } from '../lib/table-goal.js'
 import { SERVICE, blanksOf, degradationBase, orderValues } from '../lib/conditions.js'
 import CSS from './style.css'
-import { request } from './api.js'
+import { allowTeamReload, request } from './api.js'
 import { LedgerEditor, HistoricalRun, EditableReport, useEdit, conditionEdit, definitionEdit, jobDocument, caseEdit, sourceOf, resultEdit, revisionEdit } from './LedgerEditor.jsx'
 import { RunView } from './Current.jsx'
 import { KnowledgeBase } from './Knowledge.jsx'
@@ -23,20 +23,38 @@ function ReleaseStatus({ openSession, sessionLabel }) {
   const [open, setOpen] = React.useState(false)
   const [info, setInfo] = React.useState(null)
   const dialog = React.useRef(null)
+  const [checking, setChecking] = React.useState(false)
+  const [confirmed, setConfirmed] = React.useState(null)
+  const [checkError, setCheckError] = React.useState('')
   React.useEffect(() => {
+    if (checking) return
     let disposed = false
-    const refresh = () => request('/version').then(value => { if (!disposed) setInfo(value) }).catch(() => {})
+    const refresh = () => request('/version').then(value => {
+      if (disposed) return
+      if (confirmed && Date.now() <= confirmed.expires && value.version === confirmed.target) {
+        allowTeamReload()
+        setConfirmed(null)
+      } else if (!value.forcing || value.target !== confirmed?.target || Date.now() > confirmed?.expires) setConfirmed(null)
+      setInfo(value)
+    }).catch(() => {})
     refresh()
-    const timer = setInterval(refresh, open ? 5000 : 60_000)
+    const timer = setInterval(refresh, confirmed ? 1000 : open ? 5000 : 60_000)
     return () => { disposed = true; clearInterval(timer) }
-  }, [open])
+  }, [open, checking, confirmed])
   if (!info?.version) return null
   const pending = !info.development && info.target && info.version !== info.target
   const label = info.development ? `开发版 v${info.version}` : `v${info.version}`
-  const check = async () => {
-    setInfo({ ...info, checking: true })
-    try { setInfo(await request('/version', { method: 'POST' })) }
-    catch (error) { setInfo({ ...info, checkError: error.message }) }
+  const check = async (force = false) => {
+    if (force && !window.confirm(`强制更新本机夜班至团队指定的 v${info.target}？\n\n将跳过任务空闲检查。运行中的 Router、Worker 和夜航可能中断，本页未保存的编辑可能丢失。仍会等待写入完成。不会更改团队版本或其他成员的设置。`)) return
+    setChecking(true)
+    setCheckError('')
+    try {
+      const result = await request('/version', { method: 'POST', body: force ? { force: true, ticket: info.ticket } : undefined })
+      setInfo(result)
+      if (result.checkError) setCheckError(result.checkError)
+      else if (force && result.forcing) setConfirmed({ target: info.target, expires: Date.now() + 45_000 })
+    } catch (error) { setCheckError(error.message) }
+    finally { setChecking(false) }
   }
   return <>
     <button type="button" className="nw-link" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }} onClick={() => { dialog.current.showModal(); setOpen(true) }}>
@@ -56,9 +74,11 @@ function ReleaseStatus({ openSession, sessionLabel }) {
         </p>)}
       </div> : null}
       {info.reportError ? <p>上报失败，将自动重试：{info.reportError}</p> : null}
-      {info.checkError ? <p>{info.checkError}</p> : null}
-      <button type="button" className="nw-btn" disabled={info.checking} onClick={check}>{info.checking ? '正在检查…' : '检查更新'}</button>
-      {info.state === '更新失败' ? <p>继续使用当前版本。{info.hot ? '' : '稍后自动重试。'}{info.error}</p>
+      {checkError ? <p role="alert">{checkError}</p> : null}
+      <button type="button" className="nw-btn" disabled={checking || info.forcing} onClick={() => check()}>{checking ? '正在检查…' : '检查更新'}</button>{' '}
+      {pending && info.ticket ? <button type="button" className="nw-btn" disabled={checking} onClick={() => check(true)}>{info.state === '更新失败' ? '强制重试' : '强制更新'}</button> : null}
+      {info.forcing ? <p>正在等待写入完成并切换本机版本。30 秒内未能切换将恢复自动等待。</p>
+        : info.state === '更新失败' ? <p>继续使用当前版本。{info.hot ? '' : '稍后自动重试。'}{info.error}</p>
         : info.hot ? <p>无需重启 DSH。空闲后自动切换，不必结束闲置计划；正在编辑的页面会等到保存或退出编辑后再更新。</p>
           : pending ? <p>无需手动安装。未结束的计划会保留当前版本，结束后下次启动 DSH 时切换。</p> : null}
       <div style={{ whiteSpace: 'pre-wrap', maxHeight: '45vh', overflow: 'auto', marginBottom: 16 }}>{info.notes}</div>

@@ -143,7 +143,10 @@ try {
   }
   await assign(old.id, 'preview', 409)
   const loaderStatus = { hot: true, previewCapable: true, installed: '0.7.0' }
-  const pilot = createClientUpdates({ dir, client, store, version: next.version, trust, loaderStatus, logger: console })
+  const activity = [{ reason: 'Worker 执行中' }]
+  const pilot = createClientUpdates({ dir, client, store, version: next.version, trust, loaderStatus, logger: console, blockers: () => activity })
+  assert.equal(dev.view().ticket, undefined)
+  assert.equal(official.view().ticket, undefined)
   await pilot.check()
   for (let i = 0; i < 50 && !(await api('status')).clients.some(c => c.id === old.id && c.previewCapable); i++) await new Promise(resolve => setTimeout(resolve, 20))
   await assign(old.id, 'preview')
@@ -152,6 +155,23 @@ try {
   await api('previewUpdate', firstPreview)
   assert.equal((await pilot.check()).target, firstPreview)
   assert.equal(loaderStatus.ready, firstPreview)
+  assert.equal(pilot.busy(), true)
+  assert.ok((await pilot.force('not-a-ticket')).checkError)
+  loaderStatus.failure = { version: firstPreview, message: '模拟挂载失败' }
+  assert.equal((await pilot.check()).state, '更新失败')
+  const ticket = pilot.view().ticket
+  assert.ok(ticket)
+  assert.equal((await pilot.force(ticket)).forcing, true)
+  assert.equal(loaderStatus.failure, null)
+  assert.equal(pilot.busy(), false)
+  activity.push({ reason: '数据写入中', critical: true })
+  assert.equal(pilot.busy(), true)
+  activity.pop()
+  assert.ok((await pilot.force(ticket)).checkError)
+  loaderStatus.failure = { version: firstPreview, message: '再次失败' }
+  assert.equal(pilot.busy(), true)
+  const staleTicket = pilot.view().ticket
+  assert.ok(staleTicket && staleTicket !== ticket)
   for (const suffix of ['', `?client=${rows.find(c => c.kind === 'development').id}`]) {
     const bytes = await (await fetch(next.address + '/updates/release.json' + suffix)).text()
     assert.equal(authenticate(bytes, pub).version, next.version)
@@ -160,7 +180,11 @@ try {
   await api('previewCheck', next.version)
   assert.equal((await api('status')).preview.available.version, latestPreview)
   await api('previewUpdate', latestPreview)
+  assert.equal((await pilot.force(staleTicket)).state, '更新失败')
+  assert.equal(loaderStatus.ready, null)
+  assert.equal(pilot.busy(), true)
   assert.equal((await pilot.check()).target, latestPreview)
+  assert.equal(pilot.busy(), true)
   // Exercise the original numeric-only loader separately from the 0.8.2 path.
   const legacy = { hot: true, installed: first.version }
   const checkLegacy = async (version, target) => {
@@ -191,6 +215,15 @@ try {
   assert.equal((await api('status')).pid, next.pid)
   await assign(old.id, 'stable')
   assert.equal((await pilot.check()).target, next.version)
+  assert.equal(pilot.view().ticket, undefined)
+  const stableLoader = { hot: true, installed: first.version }
+  const stable = createClientUpdates({ dir, client, store, version: first.version, trust, loaderStatus: stableLoader, logger: console, blockers: () => activity })
+  const staged = await stable.check()
+  assert.equal(staged.target, next.version)
+  assert.equal(stable.busy(), true)
+  assert.equal((await stable.force(staged.ticket)).forcing, true)
+  assert.equal(stableLoader.ready, next.version)
+  assert.equal(stable.busy(), false)
   await assign(old.id, 'preview')
   await busyReport(next.address)
   await api('backup', '0.7.1')

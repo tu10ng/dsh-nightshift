@@ -3,6 +3,10 @@ import React from 'react'
 const ROOT = '/api/nightshift'
 const pending = new Map()
 export const hasPendingWrite = () => [...pending.values()].includes('POST')
+// Only the confirming tab may discard drafts, and only after this target mounts.
+let allowReloadUntil = 0
+export const allowTeamReload = () => { allowReloadUntil = Date.now() + 15_000 }
+export const teamReloadAllowed = () => Date.now() < allowReloadUntil
 export function abortRequests() {
   for (const controller of pending.keys()) controller.abort()
   pending.clear()

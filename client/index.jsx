@@ -1,4 +1,4 @@
-import { abortRequests, hasPendingWrite, request, stateUrl } from './api.js'
+import { abortRequests, hasPendingWrite, request, stateUrl, teamReloadAllowed } from './api.js'
 import { hasEnvironmentDraft } from './EnvironmentRules.jsx'
 import { NightshiftBadge } from './Badge.jsx'
 import { NightshiftGlyph, NightshiftOverview } from './Overview.jsx'
@@ -71,7 +71,9 @@ export default {
   // The release shell checks again after import, just before tearing down
   // this fiber. Environment drafts can outlive their mounted page.
   editing() {
-    return hasPendingWrite() || hasEnvironmentDraft() || Boolean(document.querySelector(
+    if (hasPendingWrite()) return true
+    if (teamReloadAllowed()) return false
+    return hasEnvironmentDraft() || Boolean(document.querySelector(
       '[data-nw-draft], .nw-editor, .nw-edit-dialog, .nw-order-editor, .nw-night-settings, .nw-map-frame.editing, .nw-input:focus',
     ))
   },

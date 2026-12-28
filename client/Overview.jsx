@@ -1310,14 +1310,14 @@ function useSessionLabel(sessions) {
 }
 
 const SECTION_KEY = 'dsh-nightshift.section'
-const SECTIONS = [['jobs', '作业表'], ['orders', '作业单'], ['nightly', '夜航'], ['servers', '服务器'], ['knowledge', '知识库']]
+const SECTIONS = [['jobs', '作业表'], ['orders', '作业单'], ['timeline', 'PR 时间线'], ['nightly', '夜航'], ['servers', '服务器'], ['knowledge', '知识库']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
   const [section, setSection] = React.useState(() => {
     try {
       const kept = window.localStorage.getItem(SECTION_KEY)
-      return kept === 'timeline' || SECTIONS.some(([id]) => id === kept) ? kept : 'jobs'
+      return SECTIONS.some(([id]) => id === kept) ? kept : 'jobs'
     } catch {
       return 'jobs'
     }
@@ -1406,7 +1406,7 @@ export function NightshiftOverview(props) {
   }
   React.useEffect(() => props.listenReferences?.(openReference), [props.listenReferences])
 
-  const crumbs = [{ label: section === 'timeline' ? 'PR 时间线' : SECTIONS.find(([id]) => id === section)[1], onClick: section === 'jobs' && (place.jobId || place.runId) ? () => go({ jobId: null }) : null }]
+  const crumbs = [{ label: SECTIONS.find(([id]) => id === section)[1], onClick: section === 'jobs' && (place.jobId || place.runId) ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
@@ -1441,14 +1441,12 @@ export function NightshiftOverview(props) {
             </React.Fragment>
           ))}
         </nav>
-        {section === 'jobs' && data?.connected ? <button type="button" className="nw-link" onClick={() => setSection('timeline')}>PR 时间线</button> : null}
-        {section === 'timeline' ? <button type="button" className="nw-link" onClick={() => setSection('jobs')}>返回作业表</button> : null}
         <ReleaseStatus openSession={openSession} sessionLabel={sessionLabel} />
       </header>
       <div className="nw-ov-body">
       <nav className="nw-ov-side" aria-label="夜班">
         {SECTIONS.map(([id, label]) => (
-          <button key={id} type="button" className={(section === 'timeline' ? 'jobs' : section) === id ? 'nw-on' : ''} aria-current={(section === 'timeline' ? 'jobs' : section) === id ? 'page' : undefined} onClick={() => {
+          <button key={id} type="button" className={section === id ? 'nw-on' : ''} aria-current={section === id ? 'page' : undefined} onClick={() => {
             // Clicking 作业表 while on it goes back to the table.
             if (id === 'jobs' && section === 'jobs') go({ jobId: null })
             rerun.cancelChoice()

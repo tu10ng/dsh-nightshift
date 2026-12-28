@@ -11,7 +11,7 @@ import { KnowledgeBase } from './Knowledge.jsx'
 import { NightlyPage } from './Nightly.jsx'
 import { useCellHistory } from './CellHistory.jsx'
 import { PrTimeline } from './PrTimeline.jsx'
-import { WorkOrder } from './WorkOrder.jsx'
+import { PersonalOrders, usePersonalOrders } from './PersonalOrders.jsx'
 import { ServerPage, ServerStrip } from './Servers.jsx'
 import { GOAL_LABEL, RUN_LABEL, goalTone } from './labels.js'
 import { useJobColumns } from './JobColumns.jsx'
@@ -299,7 +299,7 @@ function Sparkline({ points }) {
 }
 
 function RerunButton({ job, rerun }) {
-  return <button type="button" className="nw-btn" disabled={!!rerun.asking} onClick={() => rerun.ask([job])} title="用这项作业填写作业单，为日常执行或夜航出任务">重新执行</button>
+  return <button type="button" className="nw-btn" onClick={() => rerun.ask([job])} title="用这项作业填写作业单，为日常执行或夜航出任务">重新执行</button>
 }
 
 // ------------------------------------------------------------ 作业表
@@ -692,9 +692,19 @@ function JobTable({ jobs, archived, held, features, running, other, onOpenJob, o
             </button>
           </span>
         ) : null}
-        <button type="button" className="nw-btn nw-btn-primary" disabled={!!rerun.asking} title="编辑作业单，再选择为日常执行或夜航出任务" onClick={() => rerun.ask(pickedLive, () => setPicked(current => current.filter(id => !pickedLive.some(job => job.id === id))))}>
-          {pickedLive.length ? '作业单（' + pickedLive.length + '）' : '＋ 作业单'}
-        </button>
+        <Button tone="primary" onClick={() => rerun.ask(pickedLive)}>
+          {pickedLive.length ? `新建作业单（${pickedLive.length}）` : '＋ 新建作业单'}
+        </Button>
+        {pickedLive.length > 0 && <>
+          <select className="nw-input" aria-label="添加到已有作业单" value="" onChange={event => rerun.ask(pickedLive, event.target.value)}>
+            <option value="" disabled>添加到已有作业单…</option>
+            {rerun.rows.filter(row => !row.sessionId).map(row => <option key={row.id} value={row.id} disabled={row.entries.length + pickedLive.length > 64}>
+              {row.title || '未命名作业单'}（{row.entries.length} 项）{row.entries.length + pickedLive.length > 64 && ' · 超过 64 项'}
+            </option>)}
+            {!rerun.rows.some(row => !row.sessionId) && <option disabled>暂无编辑中的作业单</option>}
+          </select>
+          <Button small onClick={() => setPicked([])}>取消选择</Button>
+        </>}
       </div>
       {visible.length === 0 ? <Empty title="没有符合筛选的作业" /> : (
         <div className="nw-table-wrap nw-jt-frame" ref={layout.frame}>
@@ -1300,14 +1310,14 @@ function useSessionLabel(sessions) {
 }
 
 const SECTION_KEY = 'dsh-nightshift.section'
-const SECTIONS = [['jobs', '作业表'], ['timeline', 'PR 时间线'], ['nightly', '夜航'], ['servers', '服务器'], ['knowledge', '知识库']]
+const SECTIONS = [['jobs', '作业表'], ['orders', '作业单'], ['nightly', '夜航'], ['servers', '服务器'], ['knowledge', '知识库']]
 
 /** Which section of the 夜班 page is open, kept in the browser. */
 function useSection() {
   const [section, setSection] = React.useState(() => {
     try {
       const kept = window.localStorage.getItem(SECTION_KEY)
-      return SECTIONS.some(([id]) => id === kept) ? kept : 'jobs'
+      return kept === 'timeline' || SECTIONS.some(([id]) => id === kept) ? kept : 'jobs'
     } catch {
       return 'jobs'
     }
@@ -1331,9 +1341,7 @@ export function NightshiftOverview(props) {
   const sessionLabel = useSessionLabel(props.sessions)
   const runBy = run => (ranHere(run.origin, data?.me) ? sessionLabel(run.sessionId) : `${run.origin.user}（${run.origin.host}）`)
   const openSession = typeof props.openSession === 'function' ? props.openSession : null
-  const [sheet, setSheet] = React.useState(null)
-  const asking = sheet && data?.connected && sheet.connectionId === data.connectionId ? sheet : null
-  const rerun = { asking, ask: (jobs, done) => setSheet({ jobs, done, connectionId: data.connectionId }) }
+  const rerun = usePersonalOrders(data?.connectionId, setSection)
   const [jobError, setJobError] = React.useState(null)
   // 补充作业: a new Router Session goes through the combinations without a job; the page opens it.
   const [filling, setFilling] = React.useState(false)
@@ -1398,7 +1406,7 @@ export function NightshiftOverview(props) {
   }
   React.useEffect(() => props.listenReferences?.(openReference), [props.listenReferences])
 
-  const crumbs = [{ label: SECTIONS.find(([id]) => id === section)[1], onClick: section === 'jobs' && (place.jobId || place.runId) ? () => go({ jobId: null }) : null }]
+  const crumbs = [{ label: section === 'timeline' ? 'PR 时间线' : SECTIONS.find(([id]) => id === section)[1], onClick: section === 'jobs' && (place.jobId || place.runId) ? () => go({ jobId: null }) : null }]
   if (section === 'jobs' && place.jobId === OTHER) crumbs.push({ label: '其他', onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && job) crumbs.push({ label: job.name, onClick: place.runId ? () => go({}) : null })
   if (section === 'jobs' && place.runId) crumbs.push({ label: '一次执行', onClick: null })
@@ -1415,13 +1423,13 @@ export function NightshiftOverview(props) {
   } else if (job) {
     main = <JobPage job={job} jobs={jobs} features={data.features ?? []} tab={place.tab} setTab={tab => go({ tab })} onOpenRun={runId => setPlace(current => ({ ...current, runId }))} runBy={runBy} rerun={rerun} held={data.held?.[job.id] ?? null} archive={archive} />
   } else if (jobs.length === 0 && archived.length === 0 && data.other.length === 0) {
-    main = <Empty title="还没有作业"><button type="button" className="nw-btn" disabled={!!asking} onClick={() => rerun.ask([])}>＋ 作业单</button>在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
+    main = <Empty title="还没有作业"><button type="button" className="nw-btn" onClick={() => rerun.ask([])}>＋ 作业单</button>在任意会话里输入 <code>/nightshift</code> 交给 Router。会反复跑的工作，Router 会和你商定成一个作业（服务、条件、目标），每次的结果按 commit 记在这里。</Empty>
   } else {
     main = <JobTable jobs={jobs} archived={archived} held={data.held ?? {}} features={data.features ?? []} running={data.running} other={data.other} onOpenJob={jobId => go({ jobId, tab: 'history' })} onOpenRun={run => go({ jobId: null, runId: run.runId, targetTaskId: run.taskId })} onOpenOther={() => go({ jobId: OTHER })} rerun={rerun} gaps={data.gaps ?? 0} broken={data.broken ?? 0} fill={fill} archive={archive} />
   }
 
   return (
-    <div className="nw nw-ov" data-nw-draft={asking ? true : undefined}>
+    <div className="nw nw-ov">
       <style>{CSS}</style>
       <header className="nw-header">
         <strong>夜班</strong>
@@ -1433,33 +1441,33 @@ export function NightshiftOverview(props) {
             </React.Fragment>
           ))}
         </nav>
+        {section === 'jobs' && data?.connected ? <button type="button" className="nw-link" onClick={() => setSection('timeline')}>PR 时间线</button> : null}
+        {section === 'timeline' ? <button type="button" className="nw-link" onClick={() => setSection('jobs')}>返回作业表</button> : null}
         <ReleaseStatus openSession={openSession} sessionLabel={sessionLabel} />
       </header>
       <div className="nw-ov-body">
       <nav className="nw-ov-side" aria-label="夜班">
         {SECTIONS.map(([id, label]) => (
-          <button key={id} type="button" className={section === id ? 'nw-on' : ''} aria-current={section === id ? 'page' : undefined} onClick={() => {
+          <button key={id} type="button" className={(section === 'timeline' ? 'jobs' : section) === id ? 'nw-on' : ''} aria-current={(section === 'timeline' ? 'jobs' : section) === id ? 'page' : undefined} onClick={() => {
             // Clicking 作业表 while on it goes back to the table.
             if (id === 'jobs' && section === 'jobs') go({ jobId: null })
+            rerun.cancelChoice()
             setSection(id)
           }}>{label}</button>
         ))}
       </nav>
-      {section === 'timeline' ? (
+      {section === 'orders' ? (
+        <div className="nw-scroll">{error || !data?.connected ? main : <PersonalOrders key={data.connectionId} orders={rerun} data={data} openSession={openSession} navigate={setSection} />}</div>
+      ) : section === 'timeline' ? (
         <div className="nw-scroll">{error || !data?.connected ? main : (
           <PrTimeline key={data.connectionId} connectionId={data.connectionId} jobs={jobs} onOpenRun={id => openReference('run', id)} />
         )}</div>
       ) : section === 'servers' ? (
         <div className="nw-scroll"><ServerPage onConnect={() => setSection('knowledge')} onReference={openReference} openSession={openSession} /></div>
       ) : section === 'knowledge' ? <div className="nw-scroll"><KnowledgeBase full openSession={openSession} onReference={openReference} /></div> : section === 'nightly' ? (
-        <div className="nw-scroll"><NightlyPage openSession={openSession} sessionLabel={sessionLabel} /></div>
+        <div className="nw-scroll"><NightlyPage onAddNight={rerun.addNight} openSession={openSession} sessionLabel={sessionLabel} /></div>
       ) : (
       <div className="nw-scroll">
-        {asking ? <WorkOrder key={asking.connectionId} connectionId={asking.connectionId} jobs={asking.jobs} catalog={jobs} machineFeature={data.machineFeature} onCancel={() => setSheet(null)} onSent={(_, reply) => {
-          asking.done?.()
-          setSheet(null)
-          openSession?.(reply.sessionId)
-        }} /> : null}
         {jobError ? (
           <div className="nw-alert nw-alert-error" role="alert"><span>{jobError}</span><button type="button" className="nw-x" onClick={() => setJobError(null)} aria-label="关闭">×</button></div>
         ) : null}

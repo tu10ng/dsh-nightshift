@@ -12,7 +12,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "server": "node server/index.js",
-    "test:team": "node scripts/team-smoke.mjs && node scripts/environment-smoke.mjs && node scripts/knowledge-links-smoke.mjs"
+    "test:team": "node scripts/team-smoke.mjs && node scripts/environment-smoke.mjs && node scripts/knowledge-links-smoke.mjs && node scripts/order-schedule-smoke.mjs && node scripts/order-smoke.mjs"
   },
   "exports": {
     ".": "./lib/index.js",
@@ -28,6 +28,8 @@
     "scripts/team-smoke.mjs",
     "scripts/environment-smoke.mjs",
     "scripts/knowledge-links-smoke.mjs",
+    "scripts/order-schedule-smoke.mjs",
+    "scripts/order-smoke.mjs",
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",

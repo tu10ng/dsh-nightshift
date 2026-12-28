@@ -1,0 +1,67 @@
+.nw-board-head, .nw-board-group, .nw-board-meta, .nw-board-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.nw-board-head {
+  position: sticky;
+  top: -10px;
+  z-index: 22;
+  padding: 10px 0;
+  background: var(--nw-bg);
+  border-bottom: 1px solid var(--nw-line);
+}
+.nw-board-head h2 { margin: 0; font-size: 17px; }
+.nw-board-add { position: relative; }
+.nw-board-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(240px, 75vw);
+  padding: 4px;
+  background: var(--nw-layer);
+  border: 1px solid var(--nw-line-2);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 16%);
+}
+.nw-board-menu button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  color: var(--nw-text);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.nw-board-menu small { color: var(--nw-dim); font-size: 11px; }
+.nw-board-menu button:hover, .nw-board-menu button:focus-visible { background: var(--nw-layer-2); }
+.nw-board { gap: 14px; }
+.nw-board-meta { font-size: 12px; font-variant-numeric: tabular-nums; }
+.nw-board-meta strong { font-size: 14px; }
+.nw-board-empty { display: grid; gap: 6px; padding: 30px 12px; text-align: center; background: var(--nw-layer-2); border-radius: 8px; }
+.nw-board-filter { align-self: flex-start; }
+.nw-board-filter button { padding: 4px 12px; }
+.nw-board-order { border-top: 1px solid var(--nw-line); padding-top: 8px; }
+.nw-board-group { gap: 6px 10px; }
+.nw-board-toggle {
+  gap: 5px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  font: inherit;
+}
+.nw-board-toggle:hover strong { color: var(--nw-brand); }
+.nw-board-order > .nw-night-why { margin: 2px 0 8px 18px; white-space: pre-wrap; }
+.nw-board-prep > summary { padding: 8px 4px; cursor: pointer; font-weight: 600; }
+.nw-board-prep > summary .nw-dim { margin-left: 8px; font-weight: normal; }

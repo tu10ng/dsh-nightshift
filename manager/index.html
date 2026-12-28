@@ -50,7 +50,7 @@ pre{font-family:inherit;max-height:240px;overflow:auto}
 .offline input::file-selector-button{font:inherit;border:1px solid var(--line);border-radius:6px;background:#f3f6fa;color:#203552;padding:7px 10px;margin-right:8px;cursor:pointer}
 code,#logs{display:block;background:#14283f;color:#d5e7fd;padding:14px 16px;border-radius:9px;font-family:ui-monospace,Consolas,monospace}
 #logs{max-height:320px}
-.scroll{overflow:auto;max-height:380px}
+.scroll{min-width:0;overflow-x:auto}
 table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-size:14px}
 th,td{padding:11px 12px;border-bottom:1px solid #ebeff4}
 th{position:sticky;top:0;background:#f5f8fc;color:var(--muted);font-size:13px;font-weight:500}
@@ -200,7 +200,13 @@ function nextChannel(client) {
   if (client?.channel === 'preview') return 'stable';
   if (client?.channel === 'stable' && client.kind === 'release' && client.previewCapable && online(client)) return 'preview';
 }
+const memberName = client => client.member || client.user || '';
+const clientOrder = new Intl.Collator('zh-CN', {numeric:true});
 function showClients(clients) {
+  clients = [...clients].sort((a, b) =>
+    clientOrder.compare(memberName(a), memberName(b)) ||
+    clientOrder.compare(a.computer || '', b.computer || '') ||
+    clientOrder.compare(a.id, b.id));
   const key = JSON.stringify([clients, clients.map(online)]);
   if (key === lastClients) return;
   const rows = clients.map(client => {
@@ -209,7 +215,7 @@ function showClients(clients) {
     const connected = online(client);
     const state = [client.detail || client.state, client.busy && (client.activity || '客户端忙碌')].filter(Boolean).join(' · ');
     const type = client.channel === 'preview' ? '预览组' : client.kind === 'development' ? '开发版' : '正式版';
-    for (const value of [client.member || client.user, client.computer, type, client.version, client.desired,
+    for (const value of [memberName(client), client.computer, type, client.version, client.desired,
       connected ? state : '—', connected ? '在线' : '离线']) row.insertCell().textContent = value || '—';
     if (client.channel === 'preview') row.cells[2].className = 'preview';
     const cell = row.insertCell();
@@ -349,7 +355,7 @@ function confirmAssignment(client, channel, title) {
   if (blocked('assign') || channel !== nextChannel(client)) return;
   const preview = statusData.preview.version;
   const destination = channel === 'preview' && preview ? `切换至预览版 ${preview}` : `跟随正式版 ${statusData.version}`;
-  const instance = [client.member || client.user, client.computer, client.id].filter(Boolean).join(' · ');
+  const instance = [memberName(client), client.computer, client.id].filter(Boolean).join(' · ');
   const follow = channel === 'preview' && statusData.preview.auto ? '此后将自动跟进新预览版。' : '';
   confirmAction('assign', title, `${instance}\n\n仅此实例将在本机夜班空闲时${destination}。${follow}不重启团队服务。`, {id:client.id, channel});
 }

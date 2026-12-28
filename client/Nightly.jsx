@@ -185,7 +185,7 @@ export function MachinePicker({ value, machineCards = {}, onChange, servers, dis
           <div className="nw-mpick-menu">
             {servers.length ? (
               <>
-                <p className="nw-hint">点机器选整台，点卡选部分；打勾表示授权，绿色表示现场空闲，空心表示有负载或现场未知。都可以选。</p>
+                <p className="nw-hint">点机器选整台，点卡选部分；打勾表示已选，绿色表示现场空闲，空心表示有负载或现场未知。都可以选。</p>
                 <div className="nw-mpick-servers">
                   {servers.map(server => {
                     const selected = value.includes(server.name)

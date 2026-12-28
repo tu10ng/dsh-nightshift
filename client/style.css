@@ -45,6 +45,14 @@
 .nw-next { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 12px 0; padding: 8px 10px; border: 1px solid var(--nw-line); border-radius: 10px; background: var(--nw-layer); }
 .nw-next > span { min-width: 0; color: var(--nw-dim); font-size: 12px; }
 .nw-next .nw-btn, .nw-next .nw-ask { flex: none; }
+.nw-plan-actions { flex-wrap: wrap; justify-content: flex-start; }
+.nw-plan-actions > span { flex: 1 1 100%; overflow-wrap: anywhere; max-height: 5em; overflow-y: auto; }
+.nw-prepare-night { display: block; max-height: 48%; overflow-y: auto; overflow-wrap: anywhere; }
+.nw-prepare-night .nw-mpick { margin: 8px 0; }
+.nw-prepare-night .nw-mchip, .nw-prepare-night .nw-srv-pill { max-width: 100%; flex-wrap: wrap; }
+.nw-prepare-night .nw-mpick-add[open] { flex: 1 1 100%; min-width: 0; }
+.nw-prepare-night .nw-mpick-menu { position: static; width: 100%; margin-top: 6px; box-shadow: none; }
+.nw-prepare-night .nw-input { min-width: 0; }
 
 .nw-alert { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 12px 0; padding: 6px 9px; border-radius: 8px; font-size: 12px; }
 .nw-alert-error { border: 1px solid var(--nw-error); color: var(--nw-error); }

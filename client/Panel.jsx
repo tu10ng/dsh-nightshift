@@ -3,7 +3,9 @@ import React from 'react'
 import CSS from './style.css'
 import { useNightshift, useSessionActivity } from './api.js'
 import { CurrentTab } from './Current.jsx'
-import { Timeline } from './Nightly.jsx'
+import { MachinePicker, Timeline } from './Nightly.jsx'
+import { useServers } from './Servers.jsx'
+import { machinePoolText } from '../lib/machine-resources.js'
 import { DiagnosticsTab } from './Diagnostics.jsx'
 import { STAGES, STAGE_INDEX } from './labels.js'
 import { KnowledgeBase } from './Knowledge.jsx'
@@ -22,39 +24,69 @@ function StageBar({ stage }) {
   )
 }
 
+function NightPreparation({ view, pending, act, close }) {
+  const { plan, nightPreparation: initial, connectionId } = view
+  const [title, setTitle] = React.useState(() => (initial?.title || plan.summary || plan.requirement || '').split('\n')[0].slice(0, 120))
+  const [{ machines, machineCards }, select] = React.useState(() => ({ machines: initial?.machines ?? [], machineCards: initial?.machineCards ?? {} }))
+  const snapshot = useServers()
+  const servers = snapshot.error ? [] : (snapshot.data?.servers ?? []).filter(server => !server.hidden)
+  const prepare = async () => {
+    if (await act('prepare-night', { planId: plan.id, orderId: view.orderId, title: title.trim(), machines, machineCards, connectionId })) close()
+  }
+  return (
+    <section className="nw-next nw-prepare-night" aria-label="夜航授权">
+      <label className="nw-rerun-field">夜航作业单名称
+        <input className="nw-input" maxLength={120} value={title} disabled={!!pending} onChange={event => setTitle(event.target.value)} />
+      </label>
+      <MachinePicker value={machines} machineCards={machineCards} servers={servers} onChange={select} label="机器和卡" saving={!!pending} />
+      <span>{initial?.prepared ? '重新授权后，Router 将重新排班。' : '选择整台机器或指定卡，授权后由 Router 排班。'}检查计划并确认后才会加入团队夜航。</span>
+      <div className="nw-row">
+        <Button tone="primary" busy={pending === 'prepare-night'} disabled={!!pending || !machines.length || !title.trim()} onClick={prepare}>授权并让 Router 排班</Button>
+        <Button disabled={!!pending} onClick={close}>取消</Button>
+      </div>
+    </section>
+  )
+}
+
 /** The one thing to do next, in the same place for every stage. */
 function NextAction({ view, pending, act }) {
   const { stage, plan, can } = view
   const [notified, setNotified] = React.useState(null)
 
-  const confirmLabel = view.orderMode === 'submission' ? '确认加入夜航' : '确认计划'
+  const [editing, setEditing] = React.useState(false)
+  const [confirming, setConfirming] = React.useState(null)
+  const submission = view.orderMode === 'submission'
+  const dual = submission && can.prepareNight
+  const preparation = view.nightPreparation
+  const confirm = async destination => {
+    setConfirming(destination)
+    await act('confirm', { planId: plan.id, destination, orderId: view.orderId })
+    setConfirming(null)
+  }
   if (stage === 'submitted') return <div className="nw-next">已加入团队夜航，由指定执行机执行。进度与结果见夜航页面。</div>
   if (stage === 'discuss') return <div className="nw-next"><span>在左侧对话中和 Router 讨论需求</span></div>
-  if (stage === 'writing') {
-    return (
-      <div className="nw-next">
-        <span><span className="nw-spin" aria-hidden="true" /> Router 正在写计划（已写 {plan.tasks.length} 项），写完后请你确认</span>
-        <Button tone="primary" disabled title="Router 说写完了才能确认">{confirmLabel}</Button>
-      </div>
-    )
-  }
-  if (stage === 'review') {
-    return (
-      <div className="nw-next">
-        <span>计划已写好 · {plan.tasks.length} 项任务，请检查后确认</span>
-        <Button tone="primary" busy={pending === 'confirm'} disabled={!can.confirm || Boolean(pending)} onClick={() => act('confirm', { planId: plan.id })}>{confirmLabel}</Button>
-      </div>
-    )
-  }
-  if (stage === 'ready') {
+  if (['writing', 'review', 'ready'].includes(stage)) {
     const sent = notified === plan.id
     const start = async () => {
       if (await act('start', { planId: plan.id })) setNotified(plan.id)
     }
+    const disabled = stage !== 'review' || !can.confirm || !!pending
+    if (editing && can.prepareNight) return <NightPreparation view={view} pending={pending} act={act} close={() => setEditing(false)} />
     return (
-      <div className="nw-next">
-        <span>{sent ? '已通知 Router，它会开始执行' : '计划已确认'}</span>
-        <Button tone="primary" busy={pending === 'start'} disabled={!can.start || sent || Boolean(pending)} onClick={start}>{sent ? '已通知' : '开始执行'}</Button>
+      <div className="nw-next nw-plan-actions">
+        <span>{stage === 'writing' ? <><span className="nw-spin" aria-hidden="true" /> Router 正在写计划（已写 {plan.tasks.length} 项），写完后请你确认</>
+          : stage === 'review' ? `计划已写好 · ${plan.tasks.length} 项任务，请检查后确认`
+            : sent ? '已通知 Router，它会开始执行' : '计划已确认'}</span>
+        {can.prepareNight && preparation?.machines.length && !sent ? <span>
+          {preparation.prepared ? '夜航已授权' : '夜航授权建议（未授权）'}：{machinePoolText(preparation.machines, preparation.machineCards)}
+        </span> : null}
+        {stage === 'ready' ? (
+          <Button tone="primary" busy={pending === 'start'} disabled={!can.start || sent || !!pending} onClick={start}>{sent ? '已通知' : '开始执行'}</Button>
+        ) : <>
+          {!submission || dual ? <Button tone={dual ? 'plain' : 'primary'} busy={confirming === 'local'} disabled={disabled} onClick={() => confirm('local')}>{dual ? '确认本机计划' : '确认计划'}</Button> : null}
+          {submission ? <Button tone="primary" busy={confirming === 'night'} disabled={disabled} onClick={() => confirm('night')}>确认加入夜航</Button> : null}
+        </>}
+        {can.prepareNight && !sent ? <Button disabled={!!pending} onClick={() => setEditing(true)}>{preparation?.prepared ? '修改夜航授权' : '准备加入夜航'}</Button> : null}
       </div>
     )
   }
@@ -154,8 +186,8 @@ export function NightshiftPanel(props) {
 
       {showMain && view.entered ? (
         <>
-          {view.orderMode === 'submission' || view.stage === 'submitted' ? <strong className="nw-next">团队夜航 · 本机规划，指定执行机执行</strong> : <StageBar stage={view.stage} />}
-          <NextAction view={view} pending={pending} act={act} />
+          {(view.orderMode === 'submission' && !view.can.prepareNight) || view.stage === 'submitted' ? <strong className="nw-next">团队夜航 · 本机规划，指定执行机执行</strong> : <StageBar stage={view.stage} />}
+          <NextAction key={JSON.stringify([sessionId, view.plan?.id, view.connectionId, view.orderId])} view={view} pending={pending} act={act} />
         </>
       ) : null}
 

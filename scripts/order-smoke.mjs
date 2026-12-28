@@ -62,9 +62,14 @@ async function machine(url, user) {
   cleanup.push(() => { service.close(); team.close() })
   const routes = createRoutes({ ctx: { connection: {} }, service, store, ledger, knowledge, client, team, personal, nightly, logger })
   const base = await listen(createServer((req, res) => routes.find(route => route.path === req.url.split('?')[0]).handler(req, res)))
-  async function api(route, body) {
+  async function api(route, body, expectRejection = false) {
     const response = await fetch(`${base}/api/nightshift/${route}`, body ? { method: 'POST', body: JSON.stringify(body) } : {})
     const json = await response.json()
+    if (expectRejection) {
+      assert.ok([400, 409].includes(response.status), `${user} ${body.action}: expected rejection, got ${response.status} ${json.error ?? ''}`)
+      assert.equal(json.ok, false)
+      return
+    }
     assert.equal(response.status, 200, `${user} ${route}: ${json.error}`)
     return json.data
   }
@@ -134,6 +139,111 @@ function checkMixed(tasks, entries) {
   assert.equal(last.originalPrompt, temporary.originalPrompt)
   assert.deepEqual(last.dependsOn, tasks.slice(0, 2).map(task => task.id))
   assert.deepEqual(last.steps[1].dependsOn, ['observe'])
+}
+
+async function checkRouterPreparation() {
+  const dir = path.join(root, 'router-team')
+  await mkdir(dir)
+  const url = await listen(await createTeamServer({ dir, logger }))
+  const runner = await machine(url, 'router-runner')
+  const { api, service, ledger, prompts, connectionId } = await machine(url, 'planner')
+  const settings = await runner.api('nightly')
+  await runner.api('nightly', { shared: {
+    runner: settings.me, expectedVersion: settings.sharedVersion, prepareAt: '', startAt: '22:00', deadlineAt: '08:00',
+    machines: [], machineCards: {}, machineFeature: '机器', jobs: [],
+  } })
+  const entries = await makeEntries(ledger)
+  const orders = async () => (await runner.api('nightly')).orders
+  const reject = body => api('action', body, true)
+  for (const destination of ['local', 'night']) {
+    const sessionId = `router-${destination}`
+    const state = () => api(`state?sessionId=${sessionId}`)
+    await service.enter(sessionId)
+    await service.startPlan(sessionId, { requirement: '比较分支并排查启动超时', summary: first.title })
+    const dependsOn = []
+    for (const { id: job, inputs, scope } of entries) {
+      const id = `test-${inputs.分支}`
+      await service.saveTask(sessionId, { ...temporary, id, title: `订单 API ${inputs.分支}`, job, inputs: { ...inputs, 机器: '199' }, scope })
+      dependsOn.push(id)
+    }
+    await service.saveTask(sessionId, { ...temporary, dependsOn })
+    await service.planDone(sessionId, {})
+    const before = await state()
+    assert.equal(before.can.prepareNight, true)
+    const planId = before.plan.id
+    const count = prompts.length
+    // A Router proposal is not permission to replace a task's machine or schedule it.
+    await service.prepareNight(sessionId, second)
+    const proposed = await state()
+    assert.deepEqual(proposed.nightPreparation, { ...second, prepared: false })
+    assert.deepEqual(proposed.plan, before.plan)
+    const place = task => service.schedule(sessionId, { task, machines: ['194'], cards: { 194: 1 } })
+    await assert.rejects(place(dependsOn[0]))
+    const prepare = { action: 'prepare-night', sessionId, planId, connectionId, ...first }
+    await reject({ ...prepare, planId: 'stale' })
+    await reject({ ...prepare, connectionId: 'stale' })
+    assert.equal(prompts.length, count)
+    if (destination === 'night') {
+      await api('action', { action: 'confirm', sessionId, planId, destination: 'local' })
+      assert.equal((await state()).stage, 'ready')
+      await api('action', { ...prepare, ...second })
+      await assert.rejects(service.begin(sessionId))
+      await place(dependsOn[0])
+      await reject(prepare) // An old panel cannot overwrite the new authorization.
+      prepare.orderId = (await state()).orderId
+    }
+    await api('action', prepare)
+    const writing = await state()
+    assert.equal(prompts.length, count + (destination === 'night' ? 2 : 1))
+    assert.equal(prompts.at(-1).id, sessionId)
+    assert.equal(writing.stage, 'writing')
+    assert.deepEqual(writing.nightPreparation, { ...first, prepared: true })
+    assert.ok(writing.orderId)
+    assert.equal(writing.plan.id, planId)
+    assert.deepEqual(writing.plan.tasks.map(task => task.id), [...dependsOn, temporary.id])
+    for (const task of writing.plan.tasks) {
+      assert.ok(!task.inputs?.机器)
+      assert.equal(Object.keys(task.cards ?? {}).length, 0)
+    }
+    const confirm = { action: 'confirm', sessionId, planId, orderId: writing.orderId, destination }
+    await assert.rejects(service.schedule(sessionId, { task: dependsOn[0], machines: ['195'], cards: { 195: 1 } }))
+    for (const id of dependsOn) await place(id)
+    await assert.rejects(service.planDone(sessionId, {})) // Temporary task still unplaced.
+    await reject(confirm)
+    await place(temporary.id)
+    await service.planDone(sessionId, {})
+    const review = await state()
+    assert.equal(review.stage, 'review')
+    checkMixed(review.plan.tasks, entries)
+    await reject({ action: 'confirm', sessionId, planId }) // Old, ordinary Router panel.
+    await reject({ ...confirm, destination: undefined })
+    await reject({ ...confirm, orderId: 'stale' })
+    assert.equal((await orders()).length, 0)
+    await api('action', confirm)
+    if (destination === 'local') {
+      assert.equal((await state()).stage, 'ready')
+      await reject({ ...confirm, destination: 'night' })
+      await service.begin(sessionId)
+      assert.equal((await state()).stage, 'running')
+    } else {
+      assert.equal((await state()).stage, 'submitted')
+      await reject({ ...confirm, destination: 'local' })
+      await assert.rejects(service.begin(sessionId))
+    }
+    assert.equal((await state()).can.prepareNight, false)
+    await assert.rejects(service.prepareNight(sessionId, second))
+    await reject(prepare)
+    const submitted = await orders()
+    assert.equal(submitted.length, destination === 'night' ? 1 : 0)
+    if (submitted.length) {
+      const [order] = submitted
+      assert.equal(order.title, first.title)
+      assert.deepEqual(order.machines, first.machines)
+      assert.deepEqual(order.machineCards, first.machineCards)
+      checkMixed(order.tasks, entries)
+    }
+  }
+  console.log('PASS: ordinary Router proposal, user authorization, rescheduling, stale confirmations and exclusive local/night destinations')
 }
 
 try {
@@ -272,6 +382,8 @@ try {
   assert.deepEqual(service.nightView(mixedId).plan.tasks.map(item => item.id), [submitted.id])
   assert.match(prompts.at(-1).text, /nightshift_begin/)
   console.log('PASS: HTTP orders, separate authorizations, duplicate jobs and temporary tasks, automatic start, append, assignment conflicts and shared results')
+  now = at(48 + 16)
+  await checkRouterPreparation()
 } finally {
   Date.now = realNow
   for (const close of cleanup.reverse()) await close()

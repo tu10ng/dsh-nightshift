@@ -17,14 +17,14 @@ function load(key) {
   try { return JSON.parse(localStorage.getItem(key)) } catch { return null }
 }
 
-function Settings({ repos, legacy, custom, save, close }) {
+function Settings({ repos, legacy, save, close }) {
   const [links, setLinks] = React.useState(repos.map(pulls))
   const [busy, setBusy] = React.useState(false)
   const valid = validPair(links.map(repoOf))
   return <section className="nt-card nt-settings">
     <div className="nt-bar"><strong>仓库设置 · 团队共用</strong><button className="nw-link" onClick={close}>取消</button></div>
     {links.map((url, i) => <label key={i}>{repositories[i]}<input value={url} onChange={e => setLinks(links.map((v, j) => i === j ? e.target.value : v))} /></label>)}
-    <div className="nt-bar"><span className="nw-dim">{!valid ? '请填写两个不同的 https://github.com/组织/仓库/pulls 地址' : custom ? '夜航已设置自定义命令，清空命令后才会使用这两个仓库。' : '时间线和夜航共用这两个仓库，夜航会通过 GitHub 公开接口查询合入的 PR。'}</span><button className="nw-link" onClick={() => setLinks(defaults.map(pulls))}>恢复默认地址</button></div>
+    <div className="nt-bar"><span className="nw-dim">{!valid ? '请填写两个不同的 https://github.com/组织/仓库/pulls 地址' : 'PR 时间线和夜航的 Router 共用这两个仓库地址。'}</span><button className="nw-link" onClick={() => setLinks(defaults.map(pulls))}>恢复默认地址</button></div>
     {validPair(legacy) && legacy.join() !== repos.join() && <button className="nw-link" onClick={() => setLinks(legacy.map(pulls))}>填入旧的本机地址</button>}
     <div><button className="nw-btn nw-btn-primary" disabled={!valid || busy} onClick={async () => { setBusy(true); await save(links.map(repoOf)); setBusy(false) }}>保存到团队</button></div>
   </section>
@@ -330,7 +330,7 @@ export function PrTimeline({ connectionId, jobs, onOpenRun }) {
       <button className={button} aria-expanded={editing} onClick={() => setEditing(!editing)}>⚙ 仓库设置</button>
     </div>
     {sourceError && <div className="nw-error-text">{sourceError} <button className="nw-link" onClick={() => { setEditing(false); setRetry(n => n + 1) }}>重新读取团队设置</button></div>}
-    {editing && source && <Settings repos={repos} custom={source.custom} legacy={settings?.repos} save={async next => {
+    {editing && source && <Settings repos={repos} legacy={settings?.repos} save={async next => {
       try {
         const value = await request('/nightly', { method: 'POST', body: { action: 'set-repositories', repos: next, expectedVersion: source.version, connectionId } })
         setSource(value); setSourceError(''); save({ repos: undefined }); setEditing(false)

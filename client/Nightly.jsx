@@ -58,7 +58,7 @@ function useNightly() {
     const timer = window.setInterval(() => { if (!document.hidden) void load() }, lively ? BUSY_POLL_MS : IDLE_POLL_MS)
     return () => window.clearInterval(timer)
   }, [load, lively])
-  /** POST to /nightly; the reply is the new view (a 试运行 returns its own result instead). */
+  /** POST to /nightly; keep the current view for actions returning a separate result. */
   const act = React.useCallback(async (key, body, { keep = false } = {}) => {
     const version = ++revision.current
     setBusy(key)
@@ -521,7 +521,7 @@ function notRunEntries(night) {
   const planned = new Set(night.plan.tasks.filter(task => !task.orderItem).map(task => task.job?.id))
   const adding = new Set(onTheWay(night).add.map(job => job.id))
   const out = new Set(night.user.out.map(job => job.id))
-  const theirs = night.plan.notRun.filter(entry => !adding.has(entry.job.id) && !out.has(entry.job.id))
+  const theirs = (night.plan.notRun ?? []).filter(entry => !adding.has(entry.job.id) && !out.has(entry.job.id))
   const mine = night.user.out.filter(job => !planned.has(job.id) && !adding.has(job.id)).map(job => ({ job, reason: '', mine: true }))
   return [...mine, ...theirs]
 }
@@ -582,9 +582,12 @@ function adjustText(night, jobs = []) {
   return { count: drop.length + add.length + scope.filter(item => !add.some(job => job.id === item.id)).length + (machines || machineCards ? 1 : 0) + (order ? 1 : 0), text: parts.join('；') }
 }
 
-function PrList({ prs }) {
+function AnalysisSummary({ analysis, legacy }) {
+  if (analysis?.summary) return <div className="nw-pre">{analysis.summary}</div>
+  // Older nights stored the query snapshot instead of the Router's summary.
+  const prs = analysis?.prs ?? legacy
   if (!prs) return null
-  if (prs.error) return <p className="nw-night-prs-error">PR 查询失败：{prs.error}。分析时将名单上的作业都视为可能受影响，实际以作业单为准。</p>
+  if (prs.error) return <p className="nw-night-prs-error">PR 查询失败：{prs.error}</p>
   return (
     <>
     {prs.warning ? <p className="nw-night-prs-error">{prs.warning}</p> : null}
@@ -615,14 +618,14 @@ function PrList({ prs }) {
 /** Keep the analysis snapshot distinct from later manual changes to the list. */
 function Decision({ decision, prs, showWhy = true }) {
   if (!decision) return null
-  const numbers = decision.prNumbers ?? []
+  const references = decision.prs ?? (decision.prNumbers ?? []).map(number => {
+    const matches = prs?.list?.filter(pr => Number(pr.number) === number) ?? []
+    return matches.length === 1 ? matches[0] : { number }
+  })
   return (
     <div className="nw-night-why">
-      {showWhy ? <div>{decision.run ? '建议测试' : '建议不测'}：{decision.why}</div> : null}
-      {numbers.length ? <div className="nw-night-line">相关 PR：{numbers.map(number => {
-        const matches = prs?.list?.filter(pr => Number(pr.number) === number) ?? []
-        return matches.length ? matches.map(pr => <PrLink key={`${pr.repo}#${number}`} pr={pr} />) : <span key={number}>#{number}</span>
-      })}</div> : null}
+      {showWhy ? <div>{decision.run === false ? '建议不测' : '建议测试'}：{decision.why}</div> : null}
+      {references.length ? <div className="nw-night-line">相关 PR：{references.map(pr => <PrLink key={`${pr.repo}#${pr.number}`} pr={pr} />)}</div> : null}
       {decision.baseline ? <div>测试基线：{decision.baseline}</div> : null}
     </div>
   )
@@ -630,7 +633,8 @@ function Decision({ decision, prs, showWhy = true }) {
 
 export function PrLink({ pr }) {
   const label = `${pr.repo || ''}#${pr.number}`
-  return /^https?:\/\//i.test(pr.url) ? <a className="nw-link" href={pr.url} title={pr.title} target="_blank" rel="noreferrer">{label}</a> : <span>{label}</span>
+  const url = pr.url || (pr.repo && `https://github.com/${pr.repo}/pull/${pr.number}`)
+  return /^https?:\/\//i.test(url) ? <a className="nw-link" href={url} title={pr.title} target="_blank" rel="noreferrer">{label}</a> : <span>{label}</span>
 }
 
 function Unselected({ analysis, selected, add, disabled }) {
@@ -644,7 +648,7 @@ function Unselected({ analysis, selected, add, disabled }) {
         {remaining.map(item => (
           <li key={item.id} className="nw-night-row">
             <div className="nw-night-main">
-              <div className="nw-night-line"><strong>{item.name}</strong>{analysis.excluded.includes(item.id) ? <Badge>你去掉的</Badge> : null}</div>
+              <div className="nw-night-line"><strong>{item.name}</strong>{analysis.excluded?.includes(item.id) ? <Badge>你去掉的</Badge> : null}</div>
               <Decision decision={item} prs={analysis.prs} />
             </div>
             {add ? <button className="nw-btn nw-btn-sm" type="button" disabled={disabled} onClick={() => add(item.id)}>加上</button> : null}
@@ -679,7 +683,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
   const editable = current && !expired && !night.dropped && Boolean(plan) && ['review', 'ready'].includes(night.stage) && !night.startedAt
   const addable = editable || (current && !night.dropped && running && !expired && !earlyRequested)
   const abandonable = current && !night.dropped && ['discuss', 'writing', 'review', 'ready'].includes(night.stage) && (!night.startedAt || expired)
-  const selected = new Set((night.list ?? []).map(item => item.id))
+  const selected = new Set([...(night.list ?? []).map(item => item.id), ...regression.map(task => task.job?.id)])
   const changes = adjustText(night, data?.jobs)
   const blocked = expired ? '已过截止时间' : night.pending ? '先把调整交给 Router，或者撤销调整' : night.updating ? 'Router 还在按你的调整改计划' : night.problems.length ? '先解决上面的问题' : ''
   // A night without a time starts once confirmed; one past its time is offered the same.
@@ -723,7 +727,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         </>
       ) : null}
       {!mine ? <Unselected analysis={night.analysis} selected={selected} /> : null}
-      {!mine ? <PrList prs={night.analysis?.prs ?? night.prs} /> : null}
+      {!mine ? <AnalysisSummary analysis={night.analysis} legacy={night.prs} /> : null}
       {night.run?.finalReport ? (
         <details className="nw-night-report" open={current}>
           <summary>最终报告</summary>
@@ -823,10 +827,9 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
   const selected = new Set(jobs.map(item => item.id))
   const others = data.jobs.filter(job => !selected.has(job.id))
   const add = id => setJobs([...jobs, { id, inputs: null, scope: null }])
-  const listed = data.shared.jobs.filter(item => data.jobs.some(job => job.id === item.id)).length
+  const candidates = data.jobs.length
   const decisions = new Map(analysis?.decisions.map(item => [item.id, item]))
   const recommended = jobs.filter(item => item.automatic).length
-  const always = jobs.filter(item => item.automatic && decisions.get(item.id)?.mode === 'always').length
   const orders = []
   const waiting = data.isRunner ? (data.orders ?? []).filter(row => row.status === 'pending' && row.tasks?.length && !row.problem) : []
   let capacity = 64 - jobs.length
@@ -843,7 +846,7 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
         <div className="nw-night-title">
           <h3>执行机 · 本轮准备</h3>
           <span className="nw-dim">
-            {listed && data.next.prepareAt ? `${dated(data.next.prepareAt)} 自动生成（还有 ${until(data.next.prepareAt, now)}）` : data.isRunner ? '可手动准备本轮回归或接手团队任务' : '本机手动回归'}
+            {candidates && data.next.prepareAt ? `${dated(data.next.prepareAt)} 自动分析（还有 ${until(data.next.prepareAt, now)}）` : data.isRunner ? '可手动准备本轮回归或接手团队任务' : '本机手动回归'}
           </span>
         </div>
         <span className="nw-night-status nw-tone-muted" role="status">{analyzing || data.preparing ? <span className="nw-spin" aria-hidden="true" /> : null}{analyzing ? '正在分析 PR' : data.preparing ? '正在生成计划' : '还没生成计划'}</span>
@@ -855,8 +858,8 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
       {invalidTime ? <p role="alert" className="nw-warn-text">{invalidTime}</p> : pending.deadlineAt ? <p className="nw-hint">可执行约 {until(pending.deadlineAt, start)} · 到点自动提前结束，停止下发并通知执行中的任务收尾。</p> : null}
       <div className="nw-night-section nw-night-picks">
         <span className="nw-night-section-title">回归清单 <span className="nw-dim">{jobs.length}</span></span>
-        <button type="button" className="nw-btn nw-btn-sm" disabled={working || !listed || Boolean(data.approval)} title="从夜航名单中选出受影响和必跑的作业，保留手动调整，不生成执行计划" onClick={() => act('analyze', { action: 'analyze' })}>
-          {analyzing ? '正在分析 PR…' : analysis ? '重新分析 PR' : '按 PR 选择回归作业'}
+        <button type="button" className="nw-btn nw-btn-sm" disabled={working || !candidates} title="由 Router 分析代码改动对作业表的影响，保留本轮手动调整，不生成执行计划" onClick={() => act('analyze', { action: 'analyze' })}>
+          {analyzing ? '正在分析 PR…' : analysis ? '重新分析 PR' : '分析 PR 影响'}
         </button>
         <select className="nw-input nw-night-addjob" value="" disabled={working || others.length === 0} aria-label="添加回归作业" onChange={event => { if (event.target.value) add(event.target.value) }}>
           <option value="">{others.length ? '+ 加回归作业…' : '所有作业都加上了'}</option>
@@ -865,22 +868,20 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
       </div>
       {analyzing ? (
         <div className="nw-adjust nw-adjust-busy">
-          <span>{data.analyzing?.auto ? '定时夜航' : '本次夜航'}正在分析名单上的 {listed} 个作业{analysis ? '，下方仍是上次的结果' : ''}…</span>
+          <span>{data.analyzing?.auto ? '定时夜航' : '本次夜航'}正在分析代码改动对作业表的影响{analysis ? '，下方仍是上次的结果' : ''}…</span>
           {data.analyzing?.sessionId && openSession ? <button type="button" className="nw-link" onClick={() => openSession(data.analyzing.sessionId)}>打开分析会话 ↗</button> : null}
           {data.analyzing ? <button type="button" className="nw-btn nw-btn-sm" disabled={Boolean(busy) && busy !== 'analyze'} onClick={() => act('cancel-analysis', { action: 'cancel-analysis', sessionId: data.analyzing.sessionId })}>取消分析</button> : null}
         </div>
-      ) : !listed ? <p className="nw-hint">在自动回归设置中选择名单，或直接加回归作业。团队成员提交的任务按各单授权执行。</p>
-        : data.approval ? <p className="nw-warn-text">请先授权本机运行 PR 查询命令。</p>
-        : !data.shared.prCommand && !analysis ? <p className="nw-hint">查询 {data.shared.prRepos.join('、')} 合入的 PR，从名单的 {listed} 个作业中选出受影响和必跑的作业。</p>
-        : !analysis ? <p className="nw-hint">按 PR 从名单的 {listed} 个作业中选出受影响和必跑的作业。可以先分析，再选机器。</p> : null}
+      ) : !candidates ? <p className="nw-hint">作业表中暂无可分析的作业。团队成员提交的任务按各单授权执行。</p>
+        : !analysis ? <p className="nw-hint">Router 会查看 {data.shared.prRepos.join('、')} 的改动，结合历史测试记录，从作业表的 {candidates} 个作业中推荐本轮回归范围。可以先分析，再选机器。</p> : null}
       {data.analysisError ? <p role="alert" className="nw-error-text">{data.analysisError}</p> : null}
       {analysis ? (
         <>
-          <div className="nw-hint">{dated(analysis.at)} 分析 · 推荐 {recommended - always} 个 · 必跑 {always} 个 · 手动添加 {jobs.length - recommended} 个</div>
-          <PrList prs={analysis.prs} />
+          <div className="nw-hint">{dated(analysis.at)} 分析 · 采用推荐 {recommended} 个 · 手动调整或添加 {jobs.length - recommended} 个</div>
+          <AnalysisSummary analysis={analysis} />
         </>
       ) : null}
-      {jobs.length === 0 ? (!orders.length && !analyzing && analysis ? <p className="nw-hint" role="status">{analysis.decisions.some(item => item.run) ? '已去掉所有推荐作业。' : '本次没有需要测试的作业。'}无需生成计划，也可以手动加作业。</p> : null) : (
+      {jobs.length === 0 ? (!orders.length && !analyzing && !data.analysisError && analysis ? <p className="nw-hint" role="status">{analysis.decisions.some(item => item.run !== false) ? '已去掉所有推荐作业。' : '本次没有需要测试的作业。'}无需生成计划，也可以手动加作业。</p> : null) : (
         <ul className="nw-night-list">
           {jobs.map(({ id, job, inputs, scope, automatic }, index) => {
             const asked = (job.inputs ?? []).filter(item => item.name !== feature)
@@ -891,7 +892,7 @@ function NextNight({ data, act, busy, now, servers, openSession }) {
                   <div className="nw-night-line">
                     <strong>{job.name}</strong>
                     {besideName(job) ? <span className="nw-dim">{besideName(job)}</span> : null}
-                    {analysis ? <Badge tone={automatic ? 'brand' : 'muted'}>{automatic ? decisions.get(id)?.mode === 'always' ? '必跑' : 'PR 推荐' : '手动添加'}</Badge> : null}
+                    {analysis ? <Badge tone={automatic ? 'brand' : 'muted'}>{automatic ? 'PR 推荐' : '手动调整或添加'}</Badge> : null}
                     {job.inputs?.some(item => item.name === feature) ? <span className="nw-dim">· {feature}和卡由 Router 从上面的授权范围里分</span> : null}
                   </div>
                   <Decision decision={decisions.get(id)} prs={analysis?.prs} />
@@ -1078,7 +1079,7 @@ function PastNights({ nights, onOpen, now }) {
               <button type="button" className="nw-night-pastrow" onClick={() => onOpen(night.sessionId)}>
                 <strong>{dayLabel(night.date)} {hhmm(night.at)}</strong>
                 <Badge tone={status.tone}>{status.label}</Badge>
-                <span className="nw-dim">{night.plan ? `跑 ${night.plan.tasks.length} 个${night.plan.notRun.length ? ` · 不跑 ${night.plan.notRun.length} 个` : ''}` : '没有计划'}{(night.analysis?.prs ?? night.prs)?.list ? ` · 参考 ${(night.analysis?.prs ?? night.prs).list.length} 个 PR` : ''}</span>
+                <span className="nw-dim">{night.plan ? `跑 ${night.plan.tasks.length} 个${night.plan.notRun?.length ? ` · 不跑 ${night.plan.notRun.length} 个` : ''}` : '没有计划'}{(night.analysis?.prs ?? night.prs)?.list ? ` · 参考 ${(night.analysis?.prs ?? night.prs).list.length} 个 PR` : ''}</span>
                 <span className="nw-push nw-dim">查看 ›</span>
               </button>
             </li>
@@ -1091,48 +1092,16 @@ function PastNights({ nights, onOpen, now }) {
 
 // ------------------------------------------------------------ settings
 
-/** The team's PR command waiting for the runner's go-ahead. */
-function Approval({ approval, act, busy }) {
-  return (
-    <div className="nw-srv-approve">
-      <p><strong>{approval.first ? '团队已设置夜航的 PR 查询命令' : '夜航的 PR 查询命令改了'}</strong>。它会在这台电脑上运行，确认后夜航才用它查 PR：</p>
-      <pre className="nw-srv-command">{approval.command}</pre>
-      <div className="nw-row">
-        <button type="button" className="nw-btn nw-btn-sm nw-btn-primary" disabled={Boolean(busy)} onClick={() => act('approve', { approve: approval.command })}>授权在本机运行</button>
-      </div>
-    </div>
-  )
-}
-
-const MODE_OPTIONS = [['', '不参加'], ['changed', '有改动才跑'], ['always', '每晚必跑']]
-
 function Settings({ data, act, busy, servers, onClose, regression }) {
   const [form, setForm] = React.useState(() => ({ ...structuredClone(data.shared), expectedVersion: data.sharedVersion }))
-  const [query, setQuery] = React.useState('')
-  const [tried, setTried] = React.useState(null)
   const [links, setLinks] = React.useState(() => form.prRepos.map(pulls))
   const repos = links.map(repoOf)
   const valid = validPair(repos)
-  React.useEffect(() => setTried(null), [links, form.prCommand, form.prTimeoutSeconds])
   const set = patch => setForm(current => ({ ...current, ...patch }))
-  const entry = id => form.jobs.find(item => item.id === id)
-  const setMode = (job, mode) => set({
-    jobs: mode
-      ? (entry(job.id) ? form.jobs.map(item => (item.id === job.id ? { ...item, mode } : item)) : [...form.jobs, { id: job.id, name: job.name, mode, inputs: {} }])
-      : form.jobs.filter(item => item.id !== job.id),
-  })
-  const setInput = (job, name, value) => set({ jobs: form.jobs.map(item => (item.id === job.id ? { ...item, inputs: { ...item.inputs, [name]: value } } : item)) })
-  const needle = query.trim().toLowerCase()
-  const shown = data.jobs.filter(job => !needle || [job.name, ...job.conditions.map(item => item.value)].some(value => String(value).toLowerCase().includes(needle)))
   const inputFeatures = data.features.filter(feature => feature.input)
   const save = async event => {
     event.preventDefault()
     if (valid && await act('save', { shared: { ...form, prRepos: repos } })) onClose()
-  }
-  const tryCommand = async () => {
-    setTried({ pending: true })
-    const reply = await act('try', { action: 'try', command: form.prCommand, repos, timeout: form.prTimeoutSeconds }, { keep: true })
-    setTried(reply ?? null)
   }
   return (
     <form className="nw-card nw-night-settings" onSubmit={save} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
@@ -1162,7 +1131,7 @@ function Settings({ data, act, busy, servers, onClose, regression }) {
         <span className="nw-set-label">分析时间</span>
         <div className="nw-set-value">
           <label className="nw-set-inline">每天 <input className="nw-input" type="time" value={form.prepareAt} onChange={event => set({ prepareAt: event.target.value })} /> 分析 PR 并生成回归计划</label>
-          <p className="nw-hint">留空不自动分析。是否设置回归不影响成员提交夜航任务。</p>
+          <p className="nw-hint">留空不自动分析。Router 分析作业表中所有未归档的作业，不影响成员提交夜航任务。</p>
         </div>
       </div>
       <div className="nw-set-row">
@@ -1179,69 +1148,13 @@ function Settings({ data, act, busy, servers, onClose, regression }) {
       </div>
 
       <div className="nw-set-row">
-        <span className="nw-set-label">名单</span>
-        <div className="nw-set-value">
-          <div className="nw-row nw-set-listbar">
-            <input className="nw-input" type="search" placeholder="搜索作业" value={query} onChange={event => setQuery(event.target.value)} />
-            <span className="nw-dim">参加 {form.jobs.length} 个 · 每晚必跑 {form.jobs.filter(item => item.mode === 'always').length} 个</span>
-            <button type="button" className="nw-link" onClick={() => set({ jobs: data.jobs.map(job => entry(job.id) ?? { id: job.id, name: job.name, mode: 'changed', inputs: {} }) })}>全部参加</button>
-          </div>
-          <ul className="nw-set-jobs">
-            {shown.map(job => {
-              const item = entry(job.id)
-              const fixed = job.inputs.filter(input => input.name !== form.machineFeature)
-              return (
-                <li key={job.id} className={item ? 'nw-on' : ''}>
-                  <div className="nw-set-job">
-                    <strong>{job.name}</strong>
-                    {besideName(job) ? <span className="nw-dim">{besideName(job)}</span> : null}
-                    <span className="nw-seg nw-push" role="radiogroup" aria-label={`「${job.name}」夜航`}>
-                      {MODE_OPTIONS.map(([mode, label]) => (
-                        <button key={mode} type="button" role="radio" aria-checked={(item?.mode ?? '') === mode} className={(item?.mode ?? '') === mode ? 'nw-on' : ''} onClick={() => setMode(job, mode)}>{label}</button>
-                      ))}
-                    </span>
-                  </div>
-                  {item && fixed.length ? (
-                    <div className="nw-set-fixed">
-                      {fixed.map(input => (
-                        <label key={input.name} className="nw-set-inline">{input.name}
-                          <input className="nw-input" value={item.inputs[input.name] ?? ''} placeholder={`留空由 Router 按${input.input || '作业文档'}填`} onChange={event => setInput(job, input.name, event.target.value)} />
-                        </label>
-                      ))}
-                    </div>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
-          <p className="nw-hint">手动分析和定时夜航共用这份名单。「有改动才跑」按目标和表格行上次有效测试的版本判断；有相关改动、还没测过或拿不准的都选上。</p>
-        </div>
-      </div>
-
-      <div className="nw-set-row">
-        <span className="nw-set-label">PR 查询</span>
+        <span className="nw-set-label">仓库地址</span>
         <div className="nw-set-value">
           {links.map((url, i) => <label key={i} style={{ display: 'block' }}>{repositories[i]}
             <input className="nw-input nw-mono" style={{ width: '100%' }} value={url} onChange={e => setLinks(links.map((link, j) => i === j ? e.target.value : link))} />
           </label>)}
           <p className="nw-hint">与 PR 时间线共用。<button type="button" className="nw-link" onClick={() => setLinks(defaults.map(pulls))}>恢复默认地址</button></p>
           {!valid && <p className="nw-error-text">请填写两个不同的 https://github.com/组织/仓库/pulls 地址。</p>}
-          <p className="nw-hint">{form.prCommand.trim() ? '当前使用自定义命令，不自动查询以上仓库。清空命令可恢复。' : '通过 GitHub 公开接口查询两个仓库。任一仓库查询失败或结果不全，按全名单回归。'}</p>
-          <details open={Boolean(data.shared.prCommand)}>
-            <summary>高级 · 自定义 PR 查询命令</summary>
-            <textarea className="nw-input nw-mono nw-set-command" rows={2} value={form.prCommand} placeholder="留空使用双仓查询" onChange={event => set({ prCommand: event.target.value })} />
-            <pre className="nw-srv-command">{data.contract}</pre>
-          </details>
-          <div className="nw-row">
-            <label className="nw-set-inline">超时 <input className="nw-input nw-srv-timeout" type="number" min={5} max={600} value={form.prTimeoutSeconds} onChange={event => set({ prTimeoutSeconds: Number(event.target.value) })} /> 秒</label>
-            <button type="button" className="nw-btn nw-btn-sm" disabled={!valid || tried?.pending} onClick={tryCommand}>{tried?.pending ? <span className="nw-spin" aria-hidden="true" /> : null}试运行（最近 7 天）</button>
-          </div>
-          {tried && !tried.pending ? (
-            tried.error
-              ? <p className="nw-error-text">{tried.error}</p>
-              : <div className="nw-hint">查到 {tried.count} 个 PR{tried.prs.length ? '：' : '。'}{tried.prs.map(pr => <div key={`${pr.repo}#${pr.number}`}>{pr.repo}#{pr.number} {pr.title} <span className="nw-dim">· {pr.author} · {pr.base} · {pr.fileCount} 个文件</span></div>)}</div>
-          ) : null}
-          {tried?.warning && <p className="nw-warn-text">{tried.warning}，按全名单回归。</p>}
         </div>
       </div>
 
@@ -1307,11 +1220,10 @@ export function NightlyPage({ openSession, sessionLabel, onAddNight }) {
         {night ? <NightCard {...props} night={night} openSession={local.has(night.sessionId) ? openSession : null} current={current} mine={filter} /> : null}
       </>}
       {!past ? <>
-        {!live && (data.isRunner || !data.shared.runner) ? <details className="nw-board-prep" open={Boolean(data.analyzing || data.preparing || data.analysisError || data.pending.jobs.length || (data.isRunner && !data.shared.startAt && orders.length))}>
-          <summary>回归作业与手动开跑 <span className="nw-dim">{data.pending.jobs.length ? `已选 ${data.pending.jobs.length} 个回归作业` : data.shared.jobs.length ? `回归名单 ${data.shared.jobs.length} 个` : '未设置自动回归'}</span></summary>
+        {!live && (data.isRunner || !data.shared.runner) ? <details className="nw-board-prep" open={Boolean(data.analyzing || data.preparing || data.analysisError || data.pending.analysis || data.pending.jobs.length || (data.isRunner && !data.shared.startAt && orders.length))}>
+          <summary>回归作业与手动开跑 <span className="nw-dim">{data.pending.jobs.length ? `已选 ${data.pending.jobs.length} 个回归作业` : data.pending.analysis ? '暂无回归作业' : `作业表 ${data.jobs.length} 个作业`}</span></summary>
           <NextNight {...props} />
         </details> : null}
-        {data.approval ? <Approval approval={data.approval} act={act} busy={busy} /> : null}
         <PastNights nights={history} onOpen={changeView} now={now} />
         {legacy.length ? <details className="nw-card"><summary>未执行及旧版提交 · {legacy.length}</summary>{legacy.map(row => <p className="nw-night-summary" key={row.id}>{row.submitter} · {dated(row.createdAt)} · {row.text}<br />{row.result || '没有结果'} <button type="button" className="nw-link" onClick={() => onAddNight(row)}>复制到新作业单</button></p>)}</details> : null}
       </> : null}

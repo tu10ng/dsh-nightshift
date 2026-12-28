@@ -12,48 +12,22 @@ import { applyReport, beginPlan } from '../lib/model.js'
 import { scheduleOf } from '../lib/schedule.js'
 import { createService } from '../lib/service.js'
 import { createTeamServer } from '../server/index.js'
-import { impactBaselines, impactSince, impactWarnings, missingImpactScope } from '../lib/impact.js'
-import { mergedPrs } from '../lib/merged-prs.js'
+import { impactBaselines } from '../lib/impact.js'
 import { defaults, validPair } from '../lib/pr-repositories.js'
 
-// Exercise both public repositories without network access or credentials.
-async function checkPublicPrs() {
+// Return the evidence from one measurement, never splice in an older repository.
+function checkBaselines() {
   const now = Date.now()
   const revision = { commit: 'abcdef1', committedAt: now - 1000, ascend: { commit: 'abcdef2', committedAt: now - 5000 } }
   const job = { goals: [{ name: '精度' }] }
   const execution = { status: 'finished', endedAt: now, revision, goals: { 精度: { status: 'pass' } } }
-  const entry = { baselines: impactBaselines(job, [execution], true) }
-  const since = impactSince([entry], now, true)
-  assert.equal(since, revision.ascend.committedAt)
+  assert.deepEqual(impactBaselines(job, [execution])[0].revision, revision)
+  const partial = { ...execution, revision: { ...revision, commit: 'abcdef3', ascend: null } }
+  assert.deepEqual(impactBaselines(job, [partial, execution])[0].revision, partial.revision)
   assert.equal(validPair(['a/b', 'A/B']), false)
   assert.equal(validPair(['a/..', 'a/c']), false)
-  const original = globalThis.fetch
-  let failSecond = false
-  try {
-    globalThis.fetch = async url => {
-      const { pathname, searchParams } = new URL(url)
-      if (failSecond && pathname.includes('vllm-ascend')) return new Response('', { status: 404 })
-      if (pathname.endsWith('/files')) return Response.json(Array.from({ length: searchParams.get('page') === '1' ? 100 : 2 }, (_, i) => ({ filename: `src/${i}` })))
-      const time = new Date(now - 2000).toISOString()
-      return Response.json([{ number: 17, merged_at: time, updated_at: time, base: { ref: 'main' }, merge_commit_sha: 'abcdef3' },
-        { number: 18, merged_at: null, updated_at: time }])
-    }
-    const prs = await mergedPrs(defaults, since, 5)
-    assert.deepEqual(prs.list.map(pr => pr.repo), defaults)
-    assert.ok(prs.list.every(pr => pr.files.length === 102))
-    assert.deepEqual(impactWarnings(entry, prs), [])
-    const partial = { ...execution, revision: { ...revision, ascend: null } }
-    const missing = { baselines: impactBaselines(job, [partial, execution], true) }
-    assert.ok(impactWarnings(missing, prs).length)
-    assert.ok(impactWarnings(entry, { ...prs, since: since + 1 }).length)
-    failSecond = true
-    const failed = await mergedPrs(defaults, since, 5)
-    assert.match(failed.error, /vllm-ascend.*404/)
-    assert.ok(impactWarnings(entry, failed).length)
-    assert.ok(missingImpactScope(entry, failed, []).length)
-  } finally { globalThis.fetch = original }
 }
-await checkPublicPrs()
+checkBaselines()
 
 // The schedule recommends an order. Only actual assignments constrain dispatch.
 async function checkNightAssignments() {
@@ -138,14 +112,15 @@ async function plugin(id) {
   const empty = () => () => {}
   const hooks = new Map(), messages = [], interrupts = [], notices = new EventEmitter()
   const sections = new Map()
-  let context, registry, child, startFailure = false, sendFailure = false, created = 0
+  let context, guard, registry, child, startFailure = false, sendFailure = false
+  const sessions = id === 'bob' ? ['analysis', 'failed-analysis', 'empty-analysis', 'night'] : []
   function lifecycle(event, runId, stopReason, workerId = child) {
     const handler = hooks.get(`subagent/${event}`)
     assert.ok(handler, `missing subagent/${event} hook`)
     return handler({ id: workerId, runId, stopReason, local: true, provider: 'spawn', parentSessionId: id === 'bob' ? 'night' : id })
   }
   await apply({ logger, connection: {}, on(name, handler) { hooks.set(name, handler); return () => hooks.delete(name) },
-    tools: { register: register(tools), guard: empty,
+    tools: { register: register(tools), guard(fn) { guard = fn; return empty() },
       include(source) { registry = source; return () => {} } },
     workspaceController: {
       async create(request) {
@@ -154,7 +129,7 @@ async function plugin(id) {
       },
       async rename(request) { assert.deepEqual(request, { workspaceId: id, title: '夜班' }) },
     },
-    sessionController: { async prompt(request) { notices.emit('prompt', request.content[0].text) }, async create(request) { assert.deepEqual(request, { workspaceId: id }); return { sessionId: id === 'bob' && ++created === 1 ? 'analysis' : 'night' } }, async rename() {} },
+    sessionController: { async prompt(request) { notices.emit('prompt', request.content[0].text) }, async create(request) { assert.deepEqual(request, { workspaceId: id }); return { sessionId: sessions.shift() ?? 'night' } }, async rename() {} },
     subagents: {
       async startActivation({ childId }) {
         if (startFailure) throw new Error('mock start failed')
@@ -189,7 +164,7 @@ async function plugin(id) {
     return result.text
   }
   const prompt = (caller = agent) => [...sections.values()].map(section => section.text({ agent: caller })).join('\n')
-  return { api, tool, prompt, memory: () => context({ agent }), visible: (caller = agent) => registry.getAll(caller).map(tool => tool.name),
+  return { api, tool, prompt, guard, memory: () => context({ agent }), visible: (caller = agent) => registry.getAll(caller).map(tool => tool.name),
     worker: () => ({ id: child }), lifecycle, messages, interrupts, notices,
     failSend(value) { sendFailure = value },
     failStart(value) { startFailure = value }, report: args => tool('report', args, { id: child }) }
@@ -455,35 +430,81 @@ try {
   await b.tool('jobs')
   await b.tool('job_save', { conditions: [{ name: '服务', value: 'night' }, { name: '机器', value: '双机' }], note })
   const extraJob = (await b.api('overview')).jobs.find(item => item.id !== job.id && item.id !== nightJob.id)
-  // Manual PR selection needs neither a runner nor machines. Use a local fixture, never GitHub.
-  const settings = await b.api('nightly')
-  const query = path.join(root, 'prs.cjs')
-  const prs = [{ number: 17, mergedAt: new Date().toISOString(), files: Array.from({ length: 105 }, (_, i) => `src/${i}`) }]
-  await writeFile(query, `console.log(${JSON.stringify(JSON.stringify(prs))})`)
-  await b.api('nightly', { shared: { expectedVersion: settings.sharedVersion, jobs: [{ id: nightJob.id }], prCommand: `node "${query}"` } })
+  // No opt-in, runner, machines or PR command needed. Only the cell history contacts GitHub.
   const prSource = await a.api('nightly', { action: 'repositories' })
-  assert.deepEqual(prSource.repos, ['vllm-data-comm/vllm', 'vllm-data-comm/vllm-ascend'])
-  assert.equal(prSource.custom, true)
+  assert.deepEqual(prSource.repos, defaults)
   const addresses = { action: 'set-repositories', repos: ['team/core', 'team/adapter'], expectedVersion: prSource.version }
   await a.api('nightly', addresses)
   await a.api('nightly', addresses, 409)
-  assert.ok((await a.api('nightly')).approval, 'editing addresses must not approve a command')
-  assert.deepEqual((await b.api('nightly')).shared.prRepos, addresses.repos)
-  const analyzing = await b.api('nightly', { action: 'analyze' })
-  assert.equal(analyzing.analyzing.sessionId, 'analysis')
-  assert.equal(analyzing.isRunner, false)
-  const analyze = (name, args) => b.tool(name, args, { id: 'analysis' })
-  assert.equal(JSON.parse(await analyze('impact_files', { index: 1, offset: 100 })).files.length, 5)
-  const decisions = [{ job: nightJob.id, run: true, why: 'PR #17', prNumbers: [17] }]
-  await analyze('impact_done', { decisions })
-  await assert.rejects(analyze('impact_done', { decisions }), /已提交/)
-  const order = await b.api('nightly')
-  assert.equal(order.live, false)
-  assert.equal(order.pending.jobs[0].automatic, true)
-  assert.equal(order.pending.analysis.decisions[0].why, 'PR #17')
+  const { shared } = await b.api('nightly')
+  assert.deepEqual(shared.prRepos, addresses.repos)
+  for (const key of ['jobs', 'prCommand', 'prTimeoutSeconds']) assert.ok(!(key in shared))
+  const originalFetch = globalThis.fetch
+  const requests = []
+  const now = Date.now()
+  try {
+    globalThis.fetch = async (url, options) => {
+      const { hostname, pathname } = new URL(url)
+      if (hostname === '127.0.0.1') return originalFetch(url, options)
+      requests.push(pathname)
+      const time = new Date(now - 2000).toISOString()
+      return Response.json([{ number: 17, merged_at: time, updated_at: time, base: { ref: 'main' }, merge_commit_sha: 'abcdef3' },
+        { number: 18, merged_at: null, updated_at: time }])
+    }
+    const brief = once(b.notices, 'prompt', { signal: AbortSignal.timeout(5000) })
+    const analyzing = await b.api('nightly', { action: 'analyze' })
+    assert.equal(analyzing.analyzing.sessionId, 'analysis')
+    assert.equal(analyzing.isRunner, false)
+    const [text] = await brief
+    for (const item of [nightJob, extraJob]) assert.ok(!text.includes(item.id))
+    assert.doesNotMatch(text, /名单|每晚必跑|拿不准就跑|无有效版本|全部跑/)
+    const tools = b.visible({ id: 'analysis' })
+    assert.ok(tools.includes('nightshift_jobs') && tools.includes('nightshift_history'))
+    const guard = name => b.guard({ name, agent: { id: 'analysis' } })
+    for (const name of ['pwsh', 'bash', 'web_fetch', 'nightshift_impact_done']) assert.equal(guard(name), undefined)
+    for (const name of ['nightshift_dispatch', 'nightshift_plan', 'nightshift_job_save', 'subagent']) assert.ok(guard(name))
+    assert.ok(!tools.includes('nightshift_impact_files') && !tools.includes('nightshift_dispatch'))
+    const analyze = (name, args) => b.tool(name, args, { id: 'analysis' })
+    assert.ok((await analyze('jobs')).includes(extraJob.id))
+    assert.match(await analyze('impact_baselines', { job: extraJob.id }), /混合压测/)
+    const prs = addresses.repos.map(repo => ({ repo, number: 17 }))
+    const item = { job: nightJob.id, why: '改动仅影响混合压测', scope: [{ goal: '混合压测' }], prs }
+    const result = { summary: '双仓修改同一条压测路径', recommendations: [item] }
+    await assert.rejects(analyze('impact_done', { ...result, recommendations: [item, item] }))
+    await assert.rejects(analyze('impact_done', { ...result, recommendations: [{ ...item, job: 'unknown' }] }))
+    await assert.rejects(analyze('impact_done', { ...result, error: '失败' }))
+    await assert.rejects(analyze('impact_done', { ...result, recommendations: [{ ...item, prs: [{ repo: 'third/repo', number: 17 }] }] }))
+    await analyze('impact_done', result)
+    await assert.rejects(analyze('impact_done', result), /已提交/)
+    const order = await b.api('nightly')
+    assert.equal(order.live, false)
+    assert.deepEqual(order.pending.jobs.map(row => row.id), [nightJob.id])
+    assert.equal(order.pending.jobs[0].automatic, true)
+    assert.deepEqual(order.pending.jobs[0].scope, [{ goal: '混合压测', rows: null }])
+    assert.equal(order.pending.analysis.summary, result.summary)
+    assert.equal(order.pending.analysis.decisions.length, 1)
+    assert.deepEqual(order.pending.analysis.decisions[0].prs, prs)
+    assert.equal(order.pending.analysis.decisions[0].why, item.why)
+    // Missing evidence is not the same as recommending all jobs or none.
+    await b.api('nightly', { action: 'analyze' })
+    await b.tool('impact_done', { error: 'GitHub 限流且没有本地仓库' }, { id: 'failed-analysis' })
+    const failed = await b.api('nightly')
+    assert.match(failed.analysisError, /GitHub 限流/)
+    assert.deepEqual(failed.pending.jobs, order.pending.jobs)
+    assert.deepEqual(failed.pending.analysis, order.pending.analysis)
+    await b.api('nightly', { action: 'analyze' })
+    await b.tool('impact_done', { summary: '只有文档改动', recommendations: [] }, { id: 'empty-analysis' })
+    const empty = await b.api('nightly')
+    assert.deepEqual(empty.pending.jobs, [])
+    assert.equal(empty.pending.analysis.summary, '只有文档改动')
+    assert.deepEqual(requests, [])
+    const history = await b.api('nightly', { action: 'prs-between', branch: 'main',
+      from: { commit: 'abcdef1', committedAt: now - 5000 }, to: { commit: 'abcdef2', committedAt: now } })
+    assert.deepEqual(history.list.map(pr => pr.number), [17])
+    assert.deepEqual(requests, ['/repos/team/core/pulls'])
+  } finally { globalThis.fetch = originalFetch }
   await b.api('nightly', { action: 'pending', machines: ['190'], machineCards: { 190: ['0', '3'] }, startAt: '' })
-  // Remove the recommendation and add it manually, leaving the default selection untouched.
-  await b.api('nightly', { action: 'pending', jobs: [] })
+  // Explicitly add a full job after the empty recommendation.
   await b.api('nightly', { action: 'pending', jobs: [{ id: nightJob.id }] })
   await b.api('nightly', { action: 'prepare' })
   const router = (name, args) => b.tool(name, args, { id: 'night' })

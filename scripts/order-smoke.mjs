@@ -53,7 +53,7 @@ async function machine(url, user) {
     async spawn(data) { workers.push(data) },
     interrupt: () => true, cancel() {}, async send() {},
   }
-  const nightly = createNightly({ dir, knowledgeDir: () => knowledge.dir, logger, client, personal, ledger, me })
+  const nightly = createNightly({ dir, logger, client, personal, ledger, me })
   await nightly.load()
   const capabilities = createCapabilities(store, {})
   const service = createService({ capabilities, store, ledger, knowledge, client, personal, nightly, host, me, logger, submitNight: nightly.submitNight })
@@ -141,6 +141,45 @@ function checkMixed(tasks, entries) {
   assert.deepEqual(last.steps[1].dependsOn, ['observe'])
 }
 
+async function checkAnalysisClock() {
+  const dir = path.join(root, 'clock-team')
+  await mkdir(dir)
+  const { api, ledger, nightly, service } = await machine(await listen(await createTeamServer({ dir, logger })), 'clock-runner')
+  const [entry] = await makeEntries(ledger)
+  const initial = await api('nightly')
+  await api('nightly', { shared: { runner: initial.me, expectedVersion: initial.sharedVersion,
+    prepareAt: '18:00', startAt: '22:00', deadlineAt: '08:00', machines: ['194'] } })
+  now = at(18)
+  await api('nightly', { action: 'pending', startAt: at(-2), deadlineAt: at(8) })
+  const result = { summary: '接口改动', recommendations: [{ job: entry.id, why: '接口变更' }] }
+  async function analyze() {
+    await nightly.tick()
+    const { analyzing } = await api('nightly')
+    assert.ok(analyzing.auto)
+    return analyzing.sessionId
+  }
+  const first = await analyze()
+  await service.completeAnalysis(first, { error: '代码源不可用' })
+  await nightly.tick()
+  assert.equal((await api('nightly')).live, false)
+  now = at(24 + 21) + 55 * 60000
+  const second = await analyze()
+  now = at(24 + 22) + 1000
+  await service.completeAnalysis(second, result)
+  const late = await api('nightly')
+  assert.match(late.analysisError, /错过/)
+  assert.equal(late.live, false)
+  assert.equal(late.pending.jobs.length, 1)
+  now = at(48 + 18)
+  await api('nightly', { action: 'pending', startAt: at(24 + 22), deadlineAt: at(48 + 8) })
+  await service.completeAnalysis(await analyze(), result)
+  const prepared = await api('nightly')
+  assert.equal(prepared.night.startAt, at(48 + 22))
+  assert.equal(prepared.night.deadlineAt, at(72 + 8))
+  assert.equal(prepared.night.added.length, 1)
+  console.log('PASS: automatic regression keeps failed or late analysis out of planning and resets stale dates')
+}
+
 async function checkRouterPreparation() {
   const dir = path.join(root, 'router-team')
   await mkdir(dir)
@@ -150,7 +189,7 @@ async function checkRouterPreparation() {
   const settings = await runner.api('nightly')
   await runner.api('nightly', { shared: {
     runner: settings.me, expectedVersion: settings.sharedVersion, prepareAt: '', startAt: '22:00', deadlineAt: '08:00',
-    machines: [], machineCards: {}, machineFeature: '机器', jobs: [],
+    machines: [], machineCards: {}, machineFeature: '机器',
   } })
   const entries = await makeEntries(ledger)
   const orders = async () => (await runner.api('nightly')).orders
@@ -257,7 +296,7 @@ try {
   const settings = await runner.api('nightly')
   await runner.api('nightly', { shared: {
     runner: settings.me, expectedVersion: settings.sharedVersion, prepareAt: '', startAt: '22:00', deadlineAt: '08:00',
-    machines: [], machineCards: {}, machineFeature: '机器', jobs: [],
+    machines: [], machineCards: {}, machineFeature: '机器',
   } })
   const entries = await makeEntries(alice.ledger)
   await submit(alice, first, entries)
@@ -371,7 +410,7 @@ try {
   assert.deepEqual(new Set(prepared.machines), new Set(['194', '199']))
   const [submitted] = prepared.plan.tasks
   await service.startPlan(mixedId, { requirement: '回归', summary: '混合排班' })
-  await service.saveTask(mixedId, { ...temporary, id: 'regression', job: entries[0].id, inputs: entries[0].inputs, scope: entries[0].scope, why: '名单指定' })
+  await service.saveTask(mixedId, { ...temporary, id: 'regression', job: entries[0].id, inputs: entries[0].inputs, scope: entries[0].scope, why: '手动添加' })
   await assert.rejects(service.schedule(mixedId, { task: 'regression', machines: ['194'] }), /授权/)
   await assert.rejects(service.schedule(mixedId, { task: submitted.id, machines: ['199'] }), /已确认任务/)
   await service.schedule(mixedId, { task: 'regression', machines: ['199'] })
@@ -384,6 +423,7 @@ try {
   console.log('PASS: HTTP orders, separate authorizations, duplicate jobs and temporary tasks, automatic start, append, assignment conflicts and shared results')
   now = at(48 + 16)
   await checkRouterPreparation()
+  await checkAnalysisClock()
 } finally {
   Date.now = realNow
   for (const close of cleanup.reverse()) await close()

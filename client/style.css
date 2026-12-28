@@ -482,11 +482,6 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-srvs { padding: 6px 10px; }
 .nw-srvs-head { display: flex; align-items: center; gap: 10px; font-size: 11.5px; }
 .nw-srvs-toggle { color: var(--nw-text); font-size: 12.5px; font-weight: 600; }
-.nw-srv-approve { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; font-size: 12px; }
-.nw-srv-approve { padding: 8px 10px; border: 1px solid var(--nw-warn); border-radius: 8px; }
-.nw-srv-approve p { margin: 0; }
-.nw-srv-command { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--nw-layer-2); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
-.nw-srv-timeout { width: 90px; }
 .nw-srvs .nw-hint, .nw-srvs .nw-error-text { margin: 6px 0 2px; }
 .nw-srv-grid { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; }
 .nw-srv-pill { display: inline-flex; align-items: center; gap: 3px; min-height: 16px; padding: 2px 5px; border: 1.5px solid var(--nw-line-2); border-radius: 999px; }
@@ -646,16 +641,7 @@ table.nw-tg .nw-tg-src { color: var(--nw-dim); font-size: 10.5px; font-weight: 4
 .nw-set-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; padding-top: 10px; border-top: 1px solid var(--nw-line); }
 .nw-set-label { padding-top: 4px; font-size: 12px; font-weight: 600; }
 .nw-set-value { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; font-size: 12px; }
-.nw-set-value > .nw-row { margin-top: 0; }
 .nw-set-inline { display: inline-flex; align-items: center; gap: 6px; }
-.nw-set-command { width: 100%; resize: vertical; }
-.nw-set-listbar { width: 100%; }
-.nw-set-jobs { display: flex; flex-direction: column; width: 100%; max-height: 420px; margin: 0; padding: 0; overflow: auto; border: 1px solid var(--nw-line); border-radius: 8px; list-style: none; }
-.nw-set-jobs li { padding: 6px 10px; }
-.nw-set-jobs li + li { border-top: 1px solid var(--nw-line); }
-.nw-set-jobs li:not(.nw-on) strong { color: var(--nw-dim); font-weight: 500; }
-.nw-set-job { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.nw-set-fixed { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 5px; }
 .nw-seg { display: inline-flex; padding: 2px; border: 1px solid var(--nw-line-2); border-radius: 8px; background: var(--nw-bg); }
 .nw-seg button { padding: 1px 9px; border: 0; border-radius: 6px; background: none; color: var(--nw-dim); cursor: pointer; font-size: 11.5px; }
 .nw-seg button.nw-on { background: color-mix(in srgb, var(--nw-brand) 16%, transparent); color: var(--nw-text); font-weight: 600; }

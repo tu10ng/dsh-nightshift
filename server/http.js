@@ -75,9 +75,10 @@ export async function teamHttp({ dir, domains, logger, updates }) {
     }
     if (domain !== 'members' && !Object.hasOwn(domains, domain)) throw fail('not-found', '未知团队模块')
     // Job merges update settings; a submission claim checks the configured runner.
-    const queue = ['settings', 'submissions'].includes(domain) ? 'ledger' : domain
+    const queue = domain === 'custom' ? 'servers' : ['settings', 'submissions'].includes(domain) ? 'ledger' : domain
     const work = (queues.get(queue) ?? Promise.resolve()).then(() => {
       if (domain === 'members') return members.manage(action, user)
+      if (domain === 'custom') return domains.custom(action, args, user, req.headers.authorization)
       return domains[domain](action, args, user)
     })
     const clear = () => { if (queues.get(queue) === tail) queues.delete(queue) }

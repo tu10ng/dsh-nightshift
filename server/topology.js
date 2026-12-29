@@ -58,7 +58,9 @@ export async function createTopology({ dir }) {
     check(Number.isSafeInteger(expected) && expected >= 0, `缺少有效的 ${version}`)
     if (expected !== current[version]) throw fail('conflict', `${field === 'links' ? '连线' : '布局'}已更新，请刷新后重试`)
     check(values.size <= limit, `最多保存 ${limit} 项`)
-    const next = { ...current, [version]: expected + 1, [field]: [...values.values()] }
+    return commit({ ...current, [version]: expected + 1, [field]: [...values.values()] })
+  }
+  async function commit(next) {
     await writeAtomic(file, JSON.stringify({ version: 1, ...next }) + '\n')
     current = next
     return current
@@ -78,5 +80,25 @@ export async function createTopology({ dir }) {
     for (const [key, item] of added) if (!before.has(key)) before.set(key, item)
     return save('linksVersion', linksVersion, 'links', before)
   }
-  return { read: () => current, layout, update }
+  const dashboard = {
+    id: 'server.dashboard', title: '服务器看板配置', type: 'config', description: '团队共享的拓扑坐标和连线，不含个人显示偏好',
+    instructions: '完整 JSON 对象，仅 positions:[{machine,x,y}] 和 links:[{from,to,label,directed}] 两个数组，各最多 2000 项。坐标绝对值不超过 1000000，机器名最多 60 字，标签最多 40 字，directed 为布尔值。先核对服务器名称，保留未要求修改的项。',
+    saved: '已保存团队拓扑，刷新看板可见。',
+    open() {
+      const { positions: points, links: edges, layoutVersion, linksVersion } = current
+      return {
+        revision: [layoutVersion, linksVersion], content: JSON.stringify({ positions: points, links: edges }, null, 2),
+        async save(content) {
+          let data
+          try { data = JSON.parse(content) } catch { throw fail('invalid-request', '看板配置不是合法 JSON') }
+          check(data && Object.keys(data).length === 2, '看板配置仅支持 positions 和 links')
+          const next = { ...current, positions: [...positions(data.positions).values()], links: [...links(data.links).values()] }
+          if (JSON.stringify(next.positions) !== JSON.stringify(points)) next.layoutVersion++
+          if (JSON.stringify(next.links) !== JSON.stringify(edges)) next.linksVersion++
+          await commit(next)
+        },
+      }
+    },
+  }
+  return { read: () => current, layout, update, dashboard }
 }

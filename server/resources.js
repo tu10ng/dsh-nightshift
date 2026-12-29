@@ -4,6 +4,7 @@ import { createCollector } from './collector.js'
 import { createClaims } from './claims.js'
 import { createEnvironment } from './environment.js'
 import { createTopology } from './topology.js'
+import { collectorScript } from './collector-script.js'
 
 const names = (sample, active) => [
   ...sample.servers.map(server => server.name),
@@ -55,5 +56,5 @@ export async function createResources(options) {
       default: throw fail('invalid-request', '未知服务器操作')
     }
   }
-  return { dispatch, close: collector.close }
+  return { dispatch, close: collector.close, custom: [topology.dashboard, collectorScript(options)] }
 }

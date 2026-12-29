@@ -60,6 +60,22 @@ docker run --name nightwatch -p 127.0.0.1:3191:3191 -v nightwatch-data:/data nig
 
 示例路径要换成自己的采集脚本。保存后无需重启。服务每 2 秒检查一次配置，手动刷新和定时采集时也会重读。变更会中止旧采集，两次采集启动至少间隔 5 秒。删除配置或配置无效时暂停采集，旧数据标记为过期，修复后自动恢复。采集从服务启动工作目录执行，不依赖 DSH 在线。间隔默认 30 秒（5–86400），超时默认 20 秒（1–300），均为整数。没有配置时仍可查登记和历史。不要把脚本放在团队可写目录，不要引用可被远程修改的知识库副本。旧的共享命令、个人覆盖和 `{knowledge}` 占位符不再自动生效。脚本依赖与凭证由服务机本地管理；容器部署需另行提供脚本及运行环境。
 
+### Router 远程维护（可选）
+
+夜班 Router 加载 `environment` 后，通过 `nightshift_custom_list/read/save` 发现、读取和保存整份文本。`server.dashboard` 是现有团队拓扑的坐标与连线，仍按原团队权限操作；个人隐藏、使用登记、环境规则和页面渲染不在其中。保存带连接和版本，页面拖动或其他人先保存后须重读合并。
+
+`server.collector` 默认拒绝读写。授权等同于允许以采集账号执行代码，只给可信维护者，使用低权限服务账号。先把脚本内的秘密移到服务机的独立凭证存储，脚本原文会进入 Router 会话。每位维护者在可信终端单独生成一对值，不要在对话里粘贴 token：
+
+```sh
+node -e "const c=require('node:crypto'),token=c.randomBytes(32).toString('hex'); console.log({token,digest:c.createHash('sha256').update(token).digest('hex')})"
+```
+
+1. 管理员在上述 `collector.json` 保留原 `command` 等字段，增加 `"remote":{"script":"D:/Nightwatch/local/status.py","maintainers":{"张三":"替换为 digest"}}`。路径必须指向命令实际使用的现有普通脚本（绝对路径，非链接，UTF-8，最多 256 KiB），目录仅允许运维账号写入。不会自动解析或改写命令。
+2. 维护者在本机 `team-connection.json` 同目录创建仅本人可读的 `custom-access.json`：`{"url":"https://team.example.org","user":"张三","token":"替换为 token"}`。地址和用户名照抄本机连接。插件只向匹配地址的 HTTPS 或本机回环 HTTP（127.0.0.1、[::1]）发送凭证。远程部署需用 HTTPS 反向代理，转发 Authorization 且不记录其值，限制后端明文端口的访问。
+3. 保存只校验文本，不执行试跑；下一次定时采集调用新脚本，核对现场刷新时间和结果。移除该用户名或整个 `remote` 即撤销后续访问，不回滚已保存脚本。未启用时原本机采集不变。
+
+### 采集输出
+
 标准输出为 JSON 数组（最多 100 台、每台 1–64 张卡、输出上限 4 MiB），例如：
 
 ```json

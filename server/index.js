@@ -6,6 +6,7 @@ import { settingsDomain } from '../lib/team-settings.js'
 import { submissionsDomain } from '../lib/team-submissions.js'
 import { createResources } from './resources.js'
 import { teamHttp } from './http.js'
+import { customDomain } from './custom.js'
 
 function checkOwner(file) {
   let owner
@@ -75,6 +76,7 @@ export async function createTeamServer({ dir = '.nightwatch-server', logger = co
     const server = await teamHttp({ dir, logger, domains, updates })
     const resources = await createResources(options)
     domains.servers = resources.dispatch
+    domains.custom = customDomain(resources.custom)
     // close(callback) must not report completion until the final checkpoint
     // and any HTTP writes have released the directory for another process.
     let drained

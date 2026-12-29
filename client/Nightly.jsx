@@ -7,7 +7,7 @@ import { scheduleOf } from '../lib/schedule.js'
 import { request } from './api.js'
 import { combinedPool, taskPool } from '../lib/order-resources.js'
 import CSS from './night-board.css'
-import { useServers } from './Servers.jsx'
+import { cardDescription, useServers } from './Servers.jsx'
 import { GOAL_LABEL, goalTone, taskBadge } from './labels.js'
 import { ScopeGrid } from './Scope.jsx'
 import { Badge, ConfirmButton, Markdown, Time } from './ui.jsx'
@@ -208,7 +208,7 @@ export function MachinePicker({ value, machineCards = {}, onChange, servers, dis
                           <span className="nw-srv-pill" title={selected ? (cards ? `只选了卡 ${cards.join('、')}` : '已选整台') : '点机器选整台，点卡只选部分卡'}>
                             {server.cards.map(card => {
                               const free = !server.stale && !server.error && card.free
-                              const description = server.stale || server.error ? '现场未知' : free ? '空闲' : '有负载'
+                              const description = cardDescription(server, card, [])
                               const picked = selected && (cards === null || cards.includes(card.label))
                               return (
                                 <button

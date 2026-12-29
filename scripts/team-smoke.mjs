@@ -169,8 +169,108 @@ async function plugin(id) {
     failSend(value) { sendFailure = value },
     failStart(value) { startFailure = value }, report: args => tool('report', args, { id: child }) }
 }
+const collectorId = 'server.collector'
+async function collectorEntry(router) {
+  const list = JSON.parse(await router.tool('custom_list'))
+  for (const item of list) {
+    assert.equal(typeof item.available, 'boolean')
+    assert.equal(typeof item.reason, 'string')
+    if (!item.available) assert.ok(item.reason.trim())
+  }
+  assert.ok(list.some(item => item.id === 'server.dashboard' && item.available))
+  const entry = list.find(item => item.id === collectorId)
+  assert.ok(entry)
+  return entry
+}
+async function readCustom(router, id = collectorId) {
+  const [header, , ...body] = (await router.tool('custom_read', { id })).split('\n')
+  const { connectionId, version } = JSON.parse(header)
+  assert.ok(connectionId && version)
+  return { id, connectionId, version, content: body.join('\n') }
+}
+async function expectLive(router, note, after) {
+  const deadline = Date.now() + 12_000
+  let view
+  do {
+    view = await router.api('servers')
+    const node = view.servers.find(item => item.name === '194')
+    if (!view.pending && !view.stale && !node?.stale && node?.cards[0]?.note === note && view.updatedAt !== after) return view
+    await new Promise(resolve => setTimeout(resolve, 100))
+  } while (Date.now() < deadline)
+  assert.fail(`collector did not publish ${note}: ${JSON.stringify(view)}`)
+}
+
+// Start with no files, connect two ordinary Routers and never restart or touch the data directory.
+async function checkManagedCollector() {
+  const start = disposers.length
+  const fresh = await createTeamServer({ dir: path.join(root, 'fresh-server'), logger })
+  try {
+    const url = await listen(fresh)
+    async function connect(user) {
+      const router = await plugin(user)
+      await router.api('team', { action: 'configure', url, user })
+      await router.api('action', { action: 'enter', sessionId: user })
+      await router.tool('capabilities', { load: ['environment'] })
+      return router
+    }
+    const first = await connect('first'), second = await connect('second')
+    assert.equal((await collectorEntry(first)).available, true)
+    const template = await readCustom(first)
+    assert.ok(template.content.trim())
+    const stale = await readCustom(second)
+    assert.equal(stale.version, template.version)
+    await assert.rejects(readCustom(first, 'server.collector.previous'))
+    const source = note => `const rows = [{ name: '194', cards: [{ free: false, owner: '小王', note: '${note}' }, { free: true, owner: '小李' }] }]\nconsole.log(JSON.stringify(rows))`
+    const save = (router, base, content) => router.tool('custom_save', { ...base, content })
+    const message = await save(first, template, source('first'))
+    const initial = await expectLive(second, 'first')
+    const cards = initial.servers.find(item => item.name === '194').cards
+    assert.equal(cards[0].owner, '小王')
+    assert.ok(!cards[1].owner)
+    const status = await second.tool('server_status', { machines: ['194'] })
+    assert.match(status, /采集识别：小王/)
+    assert.doesNotMatch(status, /使用人未知|小李/)
+    await assert.rejects(save(second, stale, source('stale')), /重新读取|冲突/)
+    const current = await readCustom(second)
+    assert.equal(current.content, source('first'))
+    assert.notEqual(current.version, template.version)
+    assert.equal(initial.scriptVersion, current.version)
+    assert.ok(message.includes(current.version.slice(0, 8)))
+    await save(second, current, source('second'))
+    const updated = await expectLive(first, 'second')
+    const latest = await readCustom(first)
+    assert.equal(updated.scriptVersion, latest.version)
+    assert.equal(latest.content, source('second'))
+    for (const [bad, reason] of [
+      ['const broken =', /SyntaxError/], ['throw new Error("private diagnostic")', /退出码/],
+      ['console.log("not JSON")', /采集输出格式错误/], ['console.log("[]")', /至少需要一台/],
+      [source('invalid').replace('free: false', 'free: 1'), /free/],
+    ]) {
+      await assert.rejects(save(first, latest, bad), error => {
+        assert.match(error.message, reason)
+        assert.doesNotMatch(error.message, /private diagnostic/)
+        return true
+      })
+      assert.deepEqual(await readCustom(first), latest)
+    }
+    await second.api('servers?force=1')
+    const retained = await expectLive(second, 'second', updated.updatedAt)
+    assert.equal(retained.scriptVersion, latest.version)
+    const previous = await readCustom(first, 'server.collector.previous')
+    assert.equal(previous.content, current.content)
+    await assert.rejects(save(first, previous, source('overwrite history')))
+    await save(first, latest, previous.content)
+    await expectLive(second, 'first')
+    assert.equal((await readCustom(second)).content, current.content)
+  } finally {
+    for (const dispose of disposers.splice(start).reverse()) await dispose?.()
+    await close(fresh)
+  }
+}
+
 let server
 try {
+  await checkManagedCollector()
   const options = { dir: path.join(root, 'server'), logger }
   await mkdir(options.dir)
   const sample = [{ name: '194', cards: [{ free: false, note: 'busy' }, { free: true, label: 'NPU-1' }] },
@@ -243,7 +343,7 @@ try {
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
   const statusLine = (await a.tool('server_status', { machines: ['194'] })).split('\n').find(line => line.startsWith('194：'))
-  assert.match(statusLine, /有负载（使用人未知）.*现场空闲/)
+  assert.match(statusLine, /有负载（无采集署名或服务声明）.*现场空闲/)
   assert.doesNotMatch(statusLine, /bob/)
   assert.ok(a.visible().includes('nightshift_server_claim'))
   const core = a.visible()
@@ -258,13 +358,8 @@ try {
   assert.ok(a.visible().includes('nightshift_server_links'))
   {
     assert.ok(!core.includes('nightshift_custom_save'))
-    const list = JSON.parse(await a.tool('custom_list'))
-    assert.deepEqual(list.map(item => item.id), ['server.dashboard', 'server.collector'])
-    const read = async id => {
-      const [header, , ...body] = (await a.tool('custom_read', { id })).split('\n')
-      const { connectionId, version } = JSON.parse(header)
-      return { id, connectionId, version, content: body.join('\n') }
-    }
+    assert.equal((await collectorEntry(a)).available, false)
+    const read = id => readCustom(a, id)
     await assert.rejects(read('../collector.json'), /未注册/)
     const board = await read('server.dashboard')
     await assert.rejects(a.tool('custom_save', { ...board, content: '{}' }), /看板配置/)
@@ -277,12 +372,21 @@ try {
     const stale = await read(board.id)
     await post('layout', { layoutVersion: topology.layoutVersion, positions: [{ machine: '194', x: 20, y: 10 }] })
     await assert.rejects(a.tool('custom_save', stale), /重新读取/)
-    const id = 'server.collector'
-    await assert.rejects(read(id), /teamScript/)
+    const id = collectorId
+    await assert.rejects(read(id))
     const original = await readFile(config, 'utf8')
-    await writeFile(config, JSON.stringify({ ...JSON.parse(original), remote: { script } }))
-    await assert.rejects(read(id), /teamScript/)
-    await writeFile(config, JSON.stringify({ ...JSON.parse(original), teamScript: script }))
+    const originalContent = await readFile(script, 'utf8')
+    const otherScript = path.join(root, 'unrelated.cjs')
+    await writeFile(otherScript, 'console.log("[]")')
+    const configure = changes => writeFile(config, JSON.stringify({ ...JSON.parse(original), ...changes }))
+    for (const changes of [{ remote: { script } }, { teamScript: otherScript }, { teamScript: script, command: '' }]) {
+      await configure(changes)
+      assert.equal((await collectorEntry(a)).available, false)
+      await assert.rejects(read(id))
+    }
+    assert.equal(await readFile(script, 'utf8'), originalContent)
+    await configure({ teamScript: script })
+    assert.equal((await collectorEntry(a)).available, true)
     const peer = await createTeamClient({ dir: path.join(root, 'bob', 'nightshift'), logger })
     assert.equal(peer.view().user, 'bob')
     const peerRead = () => peer.call('custom', 'read', { id })
@@ -290,7 +394,7 @@ try {
     const source = await read(id)
     assert.equal(source.content, await readFile(script, 'utf8'))
     await assert.rejects(a.tool('custom_save', { ...source, content: ' ' }), /非空/)
-    const content = source.content.replace('busy', 'updated by Router')
+    const content = source.content.replace('busy', 'updated by Router').replace('\\"private diagnostic\\"', 'true')
     await a.tool('custom_save', { ...source, content })
     assert.equal(await readFile(script, 'utf8'), content)
     await assert.rejects(peer.call('custom', 'save', before), { code: 'conflict' })
@@ -298,14 +402,14 @@ try {
     assert.equal(latest.content, content)
     await peer.call('custom', 'save', { id, version: latest.version, content: content.replace('updated by Router', 'updated by peer') })
     assert.match((await read(id)).content, /updated by peer/)
+    const refreshed = await expectLive(a, 'updated by peer')
+    const published = await read(id)
     await writeFile(config, original)
-    await assert.rejects(a.tool('custom_save', source), /teamScript/)
-    const listenPort = server.address().port
-    await close(server)
-    server = await createTeamServer(options)
-    await listen(server, listenPort)
-    const refreshed = await snapshot()
-    assert.equal(refreshed.servers[0].cards[0].note, 'updated by peer')
+    await assert.rejects(a.tool('custom_save', published))
+    assert.equal(await readFile(script, 'utf8'), published.content)
+    await a.api('servers?force=1')
+    const local = await expectLive(a, 'updated by peer', refreshed.updatedAt)
+    assert.equal(local.scriptVersion, undefined)
     assert.equal(refreshed.topology.positions[0].x, 20)
   }
   await assert.rejects(a.tool('capabilities', { load: ['unknown'] }), /可选能力/)

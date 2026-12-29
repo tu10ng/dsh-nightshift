@@ -3,26 +3,11 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { writeAtomic } from '../lib/atomic.js'
 import { parseServers } from '../lib/servers.js'
+import { fail } from '../lib/model.js'
+import { localSettings } from './collector-script.js'
 
-const defaults = { command: '', intervalSeconds: 30, timeoutSeconds: 20, error: '' }
 const now = () => new Date().toISOString()
 const windows = process.platform === 'win32'
-
-// Only the operator's local file can select executable code. Never resolve
-// knowledge placeholders or fall back to settings editable over the network.
-async function localSettings(dir) {
-  try {
-    const raw = JSON.parse((await readFile(path.join(dir, 'collector.json'), 'utf8')).replace(/^\uFEFF/, ''))
-    const { command, intervalSeconds = 30, timeoutSeconds = 20 } = raw
-    if (typeof command !== 'string' || !command.trim() || command.includes('\0') ||
-      !Number.isInteger(intervalSeconds) || intervalSeconds < 5 || intervalSeconds > 86400 ||
-      !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 300) throw new Error()
-    return { command, intervalSeconds, timeoutSeconds, error: '' }
-  } catch (error) {
-    if (error.code === 'ENOENT') return defaults
-    return { ...defaults, error: '本机采集配置读取失败，请检查 collector.json' }
-  }
-}
 
 // Stop the shell and its query process together. Killing just the shell can
 // leave stdout open indefinitely, blocking every later refresh and shutdown.
@@ -43,15 +28,20 @@ async function terminate(child) {
 
 // Do not pass command lines, stderr, parser exceptions or raw stdout to the
 // public API or logs. Only the documented inventory fields are public.
-function query(command, timeoutSeconds, signal) {
+function query({ command, executable, script, timeoutSeconds }, signal, trial = false) {
   return new Promise(resolve => {
-    const child = spawn(command, { shell: true, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'ignore'] })
+    const child = spawn(executable || command, executable ? [script] : [], {
+      shell: !executable, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let diagnostic = ''
+    child.stderr.on('error', () => {})
+    child.stderr.on('data', chunk => { if (diagnostic.length < 8192) diagnostic += chunk.toString().slice(0, 8192) })
     const chunks = []
     let bytes = 0, stopping, error = ''
     function stop(reason) {
       if (stopping) return
       error = reason
-      stopping = terminate(child).catch(() => {}).finally(() => child.stdout.destroy())
+      stopping = terminate(child).catch(() => {}).finally(() => { child.stdout.destroy(); child.stderr.destroy() })
     }
     const abort = () => stop('采集已停止')
     const timer = setTimeout(() => stop('采集超时'), timeoutSeconds * 1000)
@@ -67,11 +57,18 @@ function query(command, timeoutSeconds, signal) {
       clearTimeout(timer)
       signal.removeEventListener('abort', abort)
       await stopping
-      if (error || code !== 0) return resolve({ error: error || '采集命令执行失败' })
+      if (error) return resolve({ error })
+      if (code !== 0) {
+        const kind = diagnostic.match(/\b(SyntaxError|ReferenceError|TypeError|NameError|ModuleNotFoundError|MODULE_NOT_FOUND|PermissionError|EACCES|ENOENT)\b/)?.[1]
+        const line = script && diagnostic.split(path.basename(script)).slice(1).map(part => /^(?::|", line )(\d{1,7})/.exec(part)?.[1]).find(Boolean)
+        return resolve({ error: `采集命令执行失败（退出码 ${code ?? '未知'}${kind ? `，${kind}` : ''}${line ? `，第 ${line} 行` : ''}）` })
+      }
       try {
-        resolve({ rows: parseServers(Buffer.concat(chunks).toString('utf8')) })
-      } catch {
-        resolve({ error: '采集输出格式错误' })
+        const rows = parseServers(Buffer.concat(chunks).toString('utf8'), trial)
+        if (trial && !rows.some(row => row.cards)) return resolve({ error: '至少需要一台机器采集成功' })
+        resolve({ rows })
+      } catch (cause) {
+        resolve({ error: `采集输出格式错误：${cause.constructor === Error ? cause.message : '请检查节点和卡字段'}` })
       }
     })
   })
@@ -92,7 +89,7 @@ function merge(previous, rows, updatedAt) {
 export async function createCollector({ dir, logger = console, onSnapshot }) {
   let settings = await localSettings(dir)
   const file = path.join(dir, 'collector-snapshot.json')
-  let controller, checking, requested = false, due = false
+  let controller, checking, publishing, scriptVersion, requested = false, due = false
   let servers = [], updatedAt = null, attemptedAt = null, error = settings.error
   let running, timer, closing, dirty = false, savedAt = 0, ready = false
   let lastStarted = -Infinity, savedUpdate = null
@@ -126,16 +123,42 @@ export async function createCollector({ dir, logger = console, onSnapshot }) {
       Date.now() - Date.parse(updatedAt) > (2 * intervalSeconds + timeoutSeconds) * 1000
     return {
       configured: Boolean(command), intervalSeconds, timeoutSeconds, pending: Boolean(running || checking || due),
-      updatedAt, attemptedAt, error, stale,
+      updatedAt, attemptedAt, error, stale, scriptVersion,
       servers: stale ? servers.map(node => ({ ...node, stale: true })) : servers,
     }
   }
 
-  async function collect({ command, timeoutSeconds }, signal) {
-    const result = await query(command, timeoutSeconds, signal).catch(() => ({ error: '无法启动采集命令' }))
-    if (signal.aborted) return
+  async function collect(current, signal) {
+    const result = await query(current, signal).catch(() => ({ error: '无法启动采集命令' }))
+    if (!signal.aborted) await apply(result, current.scriptVersion)
+  }
+
+  // Use the validated sample immediately; never let a late old process
+  // overwrite it. Keep the regular schedule untouched on validation failure.
+  async function publish(candidate, commit) {
+    if (closing || publishing) throw fail('conflict', '采集服务忙，请重新读取')
+    publishing = (async () => {
+      const result = await query({ ...candidate, timeoutSeconds: Math.min(45, candidate.timeoutSeconds) }, new AbortController().signal, true)
+      if (result.error) throw fail('invalid-request', `试跑失败，未发布：${result.error}`)
+      if (closing) throw fail('conflict', '采集服务正在关闭')
+      const published = await commit()
+      controller?.abort()
+      await Promise.all([running, checking])
+      settings = published
+      clearTimeout(timer)
+      due = false
+      attemptedAt = now()
+      lastStarted = performance.now()
+      await apply(result, settings.scriptVersion)
+      if (!closing) schedule(settings.intervalSeconds * 1000)
+    })()
+    try { await publishing } finally { publishing = null; reload() }
+  }
+
+  async function apply(result, version) {
     error = result.error || ''
     if (!error) {
+      scriptVersion = version
       updatedAt = now()
       const next = merge(servers, result.rows, updatedAt)
       dirty ||= Date.now() - savedAt >= 300_000 || next.length !== servers.length || next.some((node, i) => {
@@ -161,8 +184,8 @@ export async function createCollector({ dir, logger = console, onSnapshot }) {
         const manual = requested
         requested = false
         const next = await localSettings(dir)
-        if (closing) return
-        if (next.command !== settings.command || next.intervalSeconds !== settings.intervalSeconds ||
+        if (closing || publishing) return
+        if (next.scriptVersion !== settings.scriptVersion || next.command !== settings.command || next.intervalSeconds !== settings.intervalSeconds ||
           next.timeoutSeconds !== settings.timeoutSeconds || next.error !== settings.error) {
           controller?.abort()
           settings = next
@@ -214,8 +237,8 @@ export async function createCollector({ dir, logger = console, onSnapshot }) {
     clearInterval(poll)
     clearTimeout(timer)
     controller?.abort()
-    closing ??= Promise.all([checking, running]).then(() => checkpoint(true))
+    closing ??= Promise.all([checking, running, publishing?.catch(() => {})]).then(() => checkpoint(true))
     return closing
   }
-  return { read, close }
+  return { read, close, publish }
 }

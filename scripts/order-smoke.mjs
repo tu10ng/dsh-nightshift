@@ -141,6 +141,43 @@ function checkMixed(tasks, entries) {
   assert.deepEqual(last.steps[1].dependsOn, ['observe'])
 }
 
+async function checkNightTime() {
+  const dir = path.join(root, 'reschedule-team')
+  await mkdir(dir)
+  const url = await listen(await createTeamServer({ dir, logger }))
+  const { api, nightly, prompts, service } = await machine(url, 'time-runner')
+  const member = await machine(url, 'time-member')
+  const settings = await api('nightly')
+  await api('nightly', { shared: { runner: settings.me, expectedVersion: settings.sharedVersion,
+    prepareAt: '', startAt: '22:00', deadlineAt: '23:00', machines: [] } })
+  await submit(member, second)
+  const { night } = await api('nightly', { action: 'prepare' })
+  assert.equal(night.stage, 'ready')
+  const edit = { action: 'reschedule', sessionId: night.sessionId, expectedStartAt: night.startAt,
+    expectedDeadlineAt: night.deadlineAt, startAt: at(25), deadlineAt: at(30) }
+  await api('nightly', { ...edit, deadlineAt: at(23) }, true)
+  await api('nightly', { ...edit, startAt: now }, true)
+  await api('nightly', { ...edit, sessionId: 'old' }, true)
+  const saved = await api('nightly', edit)
+  assert.deepEqual(saved.night.plan, night.plan)
+  assert.equal(saved.shared.startAt, '22:00')
+  assert.equal(saved.shared.deadlineAt, '23:00')
+  assert.equal((await member.api('nightly')).sharedNights[0].startAt, at(25))
+  await api('nightly', edit, true)
+  now = at(22)
+  await nightly.tick()
+  assert.equal(prompts.length, 0)
+  now = at(25)
+  await nightly.tick()
+  await nightly.tick()
+  assert.equal(prompts.length, 1)
+  assert.match(prompts[0].text, /01:00.*nightshift_begin/)
+  await api('nightly', { ...edit, expectedStartAt: at(25), expectedDeadlineAt: at(30), startAt: at(26) }, true)
+  await service.begin(night.sessionId)
+  assert.equal((await api('nightly')).night.stage, 'running')
+  console.log('PASS: rescheduled a confirmed night across midnight, skipped the old start and ran once beyond the original deadline')
+}
+
 async function checkAnalysisClock() {
   const dir = path.join(root, 'clock-team')
   await mkdir(dir)
@@ -424,6 +461,8 @@ try {
   now = at(48 + 16)
   await checkRouterPreparation()
   await checkAnalysisClock()
+  now = at(16)
+  await checkNightTime()
 } finally {
   Date.now = realNow
   for (const close of cleanup.reverse()) await close()

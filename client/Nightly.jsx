@@ -672,6 +672,34 @@ function dated(at) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hhmm(at)}`
 }
 
+function NightTimeEditor({ night, now, busy, act, connectionId }) {
+  const [draft, setDraft] = React.useState(null)
+  const input = at => at ? dated(at).replace(' ', 'T') : ''
+  if (!draft) return <button type="button" className="nw-link" disabled={Boolean(busy)} onClick={() => setDraft({
+    expectedStartAt: night.startAt ?? null, expectedDeadlineAt: night.deadlineAt ?? null,
+    start: input(night.startAt), deadline: input(night.deadlineAt),
+  })}>修改本次时间</button>
+  const startAt = draft.start ? Date.parse(draft.start) : null
+  const deadlineAt = draft.deadline ? Date.parse(draft.deadline) : null
+  const changed = startAt !== draft.expectedStartAt || deadlineAt !== draft.expectedDeadlineAt
+  const error = draft.expectedStartAt !== (night.startAt ?? null) || draft.expectedDeadlineAt !== (night.deadlineAt ?? null) ? '时间已被修改，请取消后重新打开'
+    : draft.start && !(startAt > now) ? '请选择未来的开跑时间'
+    : draft.deadline && !(deadlineAt > (startAt ?? now)) ? '截止时间必须晚于开跑时间和当前时间' : ''
+  return <form className="nw-row" style={{ flexBasis: '100%', flexWrap: 'wrap' }} onSubmit={async event => {
+    event.preventDefault()
+    if (!changed || error || busy) return
+    const saved = await act('reschedule', { action: 'reschedule', connectionId, sessionId: night.sessionId,
+      expectedStartAt: draft.expectedStartAt, expectedDeadlineAt: draft.expectedDeadlineAt, startAt, deadlineAt })
+    if (saved) setDraft(null)
+  }}>
+    <label>本次开跑 <input type="datetime-local" className="nw-input" style={{ width: 'auto' }} value={draft.start} disabled={Boolean(busy)} onChange={e => setDraft({ ...draft, start: e.target.value })} /></label>
+    <label>本次截止 <input type="datetime-local" className="nw-input" style={{ width: 'auto' }} value={draft.deadline} disabled={Boolean(busy)} onChange={e => setDraft({ ...draft, deadline: e.target.value })} /></label>
+    <button className="nw-btn nw-btn-primary" type="submit" disabled={!changed || Boolean(error || busy)}>保存本次时间</button>
+    <button className="nw-btn" type="button" disabled={Boolean(busy)} onClick={() => setDraft(null)}>取消</button>
+    {error ? <span className="nw-warn-text" role="alert">{error}</span> : <span className="nw-dim">开跑留空{night.stage === 'ready' ? '需手动开始' : '则确认后立即开始'}，截止留空不限。仅影响本次。</span>}
+  </form>
+}
+
 function NightCard({ night, data, act, busy, now, openSession, sessionLabel, servers, current, mine }) {
   const plan = night.plan
   const base = night.prPool ?? night
@@ -708,7 +736,7 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         saving={Boolean(busy)}
         onChange={({ machines, machineCards }) => act('adjust:machines', { action: 'adjust', machines, machineCards })}
       /> : null}
-      {expired && abandonable ? <p className="nw-warn-text">已过截止时间，不能开跑。放弃后可重新设置时间。</p> : null}
+      {expired && abandonable ? <p className="nw-warn-text">已过截止时间，不能开跑。{!night.startedAt ? '可在上方修改本次时间。' : null}</p> : null}
       {night.problems.length && !night.updating ? (
         <div className="nw-alert nw-alert-warn" role="alert"><span>{running ? '计划还没照你的调整改好' : '还不能确认'}：{night.problems.join('；')}。</span></div>
       ) : null}
@@ -764,14 +792,14 @@ function NightCard({ night, data, act, busy, now, openSession, sessionLabel, ser
         {night.stage === 'review' && current ? (
           <button type="button" className="nw-btn nw-btn-primary" disabled={Boolean(blocked) || Boolean(busy)} title={blocked || (startsNow ? '确认后马上开始' : '确认后到点自动开跑')} onClick={async () => {
             const view = await act('confirm', { action: 'confirm', planId: plan.id })
-            if (view && startsNow) await act('start', { action: 'start' })
+            if (view && startsNow) await act('start', { action: 'start', sessionId: night.sessionId, expectedStartAt: night.startAt ?? null })
           }}>
             {busy === 'confirm' || busy === 'start' ? <span className="nw-spin" aria-hidden="true" /> : null}
             {startsNow ? '确认并现在开始' : '确认计划'}
           </button>
         ) : null}
         {night.stage === 'ready' && current && !night.startedAt && !night.dropped ? (
-          <ConfirmButton small={false} question="现在就开始这次夜航？" confirmLabel="开始" busy={busy === 'start'} disabled={Boolean(blocked)} onConfirm={() => act('start', { action: 'start' })}>
+          <ConfirmButton small={false} question="现在就开始这次夜航？" confirmLabel="开始" busy={busy === 'start'} disabled={Boolean(blocked)} onConfirm={() => act('start', { action: 'start', sessionId: night.sessionId, expectedStartAt: night.startAt ?? null })}>
             现在开始
           </ConfirmButton>
         ) : null}
@@ -1046,8 +1074,11 @@ function TeamOrders({ data, night, orders, incoming, now, mine, setMine, history
     <section className="nw-card nw-night nw-board">
       <div className="nw-board-meta">
         {status ? <Badge tone={status.tone}>{status.label}</Badge> : null}
-        <strong>{start ? `${dated(start)} 开跑` : night?.run ? `${dated(night.run.startedAt)} 开跑` : '手动开跑'}</strong>
+        {night?.stage === 'ready' && start && !night.startedAt && !night.missed ? null : <strong>{start ? `${dated(start)} 开跑` : night?.run ? `${dated(night.run.startedAt)} 开跑` : '手动开跑'}</strong>}
         {untilAt ? <span>截止 {untilAt}</span> : null}
+        {!history && data.live && night === data.night && (data.isRunner || !data.shared.runner) && !night.startedAt && !night.run && !night.dropped ? (
+          <NightTimeEditor key={night.sessionId} night={night} now={now} busy={props.busy} act={props.act} connectionId={data.connectionId} />
+        ) : null}
         {!history ? <span>执行机 {data.shared.runner || '未指定'}</span> : null}
         <span className="nw-dim nw-push">{new Set(groups.map(row => row.submitter)).size} 人提交 · {groups.length} 份作业单 · {allTasks.length} 项任务</span>
       </div>
@@ -1118,11 +1149,11 @@ function Settings({ data, act, busy, servers, onClose, regression }) {
       </div>
 
       <div className="nw-set-row">
-        <span className="nw-set-label">时间</span>
+        <span className="nw-set-label">每日默认时间</span>
         <div className="nw-set-value">
           <label className="nw-set-inline">截止 <input className="nw-input" type="time" value={form.deadlineAt ?? ''} onChange={event => set({ deadlineAt: event.target.value })} />（开跑后首次到点，留空不限）</label>
           <label className="nw-set-inline">每天 <input className="nw-input" type="time" value={form.startAt} onChange={event => set({ startAt: event.target.value })} /> 开跑</label>
-          <p className="nw-hint">按执行机本地时间开跑，留空由执行机手动开始。各作业单的机器和卡由提交人选择。</p>
+          <p className="nw-hint">按执行机本地时间开跑，留空由执行机手动开始。不影响已生成的计划。要改期，请在执行机的夜航看板点「修改本次时间」。</p>
         </div>
       </div>
 

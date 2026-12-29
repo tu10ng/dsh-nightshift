@@ -78,7 +78,6 @@ export async function teamHttp({ dir, domains, logger, updates }) {
     const queue = domain === 'custom' ? 'servers' : ['settings', 'submissions'].includes(domain) ? 'ledger' : domain
     const work = (queues.get(queue) ?? Promise.resolve()).then(() => {
       if (domain === 'members') return members.manage(action, user)
-      if (domain === 'custom') return domains.custom(action, args, user, req.headers.authorization)
       return domains[domain](action, args, user)
     })
     const clear = () => { if (queues.get(queue) === tail) queues.delete(queue) }

@@ -64,15 +64,9 @@ docker run --name nightwatch -p 127.0.0.1:3191:3191 -v nightwatch-data:/data nig
 
 夜班 Router 加载 `environment` 后，通过 `nightshift_custom_list/read/save` 发现、读取和保存整份文本。`server.dashboard` 是现有团队拓扑的坐标与连线，仍按原团队权限操作；个人隐藏、使用登记、环境规则和页面渲染不在其中。保存带连接和版本，页面拖动或其他人先保存后须重读合并。
 
-`server.collector` 默认拒绝读写。授权等同于允许以采集账号执行代码，只给可信维护者，使用低权限服务账号。先把脚本内的秘密移到服务机的独立凭证存储，脚本原文会进入 Router 会话。每位维护者在可信终端单独生成一对值，不要在对话里粘贴 token：
+`server.collector` 由团队共同维护，无需个人凭证。在 Server 本机的 `collector.json` 保留 `command` 等字段，增加 `"teamScript": "D:/Nightwatch/local/status.py"`，指定命令实际使用的现有脚本（绝对路径、非链接、UTF-8、最多 256 KiB）。移除该字段即关闭后续团队读写，不影响本机定时采集。旧 `remote` 配置不会自动转为全员开放。
 
-```sh
-node -e "const c=require('node:crypto'),token=c.randomBytes(32).toString('hex'); console.log({token,digest:c.createHash('sha256').update(token).digest('hex')})"
-```
-
-1. 管理员在上述 `collector.json` 保留原 `command` 等字段，增加 `"remote":{"script":"D:/Nightwatch/local/status.py","maintainers":{"张三":"替换为 digest"}}`。路径必须指向命令实际使用的现有普通脚本（绝对路径，非链接，UTF-8，最多 256 KiB），目录仅允许运维账号写入。不会自动解析或改写命令。
-2. 维护者在本机 `team-connection.json` 同目录创建仅本人可读的 `custom-access.json`：`{"url":"https://team.example.org","user":"张三","token":"替换为 token"}`。地址和用户名照抄本机连接。插件只向匹配地址的 HTTPS 或本机回环 HTTP（127.0.0.1、[::1]）发送凭证。远程部署需用 HTTPS 反向代理，转发 Authorization 且不记录其值，限制后端明文端口的访问。
-3. 保存只校验文本，不执行试跑；下一次定时采集调用新脚本，核对现场刷新时间和结果。移除该用户名或整个 `remote` 即撤销后续访问，不回滚已保存脚本。未启用时原本机采集不变。
+**开启前请限制团队接口只对可信成员可达。** 团队用户名不作身份认证，任何能访问接口的人都可以读取和改写脚本，代码会以采集账号权限执行。使用低权限账号和受保护的网络连接，脚本中不要放秘密。保存仅校验文本，不试跑；下一轮采集后核对刷新时间和结果。
 
 ### 采集输出
 

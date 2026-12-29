@@ -1,29 +1,26 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { chmod, lstat, readFile, unlink, writeFile } from 'node:fs/promises'
 import { renameRetry } from '../lib/atomic.js'
 import path from 'node:path'
 import { fail } from '../lib/model.js'
 
 const limit = 256 * 1024
-const denied = () => fail('forbidden', '采集脚本远程维护未开启或凭证无效，请联系 Server 管理者')
+const denied = () => fail('forbidden', '未开启团队维护，请在 Server 本机采集配置中指定 teamScript 绝对路径')
 
 // The operator selects one existing script. Never infer paths from shell commands.
 export function collectorScript({ dir }) {
   return {
-    id: 'server.collector', title: '服务器环境采集脚本', type: 'script', description: '仅授权维护者；修改后由 Server 定时执行',
+    id: 'server.collector', title: '服务器环境采集脚本', type: 'script', description: '团队共同维护；修改后由 Server 定时执行',
     instructions: '完整 UTF-8 源码，最多 256 KiB，保留原语言和入口，不写凭证。标准输出末行 JSON 数组 [{name,cards:[{label,free,note}]}]，最多 100 台、每台 1–64 张卡。free 必须为布尔值，note 最多 300 字，失败节点返回 {name,error:true}。不改变本机命令。保存即发布，须先取得用户对具体改动的确认。',
     saved: '脚本已保存，下一轮采集使用。仅检查文本格式，未试跑，请核对后续现场。',
-    async open(user, authorization) {
+    async open() {
       let settings
       try {
         settings = JSON.parse((await readFile(path.join(dir, 'collector.json'), 'utf8')).replace(/^\uFEFF/, ''))
       } catch { throw denied() }
-      const { script, maintainers } = settings?.remote ?? {}
-      const digest = maintainers && Object.hasOwn(maintainers, user) && maintainers[user]
-      const token = /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1]
-      if (!token || typeof digest !== 'string' || !/^[a-f0-9]{64}$/i.test(digest) ||
-        !timingSafeEqual(createHash('sha256').update(token).digest(), Buffer.from(digest, 'hex')) ||
-        typeof script !== 'string' || !path.isAbsolute(script)) throw denied()
+      // A previously restricted remote.script must not silently become team-wide.
+      const script = settings?.teamScript
+      if (typeof script !== 'string' || !path.isAbsolute(script)) throw denied()
       const info = await lstat(script).catch(() => null)
       if (!info?.isFile() || info.size > limit) throw fail('invalid-request', '需指定现有的普通脚本文件，最大 256 KiB')
       const bytes = await readFile(script)

@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { createTeamClient } from '../lib/team-client.js'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { createHash, randomBytes } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -279,28 +278,34 @@ try {
     await post('layout', { layoutVersion: topology.layoutVersion, positions: [{ machine: '194', x: 20, y: 10 }] })
     await assert.rejects(a.tool('custom_save', stale), /重新读取/)
     const id = 'server.collector'
-    await assert.rejects(read(id), /凭证/)
-    const token = randomBytes(32).toString('hex')
+    await assert.rejects(read(id), /teamScript/)
     const original = await readFile(config, 'utf8')
-    const remote = { script, maintainers: { 张三: createHash('sha256').update(token).digest('hex') } }
-    await writeFile(config, JSON.stringify({ ...JSON.parse(original), remote }))
-    await assert.rejects(read(id), /凭证/)
-    await writeFile(path.join(root, 'alice', 'nightshift', 'custom-access.json'), JSON.stringify({ url, user: '张三', token }))
+    await writeFile(config, JSON.stringify({ ...JSON.parse(original), remote: { script } }))
+    await assert.rejects(read(id), /teamScript/)
+    await writeFile(config, JSON.stringify({ ...JSON.parse(original), teamScript: script }))
+    const peer = await createTeamClient({ dir: path.join(root, 'bob', 'nightshift'), logger })
+    assert.equal(peer.view().user, 'bob')
+    const peerRead = () => peer.call('custom', 'read', { id })
+    const before = await peerRead()
     const source = await read(id)
     assert.equal(source.content, await readFile(script, 'utf8'))
     await assert.rejects(a.tool('custom_save', { ...source, content: ' ' }), /非空/)
     const content = source.content.replace('busy', 'updated by Router')
     await a.tool('custom_save', { ...source, content })
     assert.equal(await readFile(script, 'utf8'), content)
-    await assert.rejects(a.tool('custom_save', source), /重新读取/)
+    await assert.rejects(peer.call('custom', 'save', before), { code: 'conflict' })
+    const latest = await peerRead()
+    assert.equal(latest.content, content)
+    await peer.call('custom', 'save', { id, version: latest.version, content: content.replace('updated by Router', 'updated by peer') })
+    assert.match((await read(id)).content, /updated by peer/)
     await writeFile(config, original)
-    await assert.rejects(a.tool('custom_save', source), /凭证/)
+    await assert.rejects(a.tool('custom_save', source), /teamScript/)
     const listenPort = server.address().port
     await close(server)
     server = await createTeamServer(options)
     await listen(server, listenPort)
     const refreshed = await snapshot()
-    assert.equal(refreshed.servers[0].cards[0].note, 'updated by Router')
+    assert.equal(refreshed.servers[0].cards[0].note, 'updated by peer')
     assert.equal(refreshed.topology.positions[0].x, 20)
   }
   await assert.rejects(a.tool('capabilities', { load: ['unknown'] }), /可选能力/)

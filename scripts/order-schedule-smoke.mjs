@@ -47,5 +47,20 @@ assert.deepEqual(starts(plan([right, later, task('long', ['0'], 1, { limitMinute
 assert.deepEqual(starts(plan([right, later, task('short', ['0'], 1)])), [0, 10, 0])
 const otherFeature = { ...left, inputs: { 主机: 'A' }, orderPool: { ...left.orderPool, machineFeature: '主机' } }
 assert.deepEqual(starts(plan([otherFeature, overlap])), [0, 10])
-assert.deepEqual(starts(plan([task('one', null, 1), task('two', null, 2), whole])), [0, 0, 10])
+const one = task('one', null, 1)
+const two = task('two', null, 2)
+assert.deepEqual(starts(plan([one, two, whole])), [0, 10, 20])
+assert.deepEqual(starts(plan([left, one])), [0, 10])
+assert.deepEqual(starts(plan([one, left])), [0, 10])
+const known = { ...one, totalCards: { A: 3 } }
+assert.deepEqual(starts(plan([known, two, whole])), [0, 0, 10])
+assert.deepEqual(starts(plan([left, known, right])), [0, 0, 10])
+assert.deepEqual(starts(plan([known, { ...two, totalCards: { A: 2 } }])), [0, 10])
+assert.deepEqual(plan([known]).lanes[0].gaps, [{ from: 0, to: 10 * minute, cards: 2 }])
+const full = ['189', '234'].flatMap(name => [60, 40].map(limitMinutes => ({
+  id: `${name}-${limitMinutes}`, inputs: { 机器: name }, dependsOn: [], limitMinutes,
+  cards: { [name]: 8 }, totalCards: { [name]: 8 },
+})))
+assert.deepEqual(starts(plan(full)), [0, 60, 0, 60])
+assert.deepEqual(starts(plan(full.map(({ totalCards, ...old }) => old))), [0, 60, 0, 60])
 console.log('PASS: per-order card sets, overlap, matching, assigned cards, PR isolation, dependencies and whole machines')

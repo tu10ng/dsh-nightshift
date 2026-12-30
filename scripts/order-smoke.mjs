@@ -98,7 +98,9 @@ async function submit(member, order, entries = []) {
     dependsOn.push(id)
   }
   await service.saveTask(sessionId, { ...temporary, dependsOn })
-  await service.schedule(sessionId, { task: temporary.id, machines: ['194'], cards: { 194: 1 } })
+  const placement = { task: temporary.id, machines: ['194'], cards: { 194: 1 } }
+  await assert.rejects(service.schedule(sessionId, { ...placement, totalCards: { 195: 8 } }), /totalCards/)
+  await service.schedule(sessionId, { ...placement, totalCards: { 194: 8 } })
   await service.planDone(sessionId, {})
   const state = () => api(`state?sessionId=${sessionId}`)
   const before = await state()
@@ -375,6 +377,7 @@ try {
   const parallel = tasks.find(task => task.orderTitle === second.title)
   assert.deepEqual(base.orderPool.machineCards, first.machineCards)
   assert.deepEqual(parallel.orderPool.machineCards, second.machineCards)
+  assert.deepEqual(parallel.totalCards, { 194: 8 })
   const { bars } = scheduleOf(tasks, { night, origin: now })
   const bar = task => bars.find(item => item.task.id === task.id)
   assert.equal(bar(base).start, bar(parallel).start)

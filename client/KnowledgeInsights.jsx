@@ -62,13 +62,12 @@ export function KnowledgeInsights({ page, personal, editing = false }) {
     <summary>
       <strong>AI 阅读</strong> · {mode} · {length} 字
       {script && <span> · 源码按需</span>}
-      {pinned && length > 8000 && <span className="nw-insight-warning"> · 超过常驻规定合计 8000 字的上限</span>}
       {missing.length > 0 && <span className="nw-insight-warning"> · 个人配置缺 {missing.length} 项</span>}
       {names.length > 0 && !missing.length && <span> · 个人配置 {names.length} 项</span>}
     </summary>
     <style>{CSS}</style>
     <div className="nw-insight-body">
-      {pinned ? <p>每轮都带入完整正文，压缩后也会补回。所有常驻规定合计最多 8000 字。</p> : <>
+      {pinned ? <p>每轮都带入完整正文，压缩后也会补回。</p> : <>
         <p>默认只读 Markdown 大纲。知道章节名或编号时，可以直接读取对应内容。</p>
         {sections.length > 0 && <ol>{sections.map(section => <li key={section.number} style={{ paddingLeft: section.depth * 14 }}>
           <span>{section.number} {section.title}</span><small>{section.size} 字</small>

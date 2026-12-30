@@ -329,6 +329,8 @@ try {
   await a.api('servers', { connectionId: alice.connectionId, action: 'release', id: overlap.claim.id })
   assert.equal((await post('history', { machine: '194', user: '张三' })).total, 1)
   const note = '隔离验证'
+  const longRule = '规'.repeat(7999) + '尾'
+  await a.api('knowledge', { action: 'save', path: '常驻/长规则', body: longRule })
   const page = await a.api('knowledge', { action: 'save', path: '常驻/test', title: 'Rule', description: note, body: 'first rule', note })
   const edit = { action: 'save', entry: page.id, expected: page.updatedAt, note }
   const question = { connectionId: alice.connectionId, entry: page.id, expected: page.updatedAt, selection: 'first rule', action: 'explain' }
@@ -342,6 +344,7 @@ try {
   assert.deepEqual((await a.api('knowledge/links?id=常驻/test')).sources, [])
   await a.api('action', { action: 'enter', sessionId: 'alice' })
   assert.match(a.memory(), /first rule/)
+  assert.ok(a.memory().includes(longRule))
   const statusLine = (await a.tool('server_status', { machines: ['194'] })).split('\n').find(line => line.startsWith('194：'))
   assert.match(statusLine, /有负载（无采集署名或服务声明）.*现场空闲/)
   assert.doesNotMatch(statusLine, /bob/)

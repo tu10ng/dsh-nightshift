@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createTeamServer } from '../server/index.js'
@@ -59,7 +59,44 @@ try {
   const jobs = ['job-a', 'job-b', 'job-c', 'job-d'].map((id, i) => ({ id, conditions: [{ name: '服务', value: String(i) }], doc: i === 1 ? '[[部署]]' : '' }))
   const goals = [{ doc: '[[部署]]', when: [{ name: '服务', values: ['2'] }] }]
   assert.deepEqual(knowledgeLinks(saved.id, [{ ...saved, body: '[作业](job:job-a)' }], { jobs, goals }).jobs.map(job => job.id), ['job-a', 'job-b', 'job-c'])
-  console.log('Knowledge links, matching snippets and verified version sources passed')
+  // The page and Router share the same team data; old aliases stay searchable.
+  const legacy = await knowledge.change({ action: 'save', path: '旧路径', title: '老标题', description: '旧检索词', body: '旧内容' })
+  await knowledge.save({ entry: legacy.id, body: '新内容' })
+  assert.equal((await knowledge.search('旧检索词'))[0].title, '老标题')
+  const doc = await knowledge.change({ action: 'save', path: '服务/部署', body: '## 环境\n### 网卡\n网段甲\n## 网络\n### 网卡\n网段乙' })
+  const [hit] = await knowledge.search('网段乙')
+  assert.equal(hit.hits[0].number, '2.1')
+  assert.equal(hit.hits[0].name, '网络 > 网卡')
+  const snapshot = await knowledge.snapshot('run-search')
+  assert.deepEqual((await snapshot.search('网段乙'))[0].hits, hit.hits)
+  const moved = await knowledge.save({ entry: doc.id, path: '服务/新部署' })
+  assert.equal(moved.title, '新部署')
+  assert.equal((await knowledge.page(moved.id, doc.updatedAt)).body, doc.body)
+  const notes = '## 示例\n```sh\npython check.py\n```'
+  await knowledge.save({ entry: script.id, body: notes })
+  const oldScript = await knowledge.page(script.id)
+  assert.equal(oldScript.title, 'check.py')
+  assert.equal(oldScript.body, notes)
+  assert.equal(oldScript.code, 'print(123)\n')
+  const file = path.join(root, 'check.py')
+  await writeFile(file, 'print(456)\n')
+  await assert.rejects(knowledge.save({ file, body: '检查' }), /已经用了文件名/)
+  const folder = 'scripts/部署'
+  const incoming = await knowledge.save({ path: `${folder}/probe.py`, file, body: '检查' })
+  assert.equal(incoming.title, 'probe.py')
+  assert.equal(await readFile(incoming.file, 'utf8'), 'print(456)\n')
+  const renamed = await knowledge.save({ entry: incoming.id, path: `${folder}/verify.py` })
+  assert.equal(renamed.title, 'verify.py')
+  await assert.rejects(readFile(incoming.file), { code: 'ENOENT' })
+  const recovered = await knowledge.change({ action: 'restore', entry: renamed.id, version: incoming.updatedAt, expected: renamed.updatedAt })
+  assert.equal(recovered.file, renamed.file)
+  const auto = await knowledge.save({ file: renamed.file, body: '自动路径' })
+  assert.equal(auto.id, 'scripts/verify.py')
+  assert.equal(await readFile(auto.file, 'utf8'), 'print(456)\n')
+  const fromPage = await knowledge.change({ action: 'save', path: 'scripts/示例.sh', body: '示例', code: 'echo yes' })
+  assert.equal(fromPage.title, '示例.sh')
+  assert.equal(await readFile(fromPage.file, 'utf8'), 'echo yes\n')
+  console.log('Knowledge links, sources, section search, moves, legacy aliases and script paths passed')
 } finally {
   if (server?.listening) await close()
   if (path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('nightwatch-links-')) await rm(root, { recursive: true, force: true })

@@ -82,9 +82,15 @@ function jump(root, anchor) {
   heading?.scrollIntoView({ block: 'start' })
 }
 
+export function articleName(page) {
+  const leaf = (page.path ?? page.id ?? '').trim().split('/').at(-1).trim()
+  return (page.script || page.code != null) && page.title ? page.title : leaf || page.title || ''
+}
+
 // Only render known Markdown tokens. Neither document HTML nor a link protocol
 // supplied by a teammate is ever passed directly to the browser's HTML parser.
 function documentView({ page, tokens, personalMode, personal, query, matchIndex, onOpen, onReference, root }) {
+  const name = articleName(page)
   const headings = []
   let count = 0
   const search = query?.trim()
@@ -152,13 +158,14 @@ function documentView({ page, tokens, personalMode, personal, query, matchIndex,
       return <React.Fragment key={i}>{link(`knowledge:${path}`, path, markedText(display(path)))}</React.Fragment>
     })
   }
+  const headingLabel = tokens => tokens.map(item => item.tokens ? headingLabel(item.tokens) : item.text ?? '').join('')
   const render = (list, inLink = false) => list.map((item, i) => <React.Fragment key={i}>{token(item, inLink)}</React.Fragment>)
   function token(t, inLink) {
     const sub = () => render(t.tokens, inLink)
     switch (t.type) {
       case 'heading': {
         const Tag = `h${t.depth}`
-        const index = headings.push({ depth: t.depth, label: display(t.text) }) - 1
+        const index = headings.push({ depth: t.depth, label: display(headingLabel(t.tokens) || t.text) }) - 1
         return <Tag data-nw-heading={index}>{sub()}</Tag>
       }
       case 'text': return t.tokens ? sub() : inLink ? markedText(display(t.text)) : inline(t.text)
@@ -186,7 +193,8 @@ function documentView({ page, tokens, personalMode, personal, query, matchIndex,
     }
   }
   const content = <article ref={root} className="nw-article-content">
-    <h1>{markedText(display(page.title || ''))}</h1>
+    {name && !(tokens[0]?.depth === 1 && tokens[0].text === name) && <h1>{markedText(display(name))}</h1>}
+    {page.title && page.title !== name && <p className="nw-dim">原题：{markedText(display(page.title))}</p>}
     {page.description && <p className="nw-article-summary">{markedText(display(page.description))}</p>}
     {render(tokens)}
     {page.code != null && block(page.code, page.title?.split('.').pop())}

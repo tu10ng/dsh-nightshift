@@ -3,7 +3,6 @@
 .nw-write .nw-row, .nw-revisions .nw-row { flex-wrap: wrap; }
 .nw-write-bar { position: sticky; top: 0; z-index: 4; background: var(--nw-bg); padding: 8px 0; border-bottom: 1px solid var(--nw-line); }
 .nw-write-bar > strong, .nw-write-code strong { margin-right: auto; }
-.nw-write-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); gap: 8px; }
 .nw-write .nw-input { width: 100%; box-sizing: border-box; }
 .nw-write .nw-editor-grid .nw-article { top: 54px; }
 .nw-write-code { min-width: 0; overflow-wrap: normal; }

@@ -153,13 +153,22 @@ function TextEditor({ label, value, language, disabled, onChange }) {
 function recover(key, initial) {
   try {
     const stored = key && JSON.parse(localStorage.getItem(key))
-    if (stored?.entry === initial.entry && stored && Boolean(stored.script) === Boolean(initial.script) && typeof stored.path === 'string') return stored
+    if (stored?.entry === initial.entry && stored && Boolean(stored.script) === Boolean(initial.script) && typeof stored.path === 'string') {
+      if (!initial.entry && stored.script && stored.title) {
+        stored.path = stored.path.slice(0, stored.path.lastIndexOf('/') + 1) + stored.title
+        delete stored.title
+      }
+      return stored
+    }
   } catch { /* storage can be unavailable */ }
   return initial
 }
 
 export function Editor({ initial, busy, onSave, onCancel, connectionId, personal, links }) {
-  const key = connectionId && `nw:knowledge:draft:${JSON.stringify([connectionId, initial.entry ?? null, Boolean(initial.script)])}`
+  // Keep the existing draft keys for edits and root creation. A folder's
+  // “new” action must not reopen an unrelated draft from another directory.
+  const folder = !initial.entry && initial.path && initial.path !== 'scripts/' ? initial.path : null
+  const key = connectionId && `nw:knowledge:draft:${JSON.stringify([connectionId, initial.entry ?? folder, Boolean(initial.script)])}`
   const [draft, setDraft] = React.useState(() => recover(key, initial))
   const [recovered] = React.useState(draft !== initial)
   const [preview, setPreview] = React.useState(true)
@@ -171,12 +180,19 @@ export function Editor({ initial, busy, onSave, onCancel, connectionId, personal
   const update = (name, value) => setDraft(previous => ({ ...previous, [name]: value }))
   const source = draft.source ?? {}
   const pending = Boolean(latest && latest.updatedAt !== draft.expected)
-  const missing = ['path', 'title', 'description', 'body', ...(draft.script ? ['code'] : [])].filter(name => !draft[name]?.trim())
-  const problem = missing.length ? `还需填写：${missing.map(name => ({ path: '路径', ...fields })[name]).join('、')}`
+  const leaf = draft.path.trim().split('/').at(-1).trim()
+  const filename = draft.entry && leaf === draft.entry.split('/').at(-1) ? initial.title : leaf
+  const missing = ['path', 'body', ...(draft.script ? ['code'] : [])].filter(name => !draft[name]?.trim())
+  const problem = !leaf ? (draft.script ? '请填写带后缀的脚本文件名' : '请填写条目名')
+    : draft.script && !/\.\w+$/.test(filename) ? '脚本路径需包含文件后缀，如 .py 或 .sh'
+    : missing.length ? `还需填写：${missing.map(name => ({ path: '路径', ...fields })[name]).join('、')}`
     : draft.path.trim().startsWith('scripts/') !== Boolean(draft.script) ? '脚本必须且只能在 scripts/ 下'
       : draft.source && (!source.runId?.trim() || !source.taskId?.trim()) ? '请补全来源的执行和任务 ID，或清除来源'
         : pending ? '请先核对团队最新版本' : ''
-  const deferred = React.useDeferredValue(draft)
+  const deferred = React.useDeferredValue(React.useMemo(() => ({
+    ...draft, title: draft.script ? filename : initial.title === initial.entry?.split('/').at(-1) ? leaf : initial.title,
+    description: initial.description,
+  }), [draft, initial, filename, leaf]))
   React.useLayoutEffect(() => {
     if (!dirty) return
     try {
@@ -204,7 +220,6 @@ export function Editor({ initial, busy, onSave, onCancel, connectionId, personal
     setError('')
     try { setLatest(await readPage(initial.entry)) } catch (cause) { setError(cause.message) } finally { setChecking(false) }
   }
-  const field = (name, label, placeholder) => <label>{label}<input className="nw-input" placeholder={placeholder} spellCheck={false} value={draft[name] ?? ''} onChange={event => update(name, event.target.value)} /></label>
   const updateSource = event => {
     const raw = event.target.value.trim()
     const split = raw.indexOf('/')
@@ -242,13 +257,14 @@ export function Editor({ initial, busy, onSave, onCancel, connectionId, personal
     </section>}
     <div className={preview ? 'nw-editor-grid' : ''}>
       <fieldset disabled={busy} className="nw-editor">
-        <div className="nw-write-pair">{field('path', '路径', draft.script ? 'scripts/check' : '目录/条目名')}{field('title', draft.script ? '脚本文件名' : '标题', draft.script ? 'check.py' : '')}</div>
-        <span className="nw-hint">{draft.script ? '路径为 scripts/名称（不带后缀），标题为带后缀的文件名。' : '路径用 / 分目录，改路径可移动条目。常驻/ 下的规定会进入每轮上下文。'}</span>
-        {field('description', '说明', '什么时候使用这个条目')}
+        <label>路径<input className="nw-input" placeholder={draft.script ? 'scripts/check.py' : '目录/条目名'} spellCheck={false} value={draft.path} onChange={event => update('path', event.target.value)} /></label>
+        <span className="nw-hint">{draft.script
+          ? filename !== leaf ? `沿用原脚本文件名 ${filename}。改名时请在路径中写完整文件名。` : '放在 scripts/ 下，路径包含文件后缀，如 scripts/部署/check.py。'
+          : '路径最后一段是条目名，用 / 分目录。常驻/ 下的规定会进入每轮上下文。'}</span>
         <KnowledgeInsights page={deferred} personal={personal} editing />
         <TextEditor label={draft.script ? '使用方法 · Markdown' : '正文 · Markdown'} language="markdown" value={draft.body} disabled={busy} onChange={text => update('body', text)} />
         <span className="nw-hint">关联：[[条目路径]] · [作业名](job:ID) · [执行记录](run:ID)</span>
-        {draft.script && <TextEditor label="源码" language={draft.title?.split('.').pop().toLowerCase()} value={draft.code} disabled={busy} onChange={text => update('code', text)} />}
+        {draft.script && <TextEditor label="源码" language={filename?.split('.').pop().toLowerCase()} value={draft.code} disabled={busy} onChange={text => update('code', text)} />}
         <details><summary>本次修改的执行来源{draft.source ? ` · ${source.runId ?? ''} / ${source.taskId ?? ''}` : '（可选）'}</summary>
           <label>执行 ID / 任务 ID<input className="nw-input" placeholder="从历史任务卡「复制来源」后粘贴 runId/taskId" value={(source.runId ?? '') + (source.taskId == null ? '' : '/' + source.taskId)} onChange={updateSource} /></label>
           {draft.source && <label>经验原文（可选）<textarea className="nw-input" rows={2} value={source.lesson ?? ''} onChange={event => update('source', { ...source, lesson: event.target.value || undefined })} /></label>}

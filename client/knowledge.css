@@ -21,6 +21,7 @@
 .nw-tree button:hover, .nw-related:hover:not(:disabled) { background: var(--nw-layer); }
 .nw-tree button[aria-current] { background: color-mix(in srgb, var(--nw-brand) 10%, transparent); color: var(--nw-brand); box-shadow: inset 2px 0 var(--nw-brand); }
 .nw-tree strong { font-weight: 550; }
+.nw-tree .nw-create-in-folder { color: var(--nw-brand); font-size: 12px; }
 .nw-tree small { display: block; }
 .nw-tree button span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; margin-top: 2px; }
 .nw-tree mark, .nw-reading-start mark { background: color-mix(in srgb, var(--nw-warn) 32%, transparent); color: inherit; }

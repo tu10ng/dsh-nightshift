@@ -355,6 +355,28 @@ try {
   await a.tool('capabilities', { load: ['knowledge', 'environment'] })
   assert.match(a.prompt(), /知识维护：/)
   assert.ok(a.visible().includes('nightshift_knowledge_save'))
+  {
+    // Create through the Router and use the same addresses from search and read.
+    const entry = '订单/回调'
+    const body = ['先检查版本', '## 旧版', '### 重试', '旧策略', '## 新版', '### 重试', '间隔43秒', '```sh', '# 不是真标题', '```', '###### 例外', '只试一次'].join('\n')
+    await a.tool('knowledge_save', { path: entry, body })
+    const read = sections => a.tool('knowledge_read', { entry, sections })
+    const outline = await read(undefined)
+    assert.match(outline, /0 前言[\s\S]*2\.1 重试[\s\S]*2\.1\.1 例外/)
+    assert.doesNotMatch(outline, /先检查版本|旧策略|间隔43秒|不是真标题/)
+    assert.match(await a.tool('knowledge_search', { query: '间隔43秒' }), /2\.1 新版 > 重试/)
+    await assert.rejects(read(['重试']), /同名章节/)
+    const branch = await read(['新版 > 重试'])
+    assert.match(branch, /间隔43秒[\s\S]*只试一次/)
+    assert.doesNotMatch(branch, /旧策略/)
+    assert.equal(await read(['2.1', '2.1.1']), branch)
+    assert.equal((await read(['全部'])).trimEnd(), `# ${entry}\n\n${body}`)
+    const long = '甲'.repeat(2999) + '🛒尾段'
+    await a.tool('knowledge_save', { entry, body: long })
+    assert.match(await read(undefined), /1:2 正文/)
+    assert.equal((await read(['1:2'])).trimEnd(), `# ${entry}\n\n🛒尾段`)
+    assert.equal((await read(['正文'])).trimEnd(), `# ${entry}\n\n${long}`)
+  }
   assert.ok(a.visible().includes('nightshift_server_links'))
   {
     assert.ok(!core.includes('nightshift_custom_save'))

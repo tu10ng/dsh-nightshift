@@ -750,6 +750,7 @@ try {
   assert.deepEqual(b.interrupts.slice(count), [current.id])
   const request = b.messages.at(-1)
   assert.equal(request.to, current.id)
+  assert.match(request.text, /立即停止.*不得等待自然结束/)
   const wrapUpId = request.text.match(/wrapUpId=([a-f0-9-]{36})/)?.[1]
   assert.ok(wrapUpId, request.text)
   const cleanup = { kind: 'done', summary: '提前结束，已清理', details: 'mock' }

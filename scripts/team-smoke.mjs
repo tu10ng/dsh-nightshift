@@ -2,7 +2,8 @@
 // external machines, user credentials or a running DSH instance.
 import assert from 'node:assert/strict'
 import { createTeamClient } from '../lib/team-client.js'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { EventEmitter, once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -380,6 +381,12 @@ try {
     assert.equal((await read(['1:2'])).trimEnd(), `# ${entry}\n\n🛒尾段`)
     assert.equal((await read(['正文'])).trimEnd(), `# ${entry}\n\n${long}`)
   }
+  const scriptEntry = 'scripts/回显.mjs'
+  const source = path.join(root, '回显.mjs')
+  await writeFile(source, `import { writeFileSync } from 'node:fs'\nwriteFileSync(process.argv[2], process.argv[3]) // 可选配置 {个人:测试目录}`)
+  await a.tool('knowledge_save', { path: scriptEntry, file: source, body: '## 用法\nnode 回显.mjs 输出路径 消息' })
+  assert.match(a.prompt(), /从本机母本复制/)
+  assert.match(a.memory(), /夜班·脚本母本/)
   assert.ok(a.visible().includes('nightshift_server_links'))
   {
     assert.ok(!core.includes('nightshift_custom_save'))
@@ -511,6 +518,23 @@ try {
     'nightshift_report', 'nightshift_server_claim', 'nightshift_status',
   ])
   const original = a.worker()
+  {
+    assert.match(a.prompt(original), /常规执行不必读脚本/)
+    const search = await a.tool('knowledge_search', { query: 'writeFileSync' }, original)
+    assert.match(search, /脚本源码命中/)
+    assert.doesNotMatch(search, /process\.argv/)
+    const read = args => a.tool('knowledge_read', { entry: scriptEntry, ...args }, original)
+    const notes = await read({ sections: ['全部'] })
+    assert.match(notes, /未填的个人配置：测试目录/)
+    assert.match(notes, /node 回显.mjs 输出路径 消息/)
+    assert.doesNotMatch(notes, /writeFileSync|code=true/)
+    const copy = path.join(root, 'execution.mjs'), output = path.join(root, 'result.txt')
+    await copyFile(notes.match(/本机母本：(.+)/)[1], copy)
+    const run = spawnSync(process.execPath, [copy, output, '本次输入'], { stdio: 'inherit' })
+    assert.equal(run.status, 0)
+    assert.equal(await readFile(output, 'utf8'), '本次输入')
+    assert.match(await read({ code: true, lines: '2-2' }), /process\.argv/)
+  }
   const update = (stepId, status) => ({ stepId, status, summary: `${stepId} ${status}` })
   await a.report({ kind: 'progress', summary: 'starting', steps: [update('start', 'running')] })
   await a.report({ kind: 'progress', summary: 'measuring', steps: [update('start', 'done'), update('measure', 'running')] })
